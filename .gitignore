@@ -1,0 +1,5 @@
+tools/build/stub/*.so
+tools/analysis/full.txt
+*.ppm
+*.o
+__pycache__/

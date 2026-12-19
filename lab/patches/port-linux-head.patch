@@ -1,0 +1,64 @@
+diff --git a/port/linux/CMakeLists.txt b/port/linux/CMakeLists.txt
+index 35431be6..9131ab3f 100644
+--- a/port/linux/CMakeLists.txt
++++ b/port/linux/CMakeLists.txt
+@@ -3,7 +3,7 @@
+ cmake_minimum_required(VERSION 3.16)
+ project(gtasa-linux C CXX)
+ 
+-set(CMAKE_CXX_STANDARD 11)
++set(CMAKE_CXX_STANDARD 14)
+ set(CMAKE_CXX_EXTENSIONS ON)
+ if(NOT CMAKE_BUILD_TYPE)
+   set(CMAKE_BUILD_TYPE RelWithDebInfo)
+diff --git a/port/linux/patches/Code/FrontEnd/hud.cpp.patch b/port/linux/patches/Code/FrontEnd/hud.cpp.patch
+index af079e53..5110149a 100644
+--- a/port/linux/patches/Code/FrontEnd/hud.cpp.patch
++++ b/port/linux/patches/Code/FrontEnd/hud.cpp.patch
+@@ -1,11 +1,14 @@
+---- a/hud.cpp
+-+++ b/hud.cpp
+-@@ -1459,8 +1459,6 @@
+-     CWidgetButtonSkipCutscene *pWidgetButtonSkipCutscene =
+-         (CWidgetButtonSkipCutscene *)CTouchInterface::GetWidget(CTouchInterface::WIDGET_SKIP_CUTSCENE);
++--- a/hud.cpp	2026-12-19 20:51:27.767979023 +0700
+++++ b/hud.cpp	2026-12-19 20:51:27.769662588 +0700
++@@ -1498,11 +1498,6 @@
+  
+--    if (pWidgetButtonSkipCutscene)
++     DrawHelpText();
++ 
++-    if (CWidgetButtonSkipCutscene *pWidgetButtonSkipCutscene =
++-            (CWidgetButtonSkipCutscene *)CTouchInterface::GetWidget(CTouchInterface::WIDGET_SKIP_CUTSCENE))
++-    {
+ -        pWidgetButtonSkipCutscene->RenderExplicitly();
++-    }
+  
+      if (!CTheScripts::bDrawSubtitlesBeforeFade)
+          DrawSubtitles();
+diff --git a/port/linux/patches/Code/Renderer/credits_overlay.cpp.patch b/port/linux/patches/Code/Renderer/credits_overlay.cpp.patch
+index 6741c86b..58f324d7 100644
+--- a/port/linux/patches/Code/Renderer/credits_overlay.cpp.patch
++++ b/port/linux/patches/Code/Renderer/credits_overlay.cpp.patch
+@@ -1,11 +1,11 @@
+---- a/credits_overlay.cpp
+-+++ b/credits_overlay.cpp
+-@@ -776,8 +776,6 @@
+-         TheCamera.DrawBordersForWideScreen();
+-     CWidgetButtonSkipCutscene *pWidgetButtonSkipCutscene =
+-         (CWidgetButtonSkipCutscene *)CTouchInterface::GetWidget(CTouchInterface::WIDGET_SKIP_CUTSCENE);
+--    if (pWidgetButtonSkipCutscene)
++--- a/credits_overlay.cpp	2026-12-19 20:51:40.632084984 +0700
+++++ b/credits_overlay.cpp	2026-12-19 20:51:40.633398015 +0700
++@@ -785,7 +785,7 @@
++     if (CWidgetButtonSkipCutscene *pWidgetButtonSkipCutscene =
++             (CWidgetButtonSkipCutscene *)CTouchInterface::GetWidget(CTouchInterface::WIDGET_SKIP_CUTSCENE))
++     {
+ -        pWidgetButtonSkipCutscene->RenderExplicitly();
+-     if (RsGlobal.screenHeight + PixelsDown - PixelsScrolled < -10.0f)
+-         bCreditsGoing = false;
+- }
+++        ;
++     }
++     // done once the last line has scrolled off the top
++     if (RsGlobal.screenHeight + PixelsDown - PixelsScrolled < CREDITS_END_MARGIN)

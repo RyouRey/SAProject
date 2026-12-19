@@ -1,0 +1,49 @@
+void fopen(void){}
+void fclose(void){}
+void fflush(void){}
+void fgets(void){}
+void fputs(void){}
+void fread(void){}
+void fprintf(void){}
+void snprintf(void){}
+void vsnprintf(void){}
+void rename(void){}
+void atoi(void){}
+void getenv(void){}
+void setenv(void){}
+void strchr(void){}
+void strcmp(void){}
+void time(void){}
+void localtime_r(void){}
+void clock_gettime(void){}
+void usleep(void){}
+void getuid(void){}
+void pipe(void){}
+void read(void){}
+void write(void){}
+void pthread_create(void){}
+void pthread_detach(void){}
+void memset(void){}
+void memcpy(void){}
+void fwrite(void){} void strlen(void){}
+void opendir(void){}
+void readdir(void){}
+void closedir(void){}
+void mprotect(void){}
+void getpagesize(void){}
+void syscall(void){}
+void remove(void){}
+void malloc(void){}
+void fputc(void){}
+void calloc(void){}
+void mmap(void){}
+void munmap(void){}
+void strtoul(void){}
+void strncpy(void){}
+void strncmp(void){}
+void free(void){}
+void memcmp(void){}
+void sigaction(void){} void open(void){} void fcntl(void){} void close(void){} void strtoull(void){}
+void strtol(void){} void fscanf(void){}
+void strstr(void){}
+void pthread_self(void){} void pthread_equal(void){}
