@@ -27,8 +27,6 @@
 
 - v0.17: assetscrash.log. Saat crash, mencatat berkas yang sedang diolah, benda/model/texture di register dan stack, 32 berkas terakhir, pemeriksaan kepala berkas, dan limit yang penuh
 
-- v0.24: dyno (bore up tahap 0). Waktu tiap bagian frame diukur lewat slot GOT, urutannya mengikuti Idle() di source decompile (github.com/Almamu/gtasa-android-matching): proses game dan rinciannya, audio, tampilkan frame, scan dunia, PreRender, bayangan real-time, gambar dunia, efek + 2D, tunggu render thread. Render thread: waktu kerja, tunggu swap, draw call dan segitiga per frame. Kunci dyno dan dyno_interval
-
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong
 

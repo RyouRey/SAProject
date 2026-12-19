@@ -246,10 +246,8 @@ static void BeforeSwap() {
 }
 static void Swap_Hook() {
     BeforeSwap();
-    ns t0 = Now();
     s_swap();
     ns t = Now(), d = t - s_lastSwap;
-    ProfSwap(t - t0);
     int fps = *(int*)((uint8_t*)Var(0x850240) + 0x10);
     if (s_lastSwap && d < 10 * kSec) {
         __atomic_fetch_add(&s_count, 1, __ATOMIC_RELAXED);

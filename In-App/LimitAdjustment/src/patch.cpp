@@ -133,6 +133,5 @@ bool PatchesApply(uintptr_t base) {
     if (FrameApply(base)) any = true;
     if (ClockApply(base)) any = true;
     if (CacheApply(base)) any = true;
-    if (ProfApply(base)) any = true;
     return any;
 }

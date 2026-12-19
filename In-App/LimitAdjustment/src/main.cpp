@@ -67,7 +67,6 @@ static void* Worker(void*) {
         uint64_t now = NowMs();
         MemoryTick();
         PerfTick(now);
-        ProfReport(now);
         LimitsTick();
         if (now - second >= 1000) {
             second = now;

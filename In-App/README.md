@@ -1,7 +1,6 @@
 # Mod di dalam APK
 
-- **LimitAdjustment** (v0.24): pengganti FLA + libthreadfix. Limit, pool, streaming, frame pacing, crash log,
-  dan dyno (pengukur waktu tiap bagian frame, tahap awal bore up mesin). Catatan versi: `LimitAdjustment/ROADMAP.md`.
+- **LimitAdjustment** (v0.23): pengganti FLA + libthreadfix. Limit, pool, streaming, frame pacing, crash log.
 - **ModernUI** (v0.9.7): menu modern bergaya game shooter, semuanya OpenGL tanpa tekstur game. `bin/libModernUI.so`
   versi tanam (tanpa log/.ini), `bin/libModernUI-aml.so` versi folder mods AML. Catatan versi: `ModernUI/README.md`.
 

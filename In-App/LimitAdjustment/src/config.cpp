@@ -95,8 +95,6 @@ static Key s_keys[] = {
     {"cpu_all_cores", &g_cfg.cpuAllCores, 0, 1, true,
      "1 = thread game boleh memakai semua core CPU (pengganti libthreadfix)", false},
     {"asset_crashlog", &g_cfg.assetCrashLog, 0, 1, true, "1 = kalau game crash, tulis assetscrash.log: aset apa yang sedang dipakai", false},
-    {"dyno", &g_cfg.dyno, 0, 1, true, "1 = ukur waktu tiap bagian frame (proses game, scan dunia, gambar dunia, render thread) dan tulis ke log. Untuk mencari bagian yang paling berat", false},
-    {"dyno_interval", &g_cfg.dynoInterval, 5, 3600, false, "Jeda laporan dyno di log (detik)", false},
     {"status_interval", &g_cfg.statusInterval, 1, 3600, false, "Jeda baris ringkas di log (detik)", false},
     {"table_interval", &g_cfg.tableInterval, 5, 3600, false, "Jeda tabel lengkap di log (detik)", false},
     {"warn_percent", &g_cfg.warnPercent, 1, 100, false, "Peringatan saat limit terpakai sekian persen", false},

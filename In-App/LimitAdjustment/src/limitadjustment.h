@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LA_VERSION "0.24"
+#define LA_VERSION "0.23"
 
 struct Config {
     int enabled        = 1;    // 0 = library diam total
@@ -87,8 +87,6 @@ struct Config {
     int vsync          = 1;     // 1 = jangan diubah
     int cpuAllCores    = 1;    // thread game boleh memakai semua core
     int assetCrashLog  = 1;    // assetscrash.log
-    int dyno           = 1;    // ukur waktu tiap bagian frame, tulis ke log
-    int dynoInterval   = 15;   // detik
     int statusInterval = 10;
     int tableInterval  = 60;
     int warnPercent    = 90;
@@ -177,11 +175,6 @@ bool CacheApply(uintptr_t base);
 // crash.cpp
 bool CrashApply(uintptr_t base, const char* dir);
 void CrashSecond();
-
-// prof.cpp (dyno)
-bool ProfApply(uintptr_t base);
-void ProfReport(uint64_t nowMs);
-void ProfSwap(int64_t ns);
 
 // map.cpp
 bool MapApply(uintptr_t base);
