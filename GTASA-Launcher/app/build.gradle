@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+def fromSource = project.findProperty('gtasa.fromSource') == 'true'
+
+android {
+    namespace 'com.rockstargames.gtasa'
+    compileSdk 34
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'com.rockstargames.gtasa'
+        minSdk 24
+        targetSdk 30
+        versionCode 34
+        versionName '2.10'
+        ndk { abiFilters 'arm64-v8a' }
+        if (fromSource) {
+            externalNativeBuild {
+                cmake { arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-24' }
+            }
+        }
+    }
+
+    if (fromSource) {
+        externalNativeBuild {
+            cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' }
+        }
+    }
+
+    sourceSets {
+        main {
+            // libGTASA asli hanya ikut kalau tidak dibangun dari source
+            if (!fromSource) jniLibs.srcDir 'src/main/gtasaPrebuilt'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false // nama kelas & method wajib utuh: dicari libGTASA lewat JNI
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    packaging {
+        // .so diekstrak saat instal seperti APK asli (AML & mod butuh file .so di disk)
+        jniLibs { useLegacyPackaging true; keepDebugSymbols += ['**/*.so'] }
+    }
+
+    lint { checkReleaseBuilds false; abortOnError false }
+}

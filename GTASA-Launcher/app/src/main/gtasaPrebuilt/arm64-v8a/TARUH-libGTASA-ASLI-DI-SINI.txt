@@ -1,0 +1,1 @@
+Taruh libGTASA.so ASLI di sini. Dipakai kalau gtasa.fromSource=false (gradle.properties).

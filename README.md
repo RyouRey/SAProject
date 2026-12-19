@@ -4,6 +4,7 @@ Mod untuk GTA San Andreas Android **2.10 arm64**.
 
 | Folder | Isi |
 |---|---|
+| `GTASA-Launcher/` | Launcher Java buatan sendiri (project Code on the Go) yang memuat libGTASA.so, pengganti kode Java asli |
 | `In-App/` | Mod yang ditanam di APK (`lib/arm64-v8a/`, dimuat lewat `System.loadLibrary` di smali) |
 | `AML/` | Mod biasa di luar APK (folder mods AML) |
 | `tools/` | Skrip build arm64 (freestanding, tanpa NDK) dan alat analisis libGTASA |

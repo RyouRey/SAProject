@@ -1,0 +1,1 @@
+Isi folder ini dengan isi folder assets/ dari APK GTA SA 2.10 asli (tidak disimpan di repo).

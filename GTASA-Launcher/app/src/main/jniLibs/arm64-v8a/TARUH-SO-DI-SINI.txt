@@ -1,0 +1,3 @@
+Taruh di folder ini (dari APK asli, lib/arm64-v8a/):
+  libSCAnd.so dan libOpenAL64.so  (wajib: dependensi libGTASA)
+  libLimitAdjustment.so, libModernUI.so, libAML.so  (opsional: dimuat GTASA.java kalau ada, urutan itu)

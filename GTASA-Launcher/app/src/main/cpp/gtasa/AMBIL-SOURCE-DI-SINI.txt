@@ -1,0 +1,11 @@
+Hanya perlu kalau gtasa.fromSource=true. Folder ini diisi src/ dan thirdparty/ dari
+https://github.com/Almamu/gtasa-android-matching (commit 3522df15), tanpa thirdparty/ndk-r15c-windows dan thirdparty/patches:
+
+  git clone https://github.com/Almamu/gtasa-android-matching.git /tmp/gm
+  git -C /tmp/gm checkout 3522df15
+  cp -r /tmp/gm/src app/src/main/cpp/gtasa/
+  mkdir -p app/src/main/cpp/gtasa/thirdparty
+  for d in /tmp/gm/thirdparty/*; do case $d in *ndk-r15c*|*patches*) ;; *) cp -r $d app/src/main/cpp/gtasa/thirdparty/;; esac; done
+
+CMakeLists.txt dibuat ulang dengan: python3 tools/gencmake.py tools/units-arm64.json > app/src/main/cpp/CMakeLists.txt
+(units-arm64.json dari tools/configure.py --arch arm64 di repo Almamu).
