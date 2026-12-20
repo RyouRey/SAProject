@@ -1,0 +1,362 @@
+// libFixPatch.so - perbaikan bug libGTASA.so (GTA SA Android 2.10 arm64).
+// Sumber fix: SilentPatch (MIT, Silent) lewat catatan sa_modern. Lihat plans/FixKode-libGTASA.md.
+//
+// Mod AML: taruh libFixPatch.so di folder mods AML (di luar APK). AML memuatnya setelah libGTASA.so,
+// lalu semua patch dipasang di constructor .so ini.
+//
+// Cara kerja:
+//  - Setiap alamat dicocokkan dulu dengan isi aslinya. Kalau beda (sudah diubah mod lain), patch itu dilewati.
+//  - Tiga jenis patch:
+//      1. ganti 1..n instruksi di tempat;
+//      2. ganti tujuan panggilan di GOT libGTASA (panggilan internal game memang lewat PLT);
+//      3. lompat ke stub asm di .so ini (16 byte: LDR X16,#8 / BR X16 / alamat), stub kembali lewat X16.
+//  - Hasil tiap fix ditulis ke Android/data/<paket>/cache/FixPatch.log dan logcat (tag FixPatch).
+#include <android/log.h>
+#include <dlfcn.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define FIXPATCH_VERSION "1.0"
+#define TAG "FixPatch"
+
+static FILE* g_log;
+
+static void LogOpen(void) {
+    char pkg[128] = {0}, dir[320], path[400];
+    FILE* f = fopen("/proc/self/cmdline", "r");
+    if (f) { fread(pkg, 1, sizeof pkg - 1, f); fclose(f); }
+    char* c = strchr(pkg, ':');
+    if (c) *c = 0;
+    snprintf(dir, sizeof dir, "/storage/emulated/%d/Android/data/%s/cache", (int)(getuid() / 100000), pkg);
+    mkdir(dir, 0777); // biasanya sudah dibuat game/launcher
+    snprintf(path, sizeof path, "%s/FixPatch.log", dir);
+    g_log = fopen(path, "w");
+}
+
+static void LogV(int prio, const char* fmt, ...) {
+    char msg[512];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(msg, sizeof msg, fmt, a);
+    va_end(a);
+    __android_log_print(prio, TAG, "%s", msg);
+    if (g_log) { fprintf(g_log, "%s\n", msg); fflush(g_log); }
+}
+#define LOGI(...) LogV(ANDROID_LOG_INFO, __VA_ARGS__)
+#define LOGW(...) LogV(ANDROID_LOG_WARN, __VA_ARGS__)
+
+typedef struct { uint32_t off, expect, value; } Word;
+
+static uintptr_t g_base;
+static int g_ok, g_skip;
+
+// ---------------------------------------------------------------- penulisan kode
+static void FlushCode(uintptr_t a, size_t n) {
+    for (uintptr_t p = a & ~15ul; p < a + n; p += 16) __asm__ volatile("dc cvau, %0" ::"r"(p));
+    __asm__ volatile("dsb ish");
+    for (uintptr_t p = a & ~15ul; p < a + n; p += 16) __asm__ volatile("ic ivau, %0" ::"r"(p));
+    __asm__ volatile("dsb ish\n isb");
+}
+
+static bool MakeWritable(uintptr_t a, size_t n) {
+    uintptr_t page = (uintptr_t)getpagesize(), p = a & ~(page - 1), e = (a + n + page - 1) & ~(page - 1);
+    return mprotect((void*)p, e - p, PROT_READ | PROT_WRITE | PROT_EXEC) == 0;
+}
+static void MakeCode(uintptr_t a, size_t n) {
+    uintptr_t page = (uintptr_t)getpagesize(), p = a & ~(page - 1), e = (a + n + page - 1) & ~(page - 1);
+    mprotect((void*)p, e - p, PROT_READ | PROT_EXEC);
+}
+
+// Semua kata dicek dulu, baru ditulis. Gagal di tengah = semua dikembalikan.
+static bool PatchWords(const char* name, const Word* w, int n) {
+    for (int i = 0; i < n; i++) {
+        uint32_t cur = *(volatile uint32_t*)(g_base + w[i].off);
+        if (cur != w[i].expect) {
+            LOGW("LEWATI %s: 0x%X berisi %08X, bukan %08X (sudah diubah mod lain?)", name, w[i].off, cur, w[i].expect);
+            g_skip++;
+            return false;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        uintptr_t a = g_base + w[i].off;
+        if (!MakeWritable(a, 4)) {
+            LOGW("GAGAL %s: memori kode tidak bisa ditulis", name);
+            for (int k = 0; k < i; k++) {
+                uintptr_t b = g_base + w[k].off;
+                if (MakeWritable(b, 4)) *(volatile uint32_t*)b = w[k].expect;
+                MakeCode(b, 4);
+                FlushCode(b, 4);
+            }
+            g_skip++;
+            return false;
+        }
+        *(volatile uint32_t*)a = w[i].value;
+        MakeCode(a, 4);
+        FlushCode(a, 4);
+    }
+    LOGI("OK %s", name);
+    g_ok++;
+    return true;
+}
+
+// Lompatan 16 byte ke stub: LDR X16,#8 ; BR X16 ; .quad tujuan. 'old' = 4 kata asli di tempat itu.
+static bool PatchJump(const char* name, uint32_t off, const uint32_t old[4], void* to) {
+    uint64_t t = (uint64_t)(uintptr_t)to;
+    Word w[4] = {
+        {off + 0, old[0], 0x58000050u}, // ldr x16, #8
+        {off + 4, old[1], 0xD61F0200u}, // br x16
+        {off + 8, old[2], (uint32_t)t},
+        {off + 12, old[3], (uint32_t)(t >> 32)},
+    };
+    return PatchWords(name, w, 4);
+}
+
+// Ganti isi satu slot GOT libGTASA. 'func' = offset fungsi asli (dipakai untuk mengenali hook mod lain).
+static bool HookSlot(const char* name, uint32_t slot, uint32_t func, void* to, void** orig) {
+    void** p = (void**)(g_base + slot);
+    if (!*p) { LOGW("LEWATI %s: slot GOT kosong", name); g_skip++; return false; }
+    if ((uintptr_t)*p != g_base + func) LOGI("%s sudah di-hook mod lain, disambung", name);
+    uintptr_t page = (uintptr_t)getpagesize(), a = (uintptr_t)p & ~(page - 1);
+    if (mprotect((void*)a, page, PROT_READ | PROT_WRITE) != 0) { LOGW("GAGAL %s: GOT tidak bisa ditulis", name); g_skip++; return false; }
+    *orig = *p;
+    *(void* volatile*)p = to;
+    mprotect((void*)a, page, PROT_READ);
+    LOGI("OK %s", name);
+    g_ok++;
+    return true;
+}
+
+// ---------------------------------------------------------------- C1: garis pandang dengan koordinat rusak
+// PC/Android: koordinat NaN/tak hingga/sangat jauh membuat pencarian sektor berputar lama atau membaca di luar array.
+// Fix (SilentPatch): koordinat x/y awal & akhir harus di (-100000, 100000), kalau tidak dianggap terhalang.
+static bool CoordOk(const float* v) { return v[0] > -100000.0f && v[0] < 100000.0f && v[1] > -100000.0f && v[1] < 100000.0f; }
+
+typedef bool (*PLOS_t)(const float*, const float*, void*, void**, bool, bool, bool, bool, bool, bool, bool, bool);
+static PLOS_t o_ProcessLineOfSight;
+static bool h_ProcessLineOfSight(const float* s, const float* e, void* cp, void** ent, bool b1, bool b2, bool b3, bool b4,
+                                 bool b5, bool b6, bool b7, bool b8) {
+    if (!CoordOk(s) || !CoordOk(e)) {
+        *ent = NULL;
+        return false;
+    }
+    return o_ProcessLineOfSight(s, e, cp, ent, b1, b2, b3, b4, b5, b6, b7, b8);
+}
+
+typedef bool (*GLOS_t)(const float*, const float*, bool, bool, bool, bool, bool, bool, bool);
+static GLOS_t o_GetIsLineOfSightClear;
+static bool h_GetIsLineOfSightClear(const float* s, const float* e, bool b1, bool b2, bool b3, bool b4, bool b5, bool b6,
+                                    bool b7) {
+    if (!CoordOk(s) || !CoordOk(e)) return false;
+    return o_GetIsLineOfSightClear(s, e, b1, b2, b3, b4, b5, b6, b7);
+}
+
+// ---------------------------------------------------------------- C2: data ColModel sementara berisi sampah
+// CColModel::AllocateData(...) memakai CMemoryMgr::Malloc dan tidak mengosongkan flag & data bayangan.
+// Model sementara (ped, pintu/bumper/kap yang lepas) bisa membaca pointer sampah: crash saat mobil meledak.
+typedef void (*Alloc_t)(void*, int, int, int, int, int, bool);
+static Alloc_t o_AllocateData;
+static void h_AllocateData(void* self, int sph, int box, int lin, int vtx, int tri, bool disks) {
+    o_AllocateData(self, sph, box, lin, vtx, tri, disks);
+    uint8_t* d = *(uint8_t**)((uint8_t*)self + 0x30); // m_pColData
+    if (!d) return;
+    d[7] &= 1;                    // flag: hanya bUsesDisks yang ditulis game, sisanya 0
+    *(int32_t*)(d + 0x38) = 0;    // m_nNoOfShadTriangles
+    *(int32_t*)(d + 0x3C) = 0;    // m_nNoOfShadTriangleVerts
+    *(void**)(d + 0x40) = NULL;   // m_pTriCompressedShadVectorArray
+    *(void**)(d + 0x48) = NULL;   // m_pShadTriangleArray
+}
+
+// ---------------------------------------------------------------- C3: pool objek penuh -> CObject::Create NULL
+// Game hanya membuang objek sementara yang tidak terlihat. Kalau semuanya terlihat, Create gagal dan pemanggil
+// (skrip, mesin minuman) memakai NULL tanpa cek. Fix: putaran kedua juga membuang objek sementara yang terlihat.
+static void** g_objPool;                // CPools::ms_pObjectPool
+static void (*g_WorldRemove)(void*);    // CWorld::Remove(CEntity*)
+
+static int FreeTempObjectsAny(int num) {
+    uint8_t* pool = (uint8_t*)*g_objPool;
+    if (!pool) return 0;
+    uint8_t* objs = *(uint8_t**)pool;
+    int8_t* map = *(int8_t**)(pool + 8);
+    int size = *(int32_t*)(pool + 0x10), freed = 0;
+    for (int i = size - 1; i >= 0 && num > 0; i--) {
+        if (map[i] < 0) continue;              // slot kosong
+        uint8_t* o = objs + (size_t)i * 0x220; // sizeof(CObject)
+        if (o[0x1A0] != 3) continue;           // ObjectCreatedBy == TEMP_OBJECT
+        g_WorldRemove(o);
+        void (**vt)(void*) = *(void (***)(void*))o;
+        vt[1](o);                              // delete (destructor + operator delete)
+        num--;
+        freed++;
+    }
+    return freed;
+}
+
+typedef void* (*CreateI_t)(int, bool);
+typedef void* (*CreateD_t)(void*);
+static CreateI_t o_CreateI;
+static CreateD_t o_CreateD;
+static void* h_CreateI(int model, bool rw) {
+    void* r = o_CreateI(model, rw);
+    if (!r && FreeTempObjectsAny(5)) r = o_CreateI(model, rw);
+    return r;
+}
+static void* h_CreateD(void* dummy) {
+    void* r = o_CreateD(dummy);
+    if (!r && FreeTempObjectsAny(5)) r = o_CreateD(dummy);
+    return r;
+}
+
+// ---------------------------------------------------------------- G1: musuh terlalu jitu setelah pemain naik mobil
+// m_pMyVehicle tetap terisi setelah ped turun, jadi jangkauan tembak penembak dikali 3 walau target jalan kaki.
+// Fix: selama memanggil fungsi asli, m_pMyVehicle disembunyikan bila ped tidak sedang di kendaraan.
+typedef float (*TWRM_t)(void*, void*);
+static TWRM_t o_TWRM;
+static float h_TWRM(void* target, void* owner) {
+    uint8_t* t = (uint8_t*)target;
+    if (t && owner && (t[0x5A] & 7) == 3 && !(t[0x585] & 1) && *(void**)(t + 0x708)) {
+        void* v = *(void**)(t + 0x708);
+        *(void**)(t + 0x708) = NULL;
+        float r = o_TWRM(target, owner);
+        *(void**)(t + 0x708) = v;
+        return r;
+    }
+    return o_TWRM(target, owner);
+}
+
+// ---------------------------------------------------------------- stub asm
+// Alamat kembali diisi saat patch dipasang.
+uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
+void fp_nitro_stub(void);
+void fp_gun_stub(void);
+
+__asm__(
+    ".text\n"
+    ".p2align 2\n"
+    ".hidden fp_nitro_stub\n"
+    ".globl fp_nitro_stub\n"
+    "fp_nitro_stub:\n"
+    // CAutomobile::NitrousControl: pendinginan = max(0.25, 1 - max(0, gas)). Gas negatif (mundur) tidak lagi
+    // membuat nitro terisi sampai 2x lebih cepat.
+    "  ldr s3, [x19, #0x608]\n" // m_fGasPedal
+    "  movi d5, #0\n"
+    "  fmaxnm s3, s3, s5\n"
+    "  ldr s4, [x8, #0x1e0]\n"
+    "  fmov s5, #0.25\n"
+    "  fsub s3, s1, s3\n"
+    "  adrp x16, fp_ret_nitro\n"
+    "  ldr x16, [x16, :lo12:fp_ret_nitro]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_gun_stub\n"
+    ".globl fp_gun_stub\n"
+    "fp_gun_stub:\n"
+    // CTaskSimpleGunControl::ProcessPed: pegangan miring ala gangster untuk GANG1..GANG10 & DEALER (7..17),
+    // dan CRIMINAL (20) lewat cek tambahan asli game. Polisi (6) tidak lagi.
+    "  cmp w8, #7\n"
+    "  b.lt 1f\n"
+    "  cmp w8, #18\n"
+    "  b.lt 2f\n"
+    "  cmp w8, #20\n"
+    "  b.eq 3f\n"
+    "1: adrp x16, fp_gun_out\n"
+    "  ldr x16, [x16, :lo12:fp_gun_out]\n"
+    "  br x16\n"
+    "2: adrp x16, fp_gun_gang\n"
+    "  ldr x16, [x16, :lo12:fp_gun_gang]\n"
+    "  br x16\n"
+    "3: adrp x16, fp_gun_crim\n"
+    "  ldr x16, [x16, :lo12:fp_gun_crim]\n"
+    "  br x16\n");
+
+// ---------------------------------------------------------------- pemasangan
+static void* Sym(void* h, const char* s) {
+    void* p = dlsym(h, s);
+    if (!p) LOGW("simbol tidak ada: %s", s);
+    return p;
+}
+
+__attribute__((constructor)) static void FixPatchInit(void) {
+    if (getenv("FIXPATCH_LOADED")) return; // sudah dimuat (misalnya ada 2 salinan)
+    setenv("FIXPATCH_LOADED", "1", 1);
+    LogOpen();
+    LOGI("FixPatch v%s (mod AML)", FIXPATCH_VERSION);
+    void* h = dlopen("libGTASA.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!h) { LOGW("libGTASA.so belum dimuat, tidak ada patch"); return; }
+    Dl_info info;
+    void* anchor = dlsym(h, "_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb");
+    if (!anchor || !dladdr(anchor, &info)) { LOGW("alamat libGTASA tidak ditemukan"); return; }
+    g_base = (uintptr_t)info.dli_fbase;
+    // pastikan ini 2.10 arm64 yang dikenal: fungsi patokan ada di offset yang dicatat
+    if ((uintptr_t)anchor - g_base != 0x508C7C) { LOGW("versi libGTASA tidak dikenal, tidak ada patch"); return; }
+    LOGI("libGTASA @ %p", (void*)g_base);
+
+    // --- Crash
+    HookSlot("C1 ProcessLineOfSight koordinat rusak", 0x843650, 0x508C7C, (void*)h_ProcessLineOfSight, (void**)&o_ProcessLineOfSight);
+    HookSlot("C1 GetIsLineOfSightClear koordinat rusak", 0x840D80, 0x5075A4, (void*)h_GetIsLineOfSightClear, (void**)&o_GetIsLineOfSightClear);
+    HookSlot("C2 ColModel::AllocateData data sampah", 0x842EB0, 0x3A48AC, (void*)h_AllocateData, (void**)&o_AllocateData);
+
+    g_objPool = (void**)Sym(h, "_ZN6CPools15ms_pObjectPoolE");
+    g_WorldRemove = (void (*)(void*))Sym(h, "_ZN6CWorld6RemoveEP7CEntity");
+    if (g_objPool && g_WorldRemove) {
+        HookSlot("C3 CObject::Create(model) pool penuh", 0x846270, 0x53C19C, (void*)h_CreateI, (void**)&o_CreateI);
+        HookSlot("C3 CObject::Create(dummy) pool penuh", 0x8411E8, 0x53C4E4, (void*)h_CreateD, (void**)&o_CreateD);
+    } else g_skip += 2;
+
+    // --- Gameplay & AI
+    HookSlot("G1 musuh jitu setelah naik mobil", 0x83EAC8, 0x704A34, (void*)h_TWRM, (void**)&o_TWRM);
+    {   // G2 masuk dari pintu penumpang membunuh sopir: tbz -> tbnz (CTaskComplexEnterCar::CreateNextSubTask)
+        const Word w[] = {{0x5FF4C4, 0x360000D7, 0x370000D7}};
+        PatchWords("G2 masuk lewat pintu penumpang", w, 1);
+    }
+    {   // G3 Securicar: pintu belakang terbuka di kerusakan 7x lebih kecil (fmov s1,#7.0 -> #1.0)
+        const Word w[] = {{0x672528, 0x1E239001, 0x1E2E1001}};
+        PatchWords("G3 pintu Securicar", w, 1);
+    }
+    {   // G4 polisi memegang pistol miring ala gangster (CTaskSimpleUseGun::SetMoveAnim)
+        // <7 -> biasa, 7..17 -> gangster, >=18 -> gangster hanya bila 20 (CRIMINAL)
+        const Word w[] = {
+            {0x5DF7B8, 0x71001D1F, 0x7100491F}, // cmp w8,#7      -> cmp w8,#18
+            {0x5DF7BC, 0x5400040B, 0x5400040A}, // b.lt 0x5df83c  -> b.ge 0x5df83c
+            {0x5DF7C0, 0x7100411F, 0x71001D1F}, // cmp w8,#16     -> cmp w8,#7
+            {0x5DF7C4, 0x5400040B, 0x5400040A}, // b.lt 0x5df844  -> b.ge 0x5df844
+            {0x5DF83C, 0x7100191F, 0x7100511F}, // cmp w8,#6      -> cmp w8,#20
+        };
+        PatchWords("G4 pegangan senjata polisi (SetMoveAnim)", w, 5);
+    }
+    {   // G4 bagian kedua: CTaskSimpleGunControl::ProcessPed
+        fp_gun_out = g_base + 0x5E06F0;
+        fp_gun_gang = g_base + 0x5E0674;
+        fp_gun_crim = g_base + 0x5E06BC;
+        const uint32_t old[4] = {0x7100191F, 0x5400028D, 0x7100411F, 0x5400040A};
+        PatchJump("G4 pegangan senjata polisi (GunControl)", 0x5E0664, old, (void*)fp_gun_stub);
+    }
+    {   // G5 nitro terisi 2x lebih cepat saat mundur
+        fp_ret_nitro = g_base + 0x6771E0;
+        const uint32_t old[4] = {0xBD460A63, 0xBD41E104, 0x1E2A1005, 0x1E233823};
+        PatchJump("G5 isi ulang nitro saat mundur", 0x6771D0, old, (void*)fp_nitro_stub);
+    }
+
+    // --- Visual
+    {   // V1 lampu belakang kiri memakai status lampu belakang kanan (CVehicle::DoVehicleLights)
+        const Word w[] = {{0x6B52F8, 0x320007E1, 0x321F03E1}};
+        PatchWords("V1 lampu belakang kiri", w, 1);
+    }
+
+    LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
+}
+
+// Supaya AML menerima file ini dari folder mods (tata letak ModInfo AML).
+struct AmlModInfo {
+    char guid[48], name[48], version[24], author[48];
+    unsigned short ver[4];
+};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 0, 0, 0}};
+__attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
