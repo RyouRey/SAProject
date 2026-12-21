@@ -19,11 +19,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.7"
+#define FIXPATCH_VERSION "1.8"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -414,6 +415,23 @@ static void h_StoreImpound(uint8_t* v) {
     if (ok) o_StoreImpound(v);
 }
 
+// ---------------------------------------------------------------- V9: frame model dengan nama typo tidak ditemukan
+// Beberapa model bawaan memberi nama frame berbeda dari tabel game, jadi bagiannya tidak pernah ditemukan: roda tengah
+// kiri DFT-30, suspensi Dumper, lampu belakang Uranus, sikat Sweeper, radar Predator/Tropic, elevator kanan Dodo.
+// Fix (SilentPatch): pencocokan nama juga menerima nama typo itu.
+static const char* const kFrameTypos[][2] = {
+    {"wheel_lm_dummy", "wheel_lm"}, {"transmission_f", "transmision_f"}, {"transmission_r", "transmision_r"},
+    {"taillights", "tailights"},    {"taillights2", "tailights2"},       {"misc_a", "misca"},
+    {"misc_b", "miscb"},            {"boat_moving_hi", "boat_moving"},   {"elevator_r", "elevator"},
+};
+__attribute__((visibility("hidden"))) int fp_frame_match(const char* name, const char* node) {
+    if (!name || !node) return 1;
+    if (strcasecmp(name, node) == 0) return 0;
+    for (unsigned i = 0; i < sizeof kFrameTypos / sizeof kFrameTypos[0]; i++)
+        if (strcasecmp(kFrameTypos[i][0], name) == 0 && strcasecmp(kFrameTypos[i][1], node) == 0) return 0;
+    return 1;
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -447,6 +465,9 @@ uintptr_t fp_wt_ret, fp_wt_topic, fp_wt_say, fp_wt_back, fp_wt_fem, fp_sp_say, f
 void fp_wt_stub1(void);
 void fp_wt_stub2(void);
 void fp_sp_stub(void);
+uintptr_t fp_ex_used, fp_ex_touse, fp_ex_ret, fp_fr_hit, fp_fr_miss;
+void fp_ex_stub(void);
+void fp_fr_stub(void);
 
 __asm__(
     ".text\n"
@@ -867,6 +888,41 @@ __asm__(
     "2:\n"
     "  adrp x16, fp_sp_say\n"
     "  ldr x16, [x16, :lo12:fp_sp_say]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_ex_stub\n"
+    ".globl fp_ex_stub\n"
+    "fp_ex_stub:\n"
+    // CVehicleModelInfo::CreateInstance, model tanpa extras: permintaan extras (ms_compsToUse) ikut dihapus.
+    "  adrp x8, fp_ex_used\n"
+    "  ldr x8, [x8, :lo12:fp_ex_used]\n"
+    "  orr w22, wzr, #0xff\n"
+    "  strb w22, [x8]\n"
+    "  adrp x9, fp_ex_touse\n"
+    "  ldr x9, [x9, :lo12:fp_ex_touse]\n"
+    "  mov w10, #0xfe\n"
+    "  strb w10, [x9]\n"
+    "  strb w10, [x9, #1]\n"
+    "  adrp x16, fp_ex_ret\n"
+    "  ldr x16, [x16, :lo12:fp_ex_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_fr_stub\n"
+    ".globl fp_fr_stub\n"
+    "fp_fr_stub:\n"
+    // CClumpModelInfo::FindFrameFromNameWithoutIdCB: strcasecmp diganti pencocokan yang menerima nama typo.
+    "  mov x1, x0\n"
+    "  mov x0, x21\n"
+    "  bl fp_frame_match\n"
+    "  cbnz w0, 1f\n"
+    "  adrp x16, fp_fr_hit\n"
+    "  ldr x16, [x16, :lo12:fp_fr_hit]\n"
+    "  br x16\n"
+    "1:\n"
+    "  adrp x16, fp_fr_miss\n"
+    "  ldr x16, [x16, :lo12:fp_fr_miss]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1130,6 +1186,29 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         const uint32_t old[4] = {0x7100D51F, 0x54000081, 0x1E2E1000, 0x52802CA1};
         PatchJump("A3 suara kesakitan disemprot", 0x4442B0, old, (void*)fp_sp_stub);
     }
+    // --- Batch 9 (visual kendaraan)
+    {   // V6 roda belakang ganda (Yosemite, Tanker, dll.) tidak tampil: matriks roda tambahan tetap ditandai identity
+        const Word w[] = {{0x45E8D0, 0x2A090108, 0x120E7908}}; // orr w8,w8,w9 (flag identity) -> and w8,w8,#~0x20000
+        PatchWords("V6 roda belakang ganda", w, 1);
+    }
+    {   // V7 extra6 tidak pernah dipilih: ChooseComponent(COMPRULE_ANY) 0..4 -> 0..5
+        const Word w[] = {{0x45FF68, 0x1E229001, 0x1E231001}}; // fmov s1,#5.0 -> #6.0
+        PatchWords("V7 extra6 bisa terpilih", w, 1);
+    }
+    {   // V8 extras yang diminta terbawa ke kendaraan berikutnya (taksi tanpa lampu, motor tanpa mesin)
+        fp_ex_used = (uintptr_t)Sym(h, "_ZN17CVehicleModelInfo12ms_compsUsedE");
+        fp_ex_touse = (uintptr_t)Sym(h, "_ZN17CVehicleModelInfo13ms_compsToUseE");
+        fp_ex_ret = g_base + 0x45EEA0;
+        const uint32_t old[4] = {0xD0001F68, 0xF9418D08, 0x32001FF6, 0x39000116};
+        if (fp_ex_used && fp_ex_touse) PatchJump("V8 permintaan extras tidak terbawa", 0x45EE90, old, (void*)fp_ex_stub);
+        else g_skip++;
+    }
+    {   // V9 frame model dengan nama typo
+        fp_fr_hit = g_base + 0x45BD84;
+        fp_fr_miss = g_base + 0x45BD54;
+        const uint32_t old[4] = {0xAA0003E1, 0xAA1503E0, 0x97F71619, 0x340001A0};
+        PatchJump("V9 frame model bernama typo", 0x45BD44, old, (void*)fp_fr_stub);
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1139,5 +1218,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 7, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 8, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

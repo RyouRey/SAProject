@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.7
+# FixPatch (mod AML) v1.8
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.7 lengkap: `selesai: 43 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.8 lengkap: `selesai: 47 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -77,6 +77,14 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | A1 | NPC tidak pernah mengajak CJ ngobrol soal cuaca | topik cuaca ikut dipilih; CJ yang setuju cuaca jelek menjawab dengan kalimat cuaca, bukan kalimat menolak |
 | A2 | Scanner polisi tidak menyebut Queens dan menyebut Temple dengan nama area lain | tabel nama area dibetulkan |
 | A3 | Ped yang disemprot pilox/pemadam atau kena gas air mata tidak pernah memakai suara "disemprot" | suara PAIN_SPRAYED dipakai (pukulan memakai kaleng pilox juga ikut, tidak dibedakan) |
+
+## Fix batch 9 (v1.8, visual kendaraan)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V6 | Roda belakang ganda (Yosemite, Tanker, dll.) tidak tampil, tergambar di dalam roda lain | matriks roda tambahan tidak lagi ditandai identity |
+| V7 | extra6 kendaraan tidak pernah dipilih | pilihan extras mencakup keenamnya |
+| V8 | Extras yang diminta (mobil simpanan/skrip) terbawa ke kendaraan lain: taksi tanpa lampu, motor tanpa mesin | permintaan ikut dihapus oleh model tanpa extras |
+| V9 | Bagian model dengan nama frame typo tidak ditemukan: roda DFT-30, suspensi Dumper, lampu belakang Uranus, sikat Sweeper, radar Predator/Tropic, elevator Dodo | nama typo itu ikut diterima |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
