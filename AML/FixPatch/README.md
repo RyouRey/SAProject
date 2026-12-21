@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.1
+# FixPatch (mod AML) v1.2
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -8,7 +8,8 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 1. APK harus sudah memuat AML (libAML.so).
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
-   Setiap fix tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
+   Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.2 lengkap: `selesai: 22 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -34,6 +35,14 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | G7 | Klon CJ di roadblock geng (zona tanpa geng) | tanpa model geng, roadblock tidak diberi ped |
 | G8 | Pesawat muncul di dalam gedung lalu langsung jatuh | cek gedung memakai nomor sektor yang benar |
 | V2 | Bintang jatuh di langit malam berwarna hitam | tekstur dilepas sebelum garisnya digambar |
+
+## Fix batch 3 (v1.2)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| G9 | CJ terbakar di mana saja saat ada BMX (parkir/milik NPC) dekat api | CJ terbakar hanya kalau dia pengendara BMX itu; ban tetap pecah |
+| G10 | Blip anggota geng CJ hilang saat gang war selesai | anggota grup pemain dilewati |
+| G11 | Dua mobil yang bertabrakan rusak di bagian yang sama | mobil kedua memakai bagian yang memang kena |
+| G12 | Mobil car generator di interior tidak terlihat (rumah Madd Dogg) | kendaraan di ketinggian interior masuk semua area |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

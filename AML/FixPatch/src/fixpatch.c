@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.1"
+#define FIXPATCH_VERSION "1.2"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -285,6 +285,15 @@ static void h_VehicleDtor(void* v) {
     o_VehicleDtor(v);
 }
 
+// ---------------------------------------------------------------- G12: mobil car generator di interior tidak terlihat
+// Interior dibangun di atas peta (z >= 950), tapi kendaraan generator dibuat di area 0 (luar), jadi tidak pernah
+// digambar di tempatnya (misalnya dua mobil di rumah Madd Dogg). Fix (SilentPatch): kendaraan itu masuk semua area.
+__attribute__((visibility("hidden"))) void fp_cargen_area(uint8_t* v) {
+    float* m = *(float**)(v + 0x18);
+    float z = m ? m[14] : *(float*)(v + 0x10);
+    if (z >= 950.0f) v[0x4B] = 13; // m_areaCode = semua area
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -293,6 +302,15 @@ void fp_nitro_stub(void);
 void fp_gun_stub(void);
 void fp_plane_stub(void);
 void fp_star_stub(void);
+uintptr_t fp_bmx_findplayer, fp_bmx_onfire, fp_bmx_go, fp_bmx_skip;
+uintptr_t fp_gw_ingroup, fp_gw_go, fp_gw_skip;
+uintptr_t fp_dmg_ret;
+uintptr_t fp_cg_ret1, fp_cg_add, fp_cg_go, fp_cg_skip;
+void fp_bmx_stub(void);
+void fp_gw_stub(void);
+void fp_dmg_stub(void);
+void fp_cg_stub1(void);
+void fp_cg_stub2(void);
 
 __asm__(
     ".text\n"
@@ -383,6 +401,109 @@ __asm__(
     "  blr x16\n"
     "  adrp x16, fp_ret_star\n"
     "  ldr x16, [x16, :lo12:fp_ret_star]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_bmx_stub\n"
+    ".globl fp_bmx_stub\n"
+    "fp_bmx_stub:\n"
+    // CFire::ProcessFire, BMX dekat api: CJ ikut terbakar hanya kalau dia pengendara BMX itu (x22 = BMX).
+    "  mov w0, #-1\n"
+    "  adrp x16, fp_bmx_findplayer\n"
+    "  ldr x16, [x16, :lo12:fp_bmx_findplayer]\n"
+    "  blr x16\n"
+    "  ldr x8, [x22, #0x5a0]\n"
+    "  cmp x8, x0\n"
+    "  b.ne 1f\n"
+    "  adrp x16, fp_bmx_onfire\n"
+    "  ldr x16, [x16, :lo12:fp_bmx_onfire]\n"
+    "  blr x16\n"
+    "  mov w0, #-1\n"
+    "  adrp x16, fp_bmx_go\n"
+    "  ldr x16, [x16, :lo12:fp_bmx_go]\n"
+    "  br x16\n"
+    "1:\n"
+    "  adrp x16, fp_bmx_skip\n"
+    "  ldr x16, [x16, :lo12:fp_bmx_skip]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_gw_stub\n"
+    ".globl fp_gw_stub\n"
+    "fp_gw_stub:\n"
+    // CGangWars::ReleasePedsInAttackWave: anggota grup pemain (x22) tetap punya blip saat gang war selesai.
+    "  sub sp, sp, #32\n"
+    "  stp x10, x11, [sp]\n"
+    "  str x12, [sp, #16]\n"
+    "  mov x0, x22\n"
+    "  adrp x16, fp_gw_ingroup\n"
+    "  ldr x16, [x16, :lo12:fp_gw_ingroup]\n"
+    "  blr x16\n"
+    "  ldp x10, x11, [sp]\n"
+    "  ldr x12, [sp, #16]\n"
+    "  add sp, sp, #32\n"
+    "  tbnz w0, #0, 1f\n"
+    "  ldr x8, [x23]\n"
+    "  mov x10, #0x9d09\n"
+    "  movk x10, #0x3940, lsl #16\n"
+    "  movk x10, #0xf8a, lsl #32\n"
+    "  adrp x16, fp_gw_go\n"
+    "  ldr x16, [x16, :lo12:fp_gw_go]\n"
+    "  br x16\n"
+    "1:\n"
+    "  adrp x16, fp_gw_skip\n"
+    "  ldr x16, [x16, :lo12:fp_gw_skip]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_dmg_stub\n"
+    ".globl fp_dmg_stub\n"
+    "fp_dmg_stub:\n"
+    // CPhysical::SetDamagedPieceRecord: entity kedua (s8 = fReverseNormal < 0) memakai pieceB, bukan pieceA.
+    "  fcmp s8, #0.0\n"
+    "  b.mi 1f\n"
+    "  ldrb w8, [x21, #0x21]\n"
+    "  b 2f\n"
+    "1: ldrb w8, [x21, #0x24]\n"
+    "2: ldr x0, [x19, #0x128]\n"
+    "  add x22, x19, #0x128\n"
+    "  str s0, [x19, #0x124]\n"
+    "  adrp x16, fp_dmg_ret\n"
+    "  ldr x16, [x16, :lo12:fp_dmg_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_cg_stub1\n"
+    ".globl fp_cg_stub1\n"
+    "fp_cg_stub1:\n"
+    "  ldrb w8, [x19, #0xd]\n"
+    "  orr w8, w8, #1\n"
+    "  strb w8, [x19, #0xd]\n"
+    "  mov x0, x21\n"
+    "  bl fp_cargen_area\n"
+    "  mov x0, x21\n"
+    "  adrp x16, fp_cg_ret1\n"
+    "  ldr x16, [x16, :lo12:fp_cg_ret1]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_cg_stub2\n"
+    ".globl fp_cg_stub2\n"
+    "fp_cg_stub2:\n"
+    "  mov x0, x21\n"
+    "  bl fp_cargen_area\n"
+    "  mov x0, x21\n"
+    "  adrp x16, fp_cg_add\n"
+    "  ldr x16, [x16, :lo12:fp_cg_add]\n"
+    "  blr x16\n"
+    "  cmp w20, #0x24c\n"
+    "  b.ne 1f\n"
+    "  adrp x16, fp_cg_go\n"
+    "  ldr x16, [x16, :lo12:fp_cg_go]\n"
+    "  br x16\n"
+    "1:\n"
+    "  adrp x16, fp_cg_skip\n"
+    "  ldr x16, [x16, :lo12:fp_cg_skip]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -490,6 +611,41 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         if (fp_star_state && fp_star_xform) PatchJump("V2 bintang jatuh hitam", 0x6C36A4, old, (void*)fp_star_stub);
         else g_skip++;
     }
+    // --- Batch 3
+    {   // G9 CJ terbakar di mana saja saat ada BMX dekat api
+        fp_bmx_findplayer = (uintptr_t)Sym(h, "_Z13FindPlayerPedi");
+        fp_bmx_onfire = (uintptr_t)Sym(h, "_ZN10CPlayerPed17DoStuffToGoOnFireEv");
+        fp_bmx_go = g_base + 0x4D3F14;
+        fp_bmx_skip = g_base + 0x4D3F30;
+        const uint32_t old[4] = {0x12800000, 0x97F5502E, 0x97F56335, 0x12800000};
+        if (fp_bmx_findplayer && fp_bmx_onfire) PatchJump("G9 CJ terbakar karena BMX dekat api", 0x4D3F04, old, (void*)fp_bmx_stub);
+        else g_skip++;
+    }
+    {   // G10 blip anggota geng pemain hilang saat gang war selesai
+        fp_gw_ingroup = (uintptr_t)Sym(h, "_ZN10CPedGroups16IsInPlayersGroupEPK4CPed");
+        fp_gw_go = g_base + 0x3D0CB8;
+        fp_gw_skip = g_base + 0x3D0CF4;
+        const uint32_t old[4] = {0xF94002E8, 0xD293A12A, 0xF2A7280A, 0xF2C1F14A};
+        if (fp_gw_ingroup) PatchJump("G10 blip grup pemain setelah gang war", 0x3D0CA8, old, (void*)fp_gw_stub);
+        else g_skip++;
+    }
+    {   // G11 dua mobil yang bertabrakan rusak di bagian yang sama
+        fp_dmg_ret = g_base + 0x4E0CD4;
+        const uint32_t old[4] = {0x394086A8, 0xF9409660, 0x9104A276, 0xBD012660};
+        PatchJump("G11 kerusakan tabrakan di mobil kedua", 0x4E0CC4, old, (void*)fp_dmg_stub);
+    }
+    {   // G12 mobil car generator di interior tidak terlihat (dua jalur CWorld::Add di DoInternalProcessing)
+        fp_cg_ret1 = g_base + 0x68FA90;
+        fp_cg_add = (uintptr_t)Sym(h, "_ZN6CWorld3AddEP7CEntity");
+        fp_cg_go = g_base + 0x68FACC;
+        fp_cg_skip = g_base + 0x68FBC0;
+        const uint32_t old1[4] = {0x39403668, 0xAA1503E0, 0x32000108, 0x39003668};
+        const uint32_t old2[4] = {0xAA1503E0, 0x97EE6DC8, 0x7109329F, 0x540007C1};
+        if (fp_cg_add) {
+            PatchJump("G12 mobil generator di interior (1)", 0x68FA80, old1, (void*)fp_cg_stub1);
+            PatchJump("G12 mobil generator di interior (2)", 0x68FABC, old2, (void*)fp_cg_stub2);
+        } else g_skip += 2;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -499,5 +655,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 1, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 2, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
