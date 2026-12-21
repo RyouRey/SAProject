@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.8
+# FixPatch (mod AML) v1.9
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.8 lengkap: `selesai: 47 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.9 lengkap: `selesai: 48 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -85,6 +85,11 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | V7 | extra6 kendaraan tidak pernah dipilih | pilihan extras mencakup keenamnya |
 | V8 | Extras yang diminta (mobil simpanan/skrip) terbawa ke kendaraan lain: taksi tanpa lampu, motor tanpa mesin | permintaan ikut dihapus oleh model tanpa extras |
 | V9 | Bagian model dengan nama frame typo tidak ditemukan: roda DFT-30, suspensi Dumper, lampu belakang Uranus, sikat Sweeper, radar Predator/Tropic, elevator Dodo | nama typo itu ikut diterima |
+
+## Fix batch 10 (v1.9)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V10 | Bagian bergerak tidak pernah bergerak | scoop kap Phoenix membuka saat digas lalu bergetar, sikat Sweeper berputar saat mesin hidup, parabola Newsvan berputar |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

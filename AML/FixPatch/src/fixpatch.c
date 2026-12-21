@@ -20,11 +20,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <math.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.8"
+#define FIXPATCH_VERSION "1.9"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -432,6 +433,54 @@ __attribute__((visibility("hidden"))) int fp_frame_match(const char* name, const
     return 1;
 }
 
+// ---------------------------------------------------------------- V10: bagian bergerak yang tidak pernah bergerak
+// Dipanggil setelah CAutomobile::PreRender. Scoop kap Phoenix membuka dengan gas lalu bergetar, sikat Sweeper berputar
+// (mesin hidup) dan parabola Newsvan berputar. Fix (SilentPatch); butuh V9 untuk sikat Sweeper (nama frame misca/miscb).
+static void (*g_SetCompRot)(void*, void*, int, float, bool);
+static void* (*g_GetFrameFromId)(void*, int);
+static void** g_modelInfo;
+static float* g_timeStep;
+static uint32_t* g_timeMs;
+static void* (*g_FrameUpdate)(void*);
+static void Dirty(void* f) { if (f && g_FrameUpdate) g_FrameUpdate(f); }
+__attribute__((visibility("hidden"))) void fp_moving_parts(uint8_t* car) {
+    int model = *(int16_t*)(car + 0x32);
+    if (model != 603 && model != 574 && model != 582) return;
+    int status = car[0x5A] >> 3;
+    bool engine = car[0x568] & 0x10;                       // bEngineOn
+    bool driven = status == 0 || status == 2 || status == 3; // PLAYER, SIMPLE, PHYSICS
+    void* miscA = *(void**)(car + 0x8A0);
+    void* miscB = *(void**)(car + 0x8A8);
+    float ts = *g_timeStep;
+    float* prop = (float*)(car + 0xB8C);                    // PropRotate
+    float* gun = (float*)(car + 0xB80);                     // GunOrientation
+    if (model == 603 && miscA && engine) {                  // Phoenix: scoop kap (misc_a)
+        uint8_t* mi = (uint8_t*)g_modelInfo[model];
+        void* mframe = mi ? g_GetFrameFromId(*(void**)(mi + 0x40), 20) : NULL;
+        if (mframe) memcpy((uint8_t*)miscA + 0x20, (uint8_t*)mframe + 0x20, 0x40); // matriks frame model
+        float angle = 0.0f, gas = *(float*)(car + 0x608);
+        if (fabsf(gas) > 0.0f) {
+            if (*prop < 1.3f) angle = *prop = fminf(*prop + 0.1f * ts, 1.3f);
+            else angle = *prop + sinf((float)(*g_timeMs % 10000) / 70.0f) * 0.13f;
+        } else if (*prop > 0.0f) {
+            angle = *prop = fmaxf(*prop - 0.05f * ts, 0.0f);
+        }
+        g_SetCompRot(car, miscA, 0, angle, false);
+        Dirty(miscA);
+    } else if (model == 574 && engine && driven) {         // Sweeper: sikat (misc_a, misc_b)
+        float a = ts * 0.3f;
+        g_SetCompRot(car, miscA, 2, a, false);
+        g_SetCompRot(car, miscB, 2, -a, false);
+        Dirty(miscA);
+        Dirty(miscB);
+    } else if (model == 582 && driven && miscA) {          // Newsvan: parabola (misc_a)
+        *gun += ts * 0.05f;
+        if (*gun > 6.2831853f) *gun -= 6.2831853f;
+        g_SetCompRot(car, miscA, 2, *gun, true);
+        Dirty(miscA);
+    }
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -468,6 +517,8 @@ void fp_sp_stub(void);
 uintptr_t fp_ex_used, fp_ex_touse, fp_ex_ret, fp_fr_hit, fp_fr_miss;
 void fp_ex_stub(void);
 void fp_fr_stub(void);
+uintptr_t fp_pr_cont;
+void fp_pr_stub(void);
 
 __asm__(
     ".text\n"
@@ -923,6 +974,27 @@ __asm__(
     "1:\n"
     "  adrp x16, fp_fr_miss\n"
     "  ldr x16, [x16, :lo12:fp_fr_miss]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_pr_stub\n"
+    ".globl fp_pr_stub\n"
+    "fp_pr_stub:\n"
+    // CAutomobile::PreRender (awal fungsi): jalankan fungsi asli, lalu fp_moving_parts(this).
+    "  stp x29, x30, [sp, #-32]!\n"
+    "  mov x29, sp\n"
+    "  str x0, [sp, #16]\n"
+    "  bl 1f\n"
+    "  ldr x0, [sp, #16]\n"
+    "  bl fp_moving_parts\n"
+    "  ldp x29, x30, [sp], #32\n"
+    "  ret\n"
+    "1: sub sp, sp, #0x1e0\n"
+    "  stp d15, d14, [sp, #0x140]\n"
+    "  stp d13, d12, [sp, #0x150]\n"
+    "  stp d11, d10, [sp, #0x160]\n"
+    "  adrp x16, fp_pr_cont\n"
+    "  ldr x16, [x16, :lo12:fp_pr_cont]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1209,6 +1281,20 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         const uint32_t old[4] = {0xAA0003E1, 0xAA1503E0, 0x97F71619, 0x340001A0};
         PatchJump("V9 frame model bernama typo", 0x45BD44, old, (void*)fp_fr_stub);
     }
+    // --- Batch 10
+    {   // V10 bagian bergerak: scoop Phoenix, sikat Sweeper, parabola Newsvan
+        g_SetCompRot = (void (*)(void*, void*, int, float, bool))Sym(h, "_ZN8CVehicle20SetComponentRotationEP7RwFrameifb");
+        g_GetFrameFromId = (void* (*)(void*, int))Sym(h, "_ZN15CClumpModelInfo14GetFrameFromIdEP7RpClumpi");
+        g_modelInfo = (void**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
+        g_timeStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+        g_timeMs = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+        g_FrameUpdate = (void* (*)(void*))Sym(h, "_Z20RwFrameUpdateObjectsP7RwFrame");
+        fp_pr_cont = g_base + 0x67A610;
+        const uint32_t old[4] = {0xD10783FF, 0x6D143BEF, 0x6D1533ED, 0x6D162BEB};
+        if (g_SetCompRot && g_GetFrameFromId && g_modelInfo && g_timeStep && g_timeMs)
+            PatchJump("V10 bagian bergerak (Phoenix, Sweeper, Newsvan)", 0x67A600, old, (void*)fp_pr_stub);
+        else g_skip++;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1218,5 +1304,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 8, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 9, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

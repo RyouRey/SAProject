@@ -6,5 +6,5 @@ cd "$(dirname "$0")"
 ${CC:-clang} --target=aarch64-linux-android24 -O2 -fPIC -shared -Wall \
   -fvisibility=hidden -fuse-ld=lld -Wl,-soname,libFixPatch.so -Wl,-z,nodelete \
   -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-s \
-  src/fixpatch.c -o libFixPatch.so -llog -ldl
+  src/fixpatch.c -o libFixPatch.so -llog -ldl -lm
 echo "Jadi: $(pwd)/libFixPatch.so"
