@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.3"
+#define FIXPATCH_VERSION "1.4"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -317,6 +317,23 @@ static void h_FxSetMatrix(void* fx, void* mat) {
     o_FxSetMatrix(fx, mat);
 }
 
+// ---------------------------------------------------------------- G15: polisi motor tetap menembak tanpa bintang
+// Sopir motor polisi diberi urutan tugas (naik motor + drive-by ke pemain). Saat motornya kembali patroli karena
+// bintang hilang, urutan itu tidak dibatalkan. Fix (SilentPatch): urutan yang berisi drive-by dibatalkan di situ.
+static bool (*g_SeqContains)(void*, int);
+__attribute__((visibility("hidden"))) void fp_bike_abort(uint8_t* v) {
+    uint8_t* ped = *(uint8_t**)(v + 0x5A0);           // pDriver
+    if (!ped || !g_SeqContains) return;
+    uint8_t* intel = *(uint8_t**)(ped + 0x538);       // CPedIntelligence
+    if (!intel) return;
+    void* task = *(void**)(intel + 0x20);             // tugas primer (TASK_PRIORITY_PRIMARY)
+    if (!task) return;
+    void** vt = *(void***)task;
+    if (((int (*)(void*))vt[5])(task) != 244) return; // GetTaskType == TASK_COMPLEX_SEQUENCE
+    if (!g_SeqContains(task, 1022)) return;           // berisi TASK_SIMPLE_GANG_DRIVEBY
+    ((bool (*)(void*, void*, int, void*))vt[7])(task, ped, 1, NULL); // MakeAbortable(URGENT)
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -336,6 +353,10 @@ void fp_cg_stub1(void);
 void fp_cg_stub2(void);
 uintptr_t fp_q2e_ret;
 void fp_q2e_stub(void);
+uintptr_t fp_rd_ret, fp_dr_ret, fp_bk_join, fp_bk_ret;
+void fp_rd_stub(void);
+void fp_dr_stub(void);
+void fp_bk_stub(void);
 
 __asm__(
     ".text\n"
@@ -546,6 +567,57 @@ __asm__(
     "  mov v1.16b, v8.16b\n"
     "  adrp x16, fp_q2e_ret\n"
     "  ldr x16, [x16, :lo12:fp_q2e_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_rd_stub\n"
+    ".globl fp_rd_stub\n"
+    "fp_rd_stub:\n"
+    // CVehicle::RemoveDriver: kendaraan yang sudah hancur (status 5) tetap hancur, tidak diubah jadi ABANDONED.
+    "  add x19, x20, #0x5a0\n"
+    "  and w9, w8, #0xf8\n"
+    "  cmp w9, #0x28\n"
+    "  b.eq 1f\n"
+    "  orr w9, wzr, #0x20\n"
+    "  bfxil w9, w8, #0, #3\n"
+    "  strb w9, [x20, #0x5a]\n"
+    "1:\n"
+    "  adrp x16, fp_rd_ret\n"
+    "  ldr x16, [x16, :lo12:fp_rd_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_dr_stub\n"
+    ".globl fp_dr_stub\n"
+    "fp_dr_stub:\n"
+    // CTaskComplexCarSlowBeDraggedOut::PrepareVehicleForPedExit: sama, status hancur dipertahankan.
+    "  ldrb w10, [x8, #0x5a]\n"
+    "  and w11, w10, #0xf8\n"
+    "  cmp w11, #0x28\n"
+    "  b.eq 1f\n"
+    "  and w10, w10, #0x7\n"
+    "  orr w9, w10, w9\n"
+    "  strb w9, [x8, #0x5a]\n"
+    "1:\n"
+    "  adrp x16, fp_dr_ret\n"
+    "  ldr x16, [x16, :lo12:fp_dr_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_bk_stub\n"
+    ".globl fp_bk_stub\n"
+    "fp_bk_stub:\n"
+    // CCarAI::BackToCruisingIfNoWantedLevel: setelah JoinCarWithRoadSystem, batalkan drive-by sopir.
+    "  mov x0, x19\n"
+    "  adrp x16, fp_bk_join\n"
+    "  ldr x16, [x16, :lo12:fp_bk_join]\n"
+    "  blr x16\n"
+    "  mov x0, x19\n"
+    "  bl fp_bike_abort\n"
+    "  add x8, x19, #0x4e9\n"
+    "  orr w9, wzr, #0x100\n"
+    "  adrp x16, fp_bk_ret\n"
+    "  ldr x16, [x16, :lo12:fp_bk_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -710,6 +782,23 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         const uint32_t old[4] = {0x1F2E0580, 0x1F0BA961, 0x1E21C028, 0x4EA81D01};
         PatchJump("G13 IK lengan NaN (QuatToEuler)", 0x5D1BB4, old, (void*)fp_q2e_stub);
     }
+    // --- Batch 5
+    {   // G14 mobil meledak dua kali saat sopir keluar: status "hancur" tidak lagi ditimpa
+        fp_rd_ret = g_base + 0x6A8454;
+        fp_dr_ret = g_base + 0x6142C8;
+        const uint32_t old1[4] = {0x321B03E9, 0x91168293, 0x33000909, 0x39016A89};
+        const uint32_t old2[4] = {0x3941690A, 0x1200094A, 0x2A090149, 0x39016909};
+        PatchJump("G14 mobil meledak dua kali (RemoveDriver)", 0x6A8444, old1, (void*)fp_rd_stub);
+        PatchJump("G14 mobil meledak dua kali (diseret keluar)", 0x6142B8, old2, (void*)fp_dr_stub);
+    }
+    {   // G15 polisi motor tetap menembak setelah bintang hilang
+        g_SeqContains = (bool (*)(void*, int))Sym(h, "_ZN20CTaskComplexSequence8ContainsEi");
+        fp_bk_join = (uintptr_t)Sym(h, "_ZN8CCarCtrl21JoinCarWithRoadSystemEP8CVehicle");
+        fp_bk_ret = g_base + 0x3A6DA8;
+        const uint32_t old[4] = {0xAA1303E0, 0x97FA1C65, 0x9113A668, 0x321803E9};
+        if (g_SeqContains && fp_bk_join) PatchJump("G15 polisi motor berhenti menembak", 0x3A6D98, old, (void*)fp_bk_stub);
+        else g_skip++;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -719,5 +808,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 3, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 4, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
