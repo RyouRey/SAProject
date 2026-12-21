@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.5
+# FixPatch (mod AML) v1.6
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.5 lengkap: `selesai: 35 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.6 lengkap: `selesai: 39 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -64,6 +64,12 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | G16 | Mobil meledak selalu kehilangan roda kiri depan (roda kanan belakang tidak pernah lepas) | roda mana pun bisa lepas, dan yang terlempar adalah roda yang memang lepas |
 | G17 | Tug tidak bisa menarik kereta bagasi & tangga bandara | kait derek memakai misc_b bila tidak ada misc_a |
 | G18 | Trailer artict3 tidak bisa disambung berantai | artict3 memberi kait di belakangnya |
+
+## Fix batch 7 (v1.6)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| G19 | New Game / load dari game yang sedang jalan mewarisi sisa game sebelumnya (senjata tetap setelah mati, respray & bom gratis, timer ambulans/pemadam/pengemudi gila, penghitung skill, setelan misi yang terputus: zona militer, detonasi jarak jauh, SAM, latihan gang war) | semua diset ke nilai awal dulu; load tetap membaca nilai tersimpan |
+| G20 | Garasi impound tidak berfungsi | mobil pemain masuk impound saat ditangkap, hanya mobil & motor yang disimpan, mobil di dalam garasi mana pun tidak dihapus |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

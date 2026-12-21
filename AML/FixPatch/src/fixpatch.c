@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.5"
+#define FIXPATCH_VERSION "1.6"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -359,6 +359,61 @@ __attribute__((visibility("hidden"))) int fp_artict3(uint8_t* t, float* out) {
     return 1;
 }
 
+// ---------------------------------------------------------------- G19: New Game mewarisi sisa game sebelumnya
+// CGame::ReInitGameObjectVariables tidak mengembalikan variabel ini ke nilai awal, jadi New Game / load dari game
+// yang sedang jalan mewarisinya: senjata tetap setelah mati/ditangkap (pacar), respray & bom gratis, timer ambulans,
+// pemadam & pengemudi gila, teks bantuan keluar mobil, penghitung skill, dan setelan misi yang terputus (latihan gang
+// war, zona militer, detonasi jarak jauh, SAM Area 51/kapal induk). Fix (SilentPatch): diset ke nilai awal dulu;
+// load lalu membaca nilai yang tersimpan seperti biasa.
+typedef struct { const char* sym; int size; uint32_t value; } ResetVar;
+static const ResetVar kReset[] = {
+    {"_ZN10CGameLogic23bPenaltyForDeathAppliesE", 1, 1},
+    {"_ZN10CGameLogic24bPenaltyForArrestAppliesE", 1, 1},
+    {"_ZN8CGarages15RespraysAreFreeE", 1, 0},
+    {"_ZN8CGarages12BombsAreFreeE", 1, 0},
+    {"_ZN8CCarCtrl24LastTimeAmbulanceCreatedE", 4, 0},
+    {"_ZN8CCarCtrl24LastTimeFireTruckCreatedE", 4, 0},
+    {"_ZN10CPlayerPed39bHasDisplayedPlayerQuitEnterCarHelpTextE", 1, 0},
+    {"_ZN6CStats19m_CycleSkillCounterE", 4, 0},
+    {"_ZN6CStats23m_SwimUnderWaterCounterE", 4, 0},
+    {"_ZN6CStats15m_WeaponCounterE", 4, 0},
+    {"_ZN6CStats21m_LastWeaponTypeFiredE", 4, 0},
+    {"_ZN6CStats14m_DeathCounterE", 4, 0},
+    {"_ZN6CStats18m_MaxHealthCounterE", 4, 0},
+    {"_ZN6CStats20m_AddToHealthCounterE", 4, 0},
+    {"_ZN9CGangWars16bTrainingMissionE", 1, 0},
+    {"_ZN9CGangWars32bCanTriggerGangWarWhenOnAMissionE", 1, 0},
+    {"_ZN10CCullZones22bMilitaryZonesDisabledE", 1, 0},
+    {"_ZN8CVehicle24bDisableRemoteDetonationE", 1, 0},
+    {"_ZN8CVehicle33bDisableRemoteDetonationOnContactE", 1, 0},
+    {"_ZN7CObject22bArea51SamSiteDisabledE", 1, 0},
+    {"_ZN7CObject31bAircraftCarrierSamSiteDisabledE", 1, 1},
+};
+static void* g_resetAddr[sizeof kReset / sizeof kReset[0]];
+static float* g_madDriver;
+static uint32_t g_rng = 12345;
+__attribute__((visibility("hidden"))) void fp_newgame_reset(void) {
+    for (unsigned i = 0; i < sizeof kReset / sizeof kReset[0]; i++) {
+        if (!g_resetAddr[i]) continue;
+        if (kReset[i].size == 1) *(uint8_t*)g_resetAddr[i] = (uint8_t)kReset[i].value;
+        else *(uint32_t*)g_resetAddr[i] = kReset[i].value;
+    }
+    if (g_madDriver) { // CGeneral::GetRandomNumberInRange(600.0f, 1200.0f)
+        g_rng = g_rng * 1103515245u + 12345u;
+        *g_madDriver = 600.0f + (float)((g_rng >> 16) & 0xFFFF) / 65536.0f * 600.0f;
+    }
+}
+
+// ---------------------------------------------------------------- G20: garasi impound tidak berfungsi
+// Bagian 1: hanya mobil & motor yang disimpan di impound (helikopter, pesawat, trailer, perahu tidak muat/tidak bisa
+// dikeluarkan). Bagian 2 & 3 berupa patch kata di pemasangan.
+static void (*o_StoreImpound)(uint8_t*);
+static void h_StoreImpound(uint8_t* v) {
+    int base = *(int32_t*)(v + 0x734), type = *(int32_t*)(v + 0x738);
+    bool ok = base == 9 || (base == 0 && type != 3 && type != 4 && type != 11); // BIKE; AUTOMOBILE bukan HELI/PLANE/TRAILER
+    if (ok) o_StoreImpound(v);
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -386,6 +441,8 @@ uintptr_t fp_wh_spawn, fp_wh_forall, fp_wh_cb, fp_wh_ret, fp_tb_ltm, fp_tb_none,
 void fp_wh_stub(void);
 void fp_tb_stub(void);
 void fp_tr_stub(void);
+uintptr_t fp_ng_x19, fp_ng_ret;
+void fp_ng_stub(void);
 
 __asm__(
     ".text\n"
@@ -721,6 +778,23 @@ __asm__(
     "  mov x19, x1\n"
     "  adrp x16, fp_tr_ret\n"
     "  ldr x16, [x16, :lo12:fp_tr_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_ng_stub\n"
+    ".globl fp_ng_stub\n"
+    "fp_ng_stub:\n"
+    // CGame::ReInitGameObjectVariables (awal fungsi): reset variabel dulu, lalu prolog asli (adrp diganti alamat jadi).
+    "  stp x29, x30, [sp, #-16]!\n"
+    "  bl fp_newgame_reset\n"
+    "  ldp x29, x30, [sp], #16\n"
+    "  str x19, [sp, #-0x20]!\n"
+    "  stp x29, x30, [sp, #0x10]\n"
+    "  add x29, sp, #0x10\n"
+    "  adrp x19, fp_ng_x19\n"
+    "  ldr x19, [x19, :lo12:fp_ng_x19]\n"
+    "  adrp x16, fp_ng_ret\n"
+    "  ldr x16, [x16, :lo12:fp_ng_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -931,6 +1005,32 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         if (g_FrameGetLTM) PatchJump("G18 trailer artict3 berantai", 0x69F630, old, (void*)fp_tr_stub);
         else g_skip++;
     }
+    // --- Batch 7
+    {   // G19 New Game mewarisi sisa game sebelumnya
+        int found = 0, n = (int)(sizeof kReset / sizeof kReset[0]);
+        for (int i = 0; i < n; i++) if ((g_resetAddr[i] = Sym(h, kReset[i].sym))) found++;
+        g_madDriver = (float*)Sym(h, "_ZN8CCarCtrl29TimeNextMadDriverChaseCreatedE");
+        fp_ng_x19 = g_base + 0x851000; // hasil adrp asli di 0x4D5CFC
+        fp_ng_ret = g_base + 0x4D5D00;
+        const uint32_t old[4] = {0xF81E0FF3, 0xA9017BFD, 0x910043FD, 0x90001BF3};
+        if (found == n && g_madDriver) PatchJump("G19 New Game mewarisi sisa game sebelumnya", 0x4D5CF0, old, (void*)fp_ng_stub);
+        else { LOGW("LEWATI G19: %d dari %d variabel ditemukan", found, n); g_skip++; }
+    }
+    {   // G20 garasi impound
+        HookSlot("G20 impound: hanya mobil & motor", 0x83FC20, 0x3DA860, (void*)h_StoreImpound, (void**)&o_StoreImpound);
+        // ditangkap: daftar kendaraan pemain tidak dikosongkan sebelum area dibersihkan (dikosongkan setelahnya oleh
+        // RestorePlayerStuffDuringResurrection), jadi mobil pemain benar-benar masuk impound
+        const Word w1[] = {{0x3CE088, 0x97F982EE, 0xD503201F}};
+        PatchWords("G20 impound: mobil pemain saat ditangkap", w1, 1);
+        // CCarCtrl::PossiblyRemoveVehicle: mobil di dalam garasi mana pun tidak dihapus (sebelumnya hanya garasi
+        // persembunyian), jadi mobil yang dikeluarkan impound tidak langsung hilang
+        const Word w2[] = {
+            {0x3B05BC, 0x97F9F28D, 0x97F9C489}, // bl IsPointWithinHideOutGarage -> IsPointWithinAnyGarage
+            {0x3B0674, 0x97F9F25F, 0x97F9C45B},
+            {0x3B07BC, 0x97F9F20D, 0x97F9C409},
+        };
+        PatchWords("G20 impound: mobil di garasi tidak dihapus", w2, 3);
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -940,5 +1040,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 5, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 6, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
