@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.4"
+#define FIXPATCH_VERSION "1.5"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -334,6 +334,31 @@ __attribute__((visibility("hidden"))) void fp_bike_abort(uint8_t* v) {
     ((bool (*)(void*, void*, int, void*))vt[7])(task, ped, 1, NULL); // MakeAbortable(URGENT)
 }
 
+// ---------------------------------------------------------------- G16: mobil meledak selalu kehilangan roda kiri depan
+// CDamageManager::FuckCarCompletely memilih roda yang lepas dari 0..2 (roda kanan belakang tidak pernah), lalu
+// CAutomobile::BlowUpCar selalu melempar & menyembunyikan roda kiri depan, apa pun yang dipilih. Fix: pilihan 0..3, dan
+// roda yang dilempar adalah roda yang dicatat lepas (roda tengah kendaraan 6 roda tidak diurus).
+static void* (*g_FrameGetLTM)(void*);
+__attribute__((visibility("hidden"))) int fp_wheel_node(uint8_t* car) {
+    static const int node[4] = {5, 7, 2, 4};     // FL, RL, FR, RR -> CAR_WHEEL_LF, _LR, _RF, _RR
+    for (int i = 0; i < 4; i++)
+        if (car[0x75D + i] == 2 && *(void**)(car + 0x800 + node[i] * 8)) // m_Wheel[i] == DT_WHEEL_MISSING
+            return node[i];
+    return 5;
+}
+
+// ---------------------------------------------------------------- G18: trailer artict3 tidak bisa disambung berantai
+// CTrailer::GetTowBarPos hanya memberi titik derek bila diminta posisi umum, jadi trailer lain tidak pernah bisa
+// menempel ke artict3. Fix (SilentPatch): artict3 memberi kait misc_b di belakangnya.
+__attribute__((visibility("hidden"))) int fp_artict3(uint8_t* t, float* out) {
+    if (*(int16_t*)(t + 0x32) != 591 || !g_FrameGetLTM) return 0; // MODEL_ARTICT3
+    void* f = *(void**)(t + 0x8A8);                                // m_aCarNodes[CAR_MISC_B]
+    if (!f) return 0;
+    float* m = (float*)g_FrameGetLTM(f);
+    out[0] = m[12]; out[1] = m[13]; out[2] = m[14];
+    return 1;
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -357,6 +382,10 @@ uintptr_t fp_rd_ret, fp_dr_ret, fp_bk_join, fp_bk_ret;
 void fp_rd_stub(void);
 void fp_dr_stub(void);
 void fp_bk_stub(void);
+uintptr_t fp_wh_spawn, fp_wh_forall, fp_wh_cb, fp_wh_ret, fp_tb_ltm, fp_tb_none, fp_tb_ret, fp_tr_ret;
+void fp_wh_stub(void);
+void fp_tb_stub(void);
+void fp_tr_stub(void);
 
 __asm__(
     ".text\n"
@@ -618,6 +647,80 @@ __asm__(
     "  orr w9, wzr, #0x100\n"
     "  adrp x16, fp_bk_ret\n"
     "  ldr x16, [x16, :lo12:fp_bk_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_wh_stub\n"
+    ".globl fp_wh_stub\n"
+    "fp_wh_stub:\n"
+    // CAutomobile::BlowUpCar: roda yang dilempar & disembunyikan = roda yang lepas (x20 = mobil).
+    "  sub sp, sp, #16\n"
+    "  mov x0, x20\n"
+    "  bl fp_wheel_node\n"
+    "  str w0, [sp]\n"
+    "  mov w1, w0\n"
+    "  orr w2, wzr, #1\n"
+    "  mov x0, x20\n"
+    "  adrp x16, fp_wh_spawn\n"
+    "  ldr x16, [x16, :lo12:fp_wh_spawn]\n"
+    "  blr x16\n"
+    "  ldr w9, [sp]\n"
+    "  add sp, sp, #16\n"
+    "  add x10, x20, #0x800\n"
+    "  ldr x0, [x10, w9, uxtw #3]\n"
+    "  str xzr, [sp, #8]\n"
+    "  adrp x16, fp_wh_cb\n"
+    "  ldr x1, [x16, :lo12:fp_wh_cb]\n"
+    "  add x2, sp, #8\n"
+    "  adrp x16, fp_wh_forall\n"
+    "  ldr x16, [x16, :lo12:fp_wh_forall]\n"
+    "  blr x16\n"
+    "  adrp x16, fp_wh_ret\n"
+    "  ldr x16, [x16, :lo12:fp_wh_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_tb_stub\n"
+    ".globl fp_tb_stub\n"
+    "fp_tb_stub:\n"
+    // CAutomobile::GetTowBarPos: tanpa misc_a, kait derek memakai misc_b (Tug).
+    "  ldr x8, [x0, #0x8a0]\n"
+    "  cbnz x8, 1f\n"
+    "  ldr x8, [x0, #0x8a8]\n"
+    "  cbnz x8, 1f\n"
+    "  adrp x16, fp_tb_none\n"
+    "  ldr x16, [x16, :lo12:fp_tb_none]\n"
+    "  br x16\n"
+    "1: mov x0, x8\n"
+    "  adrp x16, fp_tb_ltm\n"
+    "  ldr x16, [x16, :lo12:fp_tb_ltm]\n"
+    "  blr x16\n"
+    "  adrp x16, fp_tb_ret\n"
+    "  ldr x16, [x16, :lo12:fp_tb_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_tr_stub\n"
+    ".globl fp_tr_stub\n"
+    "fp_tr_stub:\n"
+    // CTrailer::GetTowBarPos (awal fungsi): artict3 memberi kaitnya sendiri, selain itu fungsi asli.
+    "  stp x29, x30, [sp, #-48]!\n"
+    "  stp x0, x1, [sp, #16]\n"
+    "  stp x2, x3, [sp, #32]\n"
+    "  bl fp_artict3\n"
+    "  cbz w0, 1f\n"
+    "  ldp x29, x30, [sp], #48\n"
+    "  mov w0, #1\n"
+    "  ret\n"
+    "1: ldp x2, x3, [sp, #32]\n"
+    "  ldp x0, x1, [sp, #16]\n"
+    "  ldp x29, x30, [sp], #48\n"
+    "  str x19, [sp, #-0x20]!\n"
+    "  stp x29, x30, [sp, #0x10]\n"
+    "  add x29, sp, #0x10\n"
+    "  mov x19, x1\n"
+    "  adrp x16, fp_tr_ret\n"
+    "  ldr x16, [x16, :lo12:fp_tr_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -799,6 +902,35 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         if (g_SeqContains && fp_bk_join) PatchJump("G15 polisi motor berhenti menembak", 0x3A6D98, old, (void*)fp_bk_stub);
         else g_skip++;
     }
+    // --- Batch 6
+    g_FrameGetLTM = (void* (*)(void*))Sym(h, "_Z13RwFrameGetLTMP7RwFrame");
+    {   // G16 roda yang lepas saat mobil meledak
+        const Word w[] = {{0x690ED8, 0x1E211001, 0x1E221001}}; // fmov s1,#3.0 -> #4.0: roda 0..3
+        fp_wh_spawn = g_base + 0x672B74;                       // CAutomobile::SpawnFlyingComponent
+        fp_wh_forall = (uintptr_t)Sym(h, "_Z20RwFrameForAllObjectsP7RwFramePFP8RwObjectS2_PvES3_");
+        fp_wh_cb = *(uintptr_t*)(g_base + 0x850340);           // GetCurrentAtomicObjectCB (dari GOT game)
+        fp_wh_ret = g_base + 0x67D5A8;
+        const uint32_t old[4] = {0x528000A1, 0x320003E2, 0xAA1403E0, 0x97FFD57A};
+        if (fp_wh_forall && fp_wh_cb) {
+            if (PatchJump("G16 roda yang lepas saat meledak (BlowUpCar)", 0x67D580, old, (void*)fp_wh_stub))
+                PatchWords("G16 roda yang lepas saat meledak (pilihan roda)", w, 1);
+            else g_skip++;
+        } else g_skip += 2;
+    }
+    {   // G17 kait derek Tug (misc_b)
+        fp_tb_ltm = (uintptr_t)g_FrameGetLTM;
+        fp_tb_none = g_base + 0x67F40C;
+        fp_tb_ret = g_base + 0x67F378;
+        const uint32_t old[4] = {0xF9445008, 0xB4000508, 0xAA0803E0, 0x97EEB8DB};
+        if (fp_tb_ltm) PatchJump("G17 kait derek Tug", 0x67F368, old, (void*)fp_tb_stub);
+        else g_skip++;
+    }
+    {   // G18 trailer artict3 berantai
+        fp_tr_ret = g_base + 0x69F640;
+        const uint32_t old[4] = {0xF81E0FF3, 0xA9017BFD, 0x910043FD, 0xAA0103F3};
+        if (g_FrameGetLTM) PatchJump("G18 trailer artict3 berantai", 0x69F630, old, (void*)fp_tr_stub);
+        else g_skip++;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -808,5 +940,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 4, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 5, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

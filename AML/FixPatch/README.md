@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.4
+# FixPatch (mod AML) v1.5
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.4 lengkap: `selesai: 31 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.5 lengkap: `selesai: 35 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -57,6 +57,13 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 |---|---|---|
 | G14 | Mobil meledak dua kali saat sopirnya keluar / diseret keluar | status "hancur" tidak lagi diubah jadi "ditinggal" |
 | G15 | Polisi motor tetap menembak setelah bintang hilang | urutan drive-by sopir dibatalkan saat motor kembali patroli |
+
+## Fix batch 6 (v1.5)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| G16 | Mobil meledak selalu kehilangan roda kiri depan (roda kanan belakang tidak pernah lepas) | roda mana pun bisa lepas, dan yang terlempar adalah roda yang memang lepas |
+| G17 | Tug tidak bisa menarik kereta bagasi & tangga bandara | kait derek memakai misc_b bila tidak ada misc_a |
+| G18 | Trailer artict3 tidak bisa disambung berantai | artict3 memberi kait di belakangnya |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
