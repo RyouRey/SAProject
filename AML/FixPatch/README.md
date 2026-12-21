@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.0
+# FixPatch (mod AML) v1.1
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -25,6 +25,15 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | G4 | Polisi memegang pistol miring ala gangster | gaya itu untuk 10 geng, dealer, dan kriminal |
 | G5 | Nitro terisi sampai 2x lebih cepat saat mundur | gas negatif dihitung 0 |
 | V1 | Lampu belakang kiri ikut status lampu belakang kanan | memakai status lampunya sendiri |
+
+## Fix batch 2 (v1.1)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| C4 | Crash dekat eskalator (mal Commerce) saat streamer membuang pemilik eskalator | pemilik eskalator aktif tidak dibuang |
+| G6 | Mobil acak masuk garasi impound, bukan mobil pemain | kendaraan yang dihapus keluar dari daftar impound |
+| G7 | Klon CJ di roadblock geng (zona tanpa geng) | tanpa model geng, roadblock tidak diberi ped |
+| G8 | Pesawat muncul di dalam gedung lalu langsung jatuh | cek gedung memakai nomor sektor yang benar |
+| V2 | Bintang jatuh di langit malam berwarna hitam | tekstur dilepas sebelum garisnya digambar |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.0"
+#define FIXPATCH_VERSION "1.1"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -230,11 +230,69 @@ static float h_TWRM(void* target, void* owner) {
     return o_TWRM(target, owner);
 }
 
+// ---------------------------------------------------------------- C4: eskalator crash saat pemiliknya dibuang
+// CStreaming::AddEntity membuang RwObject entity lama saat daftar penuh. Kalau entity itu pemilik eskalator aktif,
+// anak tangganya ikut dihapus padahal sedang dipakai (crash dekat eskalator, misalnya mal Commerce).
+// Fix: entity pemilik eskalator aktif dilewati. Fungsi ditulis ulang utuh (kecil), sama seperti aslinya.
+typedef struct Link { void* item; struct Link *prev, *next; } Link;
+static uint8_t** g_rwInstGot;   // slot GOT game untuk CStreaming::ms_rwObjectInstances
+static uint8_t** g_escGot;      // slot GOT game untuk CEscalators::aArray
+static void* (*o_AddEntity)(uint8_t*);
+
+static bool OwnsActiveEscalator(void* e) {
+    uint8_t* a = *g_escGot;
+    for (int i = 0; i < 32; i++, a += 0x208) // sizeof(CEscalator)
+        if (a[0x80] && a[0x81] && *(void**)(a + 0xB0) == e) return true; // bUsed, bActive, pOwnerEntity
+    return false;
+}
+static Link* ListInsert(uint8_t* L, void* e) {
+    Link *head = (Link*)L, *freeHead = (Link*)(L + 0x30), *freeTail = (Link*)(L + 0x48);
+    Link* n = freeHead->next;
+    if (n == freeTail) return NULL;
+    n->item = e;
+    n->next->prev = n->prev; // keluar dari daftar kosong
+    n->prev->next = n->next;
+    n->next = head->next;    // masuk di depan daftar terpakai
+    head->next->prev = n;
+    n->prev = head;
+    head->next = n;
+    return n;
+}
+static void* h_AddEntity(uint8_t* e) {
+    if ((e[0x5A] & 6) == 2) return NULL; // ped & kendaraan tidak dicatat
+    uint8_t* L = *g_rwInstGot;
+    Link* n = ListInsert(L, e);
+    if (n) return n;
+    Link *head = (Link*)L, *tail = (Link*)(L + 0x18);
+    for (Link* p = tail->prev; p != head; p = p->prev) {
+        uint8_t* ent = (uint8_t*)p->item;
+        if (ent[0x29] & 0x24) continue; // bImBeingRendered | bStreamingDontDelete
+        if (OwnsActiveEscalator(ent)) continue;
+        void (**vt)(void*) = *(void (***)(void*))ent;
+        vt[0x48 / 8](ent); // DeleteRwObject
+        break;
+    }
+    return ListInsert(L, e);
+}
+
+// ---------------------------------------------------------------- G6: mobil acak masuk impound, bukan mobil pemain
+// Kendaraan yang dihapus streamer tetap tercatat di daftar "kendaraan menarik"; kendaraan baru di slot pool yang
+// sama lalu dianggap milik pemain dan disimpan di garasi impound. Fix: destructor CVehicle menghapusnya dari daftar.
+static void (*g_RemoveInteresting)(void*);
+static void (*o_VehicleDtor)(void*);
+static void h_VehicleDtor(void* v) {
+    g_RemoveInteresting(v);
+    o_VehicleDtor(v);
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
+uintptr_t fp_plane_fn, fp_ret_plane, fp_star_state, fp_star_xform, fp_ret_star;
 void fp_nitro_stub(void);
 void fp_gun_stub(void);
+void fp_plane_stub(void);
+void fp_star_stub(void);
 
 __asm__(
     ".text\n"
@@ -274,6 +332,57 @@ __asm__(
     "  br x16\n"
     "3: adrp x16, fp_gun_crim\n"
     "  ldr x16, [x16, :lo12:fp_gun_crim]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_plane_stub\n"
+    ".globl fp_plane_stub\n"
+    "fp_plane_stub:\n"
+    // CPlane::FindPlaneCreationCoors: CheckCameraCollisionBuildings meminta nomor sektor, bukan koordinat.
+    // sektor = floor(x / 50 + 60). x2..x4 sudah diisi game sebelum titik ini.
+    "  mov w16, #50\n"
+    "  scvtf s6, w16\n"
+    "  mov w16, #60\n"
+    "  scvtf s7, w16\n"
+    "  fdiv s0, s0, s6\n"
+    "  fdiv s1, s1, s6\n"
+    "  fadd s0, s0, s7\n"
+    "  fadd s1, s1, s7\n"
+    "  fcvtms w0, s0\n"
+    "  fcvtms w1, s1\n"
+    "  add x5, sp, #0x8\n"
+    "  adrp x16, fp_plane_fn\n"
+    "  ldr x16, [x16, :lo12:fp_plane_fn]\n"
+    "  blr x16\n"
+    "  adrp x16, fp_ret_plane\n"
+    "  ldr x16, [x16, :lo12:fp_ret_plane]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_star_stub\n"
+    ".globl fp_star_stub\n"
+    "fp_star_stub:\n"
+    // CClouds::Render, bintang jatuh: tekstur dilepas dulu (RwRenderStateSet(TEXTURERASTER, NULL)), lalu
+    // RwIm3DTransform seperti aslinya. Tanpa ini garisnya memakai tekstur sisa dan tampak hitam.
+    "  str s16, [x0, #0x8]\n"
+    "  stp s2, s3, [x0, #0x24]\n"
+    "  str s0, [x0, #0x2c]\n"
+    "  sub sp, sp, #32\n"
+    "  stp x0, x1, [sp]\n"
+    "  stp x2, x3, [sp, #16]\n"
+    "  mov w0, #1\n"
+    "  mov x1, xzr\n"
+    "  adrp x16, fp_star_state\n"
+    "  ldr x16, [x16, :lo12:fp_star_state]\n"
+    "  blr x16\n"
+    "  ldp x2, x3, [sp, #16]\n"
+    "  ldp x0, x1, [sp]\n"
+    "  add sp, sp, #32\n"
+    "  adrp x16, fp_star_xform\n"
+    "  ldr x16, [x16, :lo12:fp_star_xform]\n"
+    "  blr x16\n"
+    "  adrp x16, fp_ret_star\n"
+    "  ldr x16, [x16, :lo12:fp_ret_star]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -350,6 +459,38 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         PatchWords("V1 lampu belakang kiri", w, 1);
     }
 
+    // --- Batch 2
+    g_rwInstGot = (uint8_t**)(g_base + 0x84CB10);
+    g_escGot = (uint8_t**)(g_base + 0x84C6B0);
+    if (*g_rwInstGot && *g_escGot)
+        HookSlot("C4 eskalator crash (AddEntity)", 0x83EC28, 0x398CE4, (void*)h_AddEntity, (void**)&o_AddEntity);
+    else { LOGW("LEWATI C4: alamat daftar tidak ada"); g_skip++; }
+
+    g_RemoveInteresting = (void (*)(void*))Sym(h, "_ZN8CCarCtrl32RemoveFromInterestingVehicleListEP8CVehicle");
+    if (g_RemoveInteresting)
+        HookSlot("G6 mobil acak masuk impound", 0x843C10, 0x6A5420, (void*)h_VehicleDtor, (void**)&o_VehicleDtor);
+    else g_skip++;
+
+    {   // G7 klon CJ di roadblock geng: tanpa model geng, tidak ada ped (b.eq -> b ke "return false")
+        const Word w[] = {{0x3EEDC4, 0x540025A0, 0x1400012D}};
+        PatchWords("G7 klon CJ di roadblock geng", w, 1);
+    }
+    {   // G8 pesawat muncul di dalam gedung
+        fp_plane_fn = (uintptr_t)Sym(h, "_ZN10CCollision29CheckCameraCollisionBuildingsEiiP7CColBoxP10CColSphereS3_S3_");
+        fp_ret_plane = g_base + 0x69C664;
+        const uint32_t old[4] = {0x1E380000, 0x1E380021, 0x910023E5, 0x97EE26BC};
+        if (fp_plane_fn) PatchJump("G8 pesawat muncul di dalam gedung", 0x69C654, old, (void*)fp_plane_stub);
+        else g_skip++;
+    }
+    {   // V2 bintang jatuh berwarna hitam
+        fp_star_state = (uintptr_t)Sym(h, "_Z16RwRenderStateSet13RwRenderStatePv");
+        fp_star_xform = (uintptr_t)Sym(h, "_Z15RwIm3DTransformP18RxObjSpace3DVertexjP11RwMatrixTagj");
+        fp_ret_star = g_base + 0x6C36B4;
+        const uint32_t old[4] = {0xBD000810, 0x2D048C02, 0xBD002C00, 0x97ED5698};
+        if (fp_star_state && fp_star_xform) PatchJump("V2 bintang jatuh hitam", 0x6C36A4, old, (void*)fp_star_stub);
+        else g_skip++;
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -358,5 +499,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 0, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 1, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
