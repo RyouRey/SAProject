@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.6"
+#define FIXPATCH_VERSION "1.7"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -443,6 +443,10 @@ void fp_tb_stub(void);
 void fp_tr_stub(void);
 uintptr_t fp_ng_x19, fp_ng_ret;
 void fp_ng_stub(void);
+uintptr_t fp_wt_ret, fp_wt_topic, fp_wt_say, fp_wt_back, fp_wt_fem, fp_sp_say, fp_sp_other;
+void fp_wt_stub1(void);
+void fp_wt_stub2(void);
+void fp_sp_stub(void);
 
 __asm__(
     ".text\n"
@@ -795,6 +799,74 @@ __asm__(
     "  ldr x19, [x19, :lo12:fp_ng_x19]\n"
     "  adrp x16, fp_ng_ret\n"
     "  ldr x16, [x16, :lo12:fp_ng_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_wt_stub1\n"
+    ".globl fp_wt_stub1\n"
+    "fp_wt_stub1:\n"
+    // CPedToPlayerConversations::Update: topik dipilih dari 0..7 (cuaca ikut), bukan 0..6.
+    "  scvtf s0, w8\n"
+    "  fmul s0, s0, s1\n"
+    "  fmov s16, #8.0\n"
+    "  fmul s0, s0, s16\n"
+    "  fcvtzs w1, s0\n"
+    "  adrp x16, fp_wt_ret\n"
+    "  ldr x16, [x16, :lo12:fp_wt_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_wt_stub2\n"
+    ".globl fp_wt_stub2\n"
+    "fp_wt_stub2:\n"
+    // Jawaban "ya" untuk pembuka negatif: topik cuaca dijawab WEATHER_DISL_REPLY, bukan kalimat menolak.
+    "  adrp x16, fp_wt_topic\n"
+    "  ldr x16, [x16, :lo12:fp_wt_topic]\n"
+    "  ldr w16, [x16]\n"
+    "  cmp w16, #7\n"
+    "  b.ne 1f\n"
+    "  fmov s0, #1.0\n"
+    "  mov w1, #0xe9\n"
+    "  adrp x16, fp_wt_say\n"
+    "  ldr x16, [x16, :lo12:fp_wt_say]\n"
+    "  br x16\n"
+    "1: ldr x8, [x23]\n"
+    "  ldr w8, [x8, #0x720]\n"
+    "  cmp w8, #0x16\n"
+    "  b.eq 2f\n"
+    "  adrp x16, fp_wt_back\n"
+    "  ldr x16, [x16, :lo12:fp_wt_back]\n"
+    "  br x16\n"
+    "2:\n"
+    "  adrp x16, fp_wt_fem\n"
+    "  ldr x16, [x16, :lo12:fp_wt_fem]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_sp_stub\n"
+    ".globl fp_sp_stub\n"
+    "fp_sp_stub:\n"
+    // CPedDamageResponseCalculator::ComputeWillKillPed: gas air mata, pilox, pemadam -> PAIN_SPRAYED.
+    "  fmov s0, #1.0\n"
+    "  cmp w8, #0x35\n"
+    "  b.ne 1f\n"
+    "  mov w1, #0x165\n"
+    "  adrp x16, fp_sp_say\n"
+    "  ldr x16, [x16, :lo12:fp_sp_say]\n"
+    "  br x16\n"
+    "1: mov w1, #0x15c\n"
+    "  cmp w8, #17\n"
+    "  b.eq 2f\n"
+    "  cmp w8, #41\n"
+    "  b.eq 2f\n"
+    "  cmp w8, #42\n"
+    "  b.eq 2f\n"
+    "  adrp x16, fp_sp_other\n"
+    "  ldr x16, [x16, :lo12:fp_sp_other]\n"
+    "  br x16\n"
+    "2:\n"
+    "  adrp x16, fp_sp_say\n"
+    "  ldr x16, [x16, :lo12:fp_sp_say]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1031,6 +1103,33 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         };
         PatchWords("G20 impound: mobil di garasi tidak dihapus", w2, 3);
     }
+    // --- Batch 8 (suara)
+    {   // A1 NPC tidak pernah membahas cuaca dengan CJ
+        fp_wt_ret = g_base + 0x3C7194;
+        fp_wt_topic = (uintptr_t)Sym(h, "_ZN25CPedToPlayerConversations7m_TopicE");
+        fp_wt_say = g_base + 0x3C7A38;  // Say lalu status WAITINGTOFINISH (jalur kalimat menolak)
+        fp_wt_back = g_base + 0x3C7854;
+        fp_wt_fem = g_base + 0x3C785C;
+        const uint32_t old1[4] = {0x1E220100, 0x1E210800, 0x1E280800, 0x1E380001};
+        const uint32_t old2[4] = {0xF94002E8, 0xB9472108, 0x7100591F, 0x54000060};
+        if (fp_wt_topic) {
+            PatchJump("A1 obrolan cuaca (pilihan topik)", 0x3C7184, old1, (void*)fp_wt_stub1);
+            PatchJump("A1 obrolan cuaca (jawaban CJ)", 0x3C7844, old2, (void*)fp_wt_stub2);
+        } else g_skip += 2;
+    }
+    {   // A2 scanner polisi salah menyebut Queens dan Temple (tabel nama area, 8 byte per entri)
+        const Word w[] = {
+            {0x74AC98, 0x3F3F3F3F, 0x54534557}, {0x74AC9C, 0x00000000, 0x00000050}, // entri 115 "????" -> "WESTP" (Queens)
+            {0x74AD40, 0x004E5553, 0x3F3F3F3F}, {0x74AD44, 0x00000000, 0x00000000}, // "SUN" pertama -> "????" (Temple)
+        };
+        PatchWords("A2 scanner polisi: Queens & Temple", w, 4);
+    }
+    {   // A3 ped yang disemprot / kena gas air mata memakai suara PAIN_SPRAYED
+        fp_sp_say = g_base + 0x4442F4;
+        fp_sp_other = g_base + 0x4442C4;
+        const uint32_t old[4] = {0x7100D51F, 0x54000081, 0x1E2E1000, 0x52802CA1};
+        PatchJump("A3 suara kesakitan disemprot", 0x4442B0, old, (void*)fp_sp_stub);
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1040,5 +1139,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 6, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 7, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

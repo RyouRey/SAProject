@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.6
+# FixPatch (mod AML) v1.7
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.6 lengkap: `selesai: 39 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.7 lengkap: `selesai: 43 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -70,6 +70,13 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 |---|---|---|
 | G19 | New Game / load dari game yang sedang jalan mewarisi sisa game sebelumnya (senjata tetap setelah mati, respray & bom gratis, timer ambulans/pemadam/pengemudi gila, penghitung skill, setelan misi yang terputus: zona militer, detonasi jarak jauh, SAM, latihan gang war) | semua diset ke nilai awal dulu; load tetap membaca nilai tersimpan |
 | G20 | Garasi impound tidak berfungsi | mobil pemain masuk impound saat ditangkap, hanya mobil & motor yang disimpan, mobil di dalam garasi mana pun tidak dihapus |
+
+## Fix batch 8 (v1.7, suara)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| A1 | NPC tidak pernah mengajak CJ ngobrol soal cuaca | topik cuaca ikut dipilih; CJ yang setuju cuaca jelek menjawab dengan kalimat cuaca, bukan kalimat menolak |
+| A2 | Scanner polisi tidak menyebut Queens dan menyebut Temple dengan nama area lain | tabel nama area dibetulkan |
+| A3 | Ped yang disemprot pilox/pemadam atau kena gas air mata tidak pernah memakai suara "disemprot" | suara PAIN_SPRAYED dipakai (pukulan memakai kaleng pilox juga ikut, tidak dibedakan) |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
