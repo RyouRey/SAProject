@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.2
+# FixPatch (mod AML) v1.3
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.2 lengkap: `selesai: 22 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.3 lengkap: `selesai: 28 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -43,6 +43,14 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | G10 | Blip anggota geng CJ hilang saat gang war selesai | anggota grup pemain dilewati |
 | G11 | Dua mobil yang bertabrakan rusak di bagian yang sama | mobil kedua memakai bagian yang memang kena |
 | G12 | Mobil car generator di interior tidak terlihat (rumah Madd Dogg) | kendaraan di ketinggian interior masuk semua area |
+
+## Fix batch 4 (v1.3)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| G13 | Lengan ped (IK) jadi NaN: tulang lengan rusak, tembakannya ikut NaN | input acos dan sinus di QuatToEuler dijepit ke [-1, 1] |
+| V3 | Peluru terakhir di magasin tanpa kilatan moncong | kilatan mengikuti apakah senjata benar-benar menembak |
+| V4 | Rhino tidak punya lampu (lampu, corona, sorot) | Rhino tidak lagi dikecualikan |
+| V5 | Semburan jet Hydra kadang hilang (tergambar di titik 0,0 peta) | flag matriks nozzle dikosongkan |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

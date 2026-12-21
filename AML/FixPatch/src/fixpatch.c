@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.2"
+#define FIXPATCH_VERSION "1.3"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -118,11 +118,12 @@ static bool PatchJump(const char* name, uint32_t off, const uint32_t old[4], voi
     return PatchWords(name, w, 4);
 }
 
-// Ganti isi satu slot GOT libGTASA. 'func' = offset fungsi asli (dipakai untuk mengenali hook mod lain).
+// Ganti isi satu slot GOT libGTASA. 'func' = offset fungsi asli (dipakai untuk mengenali hook mod lain);
+// 0 untuk fungsi impor dari library lain (libc/libm).
 static bool HookSlot(const char* name, uint32_t slot, uint32_t func, void* to, void** orig) {
     void** p = (void**)(g_base + slot);
     if (!*p) { LOGW("LEWATI %s: slot GOT kosong", name); g_skip++; return false; }
-    if ((uintptr_t)*p != g_base + func) LOGI("%s sudah di-hook mod lain, disambung", name);
+    if (func && (uintptr_t)*p != g_base + func) LOGI("%s sudah di-hook mod lain, disambung", name);
     uintptr_t page = (uintptr_t)getpagesize(), a = (uintptr_t)p & ~(page - 1);
     if (mprotect((void*)a, page, PROT_READ | PROT_WRITE) != 0) { LOGW("GAGAL %s: GOT tidak bisa ditulis", name); g_skip++; return false; }
     *orig = *p;
@@ -294,6 +295,28 @@ __attribute__((visibility("hidden"))) void fp_cargen_area(uint8_t* v) {
     if (z >= 950.0f) v[0x4B] = 13; // m_areaCode = semua area
 }
 
+// ---------------------------------------------------------------- G13: lengan ped (IK) jadi NaN, tembakannya ikut NaN
+// IKChain_c::MoveBonesToTarget memanggil acos dengan dot product yang bisa sedikit di bawah -1 (normalisasi kurang
+// presisi), hasilnya NaN dan menetap di tulang lengan. Fix: input acos dijepit ke [-1, 1] untuk semua panggilan acosf
+// di libGTASA (di luar rentang itu acos selalu NaN, jadi hasil normal tidak berubah). Bagian kedua di QuatToEuler (stub).
+static float (*o_acosf)(float);
+static float h_acosf(float x) {
+    if (x < -1.0f) x = -1.0f;
+    else if (x > 1.0f) x = 1.0f;
+    return o_acosf(x);
+}
+
+// ---------------------------------------------------------------- V5: semburan jet Hydra kadang hilang
+// CPlane::PreRender memberi efek nozzle matriks hasil CMatrix operator*, yang word flag-nya berisi sisa stack.
+// Kalau kebetulan bernilai "identity", RenderWare menggambar semburan di titik (0,0,0) peta. Fix: flag dikosongkan,
+// hanya untuk panggilan dari CPlane::PreRender (alamat kembali dicek).
+static void (*o_FxSetMatrix)(void*, void*);
+static void h_FxSetMatrix(void* fx, void* mat) {
+    uintptr_t ra = (uintptr_t)__builtin_return_address(0);
+    if (mat && ra >= g_base + 0x69AA14 && ra < g_base + 0x69BDE0) *(volatile uint32_t*)((uint8_t*)mat + 0xC) = 0;
+    o_FxSetMatrix(fx, mat);
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -311,6 +334,8 @@ void fp_gw_stub(void);
 void fp_dmg_stub(void);
 void fp_cg_stub1(void);
 void fp_cg_stub2(void);
+uintptr_t fp_q2e_ret;
+void fp_q2e_stub(void);
 
 __asm__(
     ".text\n"
@@ -504,6 +529,23 @@ __asm__(
     "1:\n"
     "  adrp x16, fp_cg_skip\n"
     "  ldr x16, [x16, :lo12:fp_cg_skip]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_q2e_stub\n"
+    ".globl fp_q2e_stub\n"
+    "fp_q2e_stub:\n"
+    // BoneNode_c::QuatToEuler: sy (s11) dijepit ke [-1, 1] sebelum sqrt(1 - sy*sy); s0 = -sy seperti aslinya.
+    "  fmov s2, #1.0\n"
+    "  fminnm s11, s11, s2\n"
+    "  fmov s2, #-1.0\n"
+    "  fmaxnm s11, s11, s2\n"
+    "  fneg s0, s11\n"
+    "  fmsub s1, s11, s11, s10\n"
+    "  fsqrt s8, s1\n"
+    "  mov v1.16b, v8.16b\n"
+    "  adrp x16, fp_q2e_ret\n"
+    "  ldr x16, [x16, :lo12:fp_q2e_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -646,6 +688,28 @@ __attribute__((constructor)) static void FixPatchInit(void) {
             PatchJump("G12 mobil generator di interior (2)", 0x68FABC, old2, (void*)fp_cg_stub2);
         } else g_skip += 2;
     }
+    // --- Batch 4
+    {   // V3 peluru terakhir di magasin tanpa kilatan moncong: kilatan ikut hasil CWeapon::Fire, bukan status senjata
+        const Word w[] = {
+            {0x5DFF18, 0x39A37268, 0x12001C08}, // ldrsb x8,[x19,#0x8dc] -> and w8,w0,#0xff (hasil Fire)
+            {0x5DFF1C, 0x8B081668, 0xD503201F}, // -> nop
+            {0x5DFF20, 0xB9473508, 0xD503201F}, // -> nop   (cmp w8,#1 / b.ne tetap)
+        };
+        PatchWords("V3 kilatan peluru terakhir", w, 3);
+    }
+    {   // V4 Rhino tanpa lampu: Rhino tidak lagi dikecualikan di CAutomobile::PreRender & Render
+        const Word w1[] = {{0x67B23C, 0x540002C0, 0xD503201F}};
+        const Word w2[] = {{0x67C52C, 0x540002E0, 0xD503201F}};
+        PatchWords("V4 lampu Rhino (PreRender)", w1, 1);
+        PatchWords("V4 lampu Rhino (Render)", w2, 1);
+    }
+    HookSlot("V5 semburan jet Hydra", 0x83EAD8, 0x43F620, (void*)h_FxSetMatrix, (void**)&o_FxSetMatrix);
+    HookSlot("G13 IK lengan NaN (acos)", 0x844B08, 0, (void*)h_acosf, (void**)&o_acosf);
+    {
+        fp_q2e_ret = g_base + 0x5D1BC4;
+        const uint32_t old[4] = {0x1F2E0580, 0x1F0BA961, 0x1E21C028, 0x4EA81D01};
+        PatchJump("G13 IK lengan NaN (QuatToEuler)", 0x5D1BB4, old, (void*)fp_q2e_stub);
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -655,5 +719,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 2, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 3, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
