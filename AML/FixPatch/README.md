@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.60
+# FixPatch (mod AML) v1.61
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.60 lengkap: `selesai: 418 fix terpasang, 0 dilewati`, atau 427 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `410 fix terpasang, 1 dilewati` (419 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.61 lengkap: `selesai: 420 fix terpasang, 0 dilewati`, atau 429 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `412 fix terpasang, 1 dilewati` (421 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -698,3 +698,35 @@ SX3 beda dari JPatch: JPatch memindahkannya ke x = +2120 (salah tanda, jadi di t
 - MN1 beda dari JPatch: utang ditulis `-$0000500`. Di JPatch tanda minusnya muncul dua kali (`-$-000500`).
 - AU1: backend OpenSL di versi 2.10 selalu memaksa 44100 Hz (`opensl_reset_playback`), jadi biasanya tidak ada bedanya. Hanya berpengaruh kalau OpenAL jatuh ke backend AudioTrack. Log menulis `AU1 keluaran suara: ... Hz`.
 - `RandomLicensePlates` dan `AllowLicensePlatesForAllCars` sudah tercakup V20 (batch 21).
+
+## Batch 57 (v1.61, bug di skrip misi)
+
+Sumber: [sa_scm_sources](https://github.com/Almamu/sa_scm_sources) & sa_modern (Almamu), sebagian dari SilentPatch. Bug-nya dicatat untuk PC; tiap titik dicocokkan dengan skrip Android 2.10 yang dibongkar (`tools/scm`). OBB tidak diubah, skrip dibetulkan di memori. Titik yang byte-nya tidak cocok (skrip lain/mod) dilewati.
+
+SK1, terlalu cepat di atas 30 FPS (di 30 FPS tidak berubah):
+
+| Skrip | Bug | Asli di 120 FPS | Sekarang |
+|---|---|---|---|
+| GUNS1 (Home Invasion), BURGJB (bongkar rumah) | meter suara turun terlalu cepat | 100 jadi 30 dalam 1 detik | 74, sama dengan 30 FPS |
+| RYDER3 (Catalyst) | tenaga lempar peti langsung penuh | 0,17 detik | 0,67 detik |
+| BLACKJ, WOF, POOL2, LOWR, SWEET6 | tombol taruhan ditahan: angka naik/turun terlalu cepat | 120 langkah per detik | 30 |
+| POOL2 (biliar) | putaran bola putih & bola pelan cepat hilang, gerak tongkat dan animasi pukulan terlalu cepat | putaran tersisa 9% setelah 1 detik | 55% |
+| PLCHUTE (parasut) | belok, miring, dan perubahan kecepatan turun terlalu cepat | berputar 202 derajat dalam 1 detik | 30 |
+| GYMBENC, GYMDUMB | gerak beban mengejar terlalu cepat | 0,03 detik | 0,13 detik |
+| GYMBENC, GYMDUMB, GYMBIKE, GYMTREA | menu gym bisa langsung tertutup (batas 20 frame) | 0,17 detik | 0,67 detik |
+| DSKOOL, BSKOOL, BOAT | layar pelajaran memudar terlalu cepat | 0,42 detik | 1,69 detik |
+| ROULETE | chip ditahan sedikit lebih cepat | 12 per detik | 10 per detik |
+
+SK1, tidak tergantung FPS:
+
+| Skrip | Bug | Perbaikan |
+|---|---|---|
+| utama | "Quadruple Insane Stunt Bonus" tidak pernah bisa didapat | syarat tinggi 4 meter membaca tinggi lompatan, bukan angka di belakang komanya |
+| CASINO6, HEIST3, MANSIO2, BURGLAR, GFDATE | senjata tangan yang diberi misi (0 peluru) tertukar otomatis dengan senjata di jalan | diberi 1 peluru (6 tempat) |
+| DSKOOL, BSKOOL (SK3) | sekolah bisa menghapus objek peta | nomor kerucut lama dikosongkan di awal misi |
+
+SK2 (Cop Wheels): kecepatan negatif untuk mobil di belakang truk menjadi 255. Sekarang 0.
+
+Tidak perlu di Android: Air Raid mengambil senjata berat (skrip Android sudah mengembalikannya), bidikan biliar terlalu cepat (Android memakai geseran jari), menu gym tertinggal (menu Android berbeda). Belum diambil: satu urutan tugas penjaga klub striptis tidak dihapus (baru terasa setelah puluhan kunjungan, perlu menambah instruksi).
+
+Sudah ada sebelumnya: SWEET5 & WUZI1 (M8), tanggal gym (M7), titik simpan Madd Dogg (M3), burung Ice Cold Killa (G21).

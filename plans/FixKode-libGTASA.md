@@ -3,7 +3,7 @@
 Kumpulan sumber perbaikan bug yang ada di **kode game** (libGTASA.so), untuk di-port ke GTA SA Android 2.10 arm64
 (LimitAdjustment atau `.so` sendiri). Pasangannya: `FixData-OBB.md` untuk bug di data/OBB.
 
-Status: **riset / daftar sumber**. Belum ada kode.
+Status: **berjalan** di `AML/FixPatch/` (rincian per fix di README-nya). JPatch selesai; SilentPatch & sa_modern hampir selesai; sumber lain di bagian 5.
 
 ---
 
@@ -77,14 +77,15 @@ Fix berbentuk kode dari mod Android harus di-port ulang, tidak bisa dipakai lang
 
 Format: `kategori | bug | sumber fix | fungsi di decomp | ada di mobile? | status`
 
-| Kategori | Bug | Sumber | Fungsi | Mobile? | Status |
-|---|---|---|---|---|---|
-| crash | | | | | |
-| frame-rate | | | | | |
-| gameplay/AI | | | | | |
-| kendaraan | | | | | |
-| kamera | | | | | |
-| audio | | | | | |
+| Sumber | Status (FixPatch v1.61) |
+|---|---|
+| JPatch | selesai, kecuali yang sengaja dilewati (mouse/gamepad, memori streaming, NEON, khusus perangkat) |
+| SilentPatch & sa_modern | crash, gameplay, kendaraan, visual, audio, frame-rate, dan skrip misi sudah digarap |
+| sa_modern, belum dicek di Android | wilayah geng rusak kalau jauh di luar peta, macet di layar hitam saat masuk/keluar interior, panah awal minigame lowrider & dansa, setang Quadbike |
+| Framerate Vigilante | belum dibuka, kemungkinan besar sudah tercakup batch 48, 49, 57 |
+| gtasa_crashfix, MTA:SA | belum dibuka |
+| gtasa_vita, opensa-plugin | belum dibuka |
+| gta-reversed, TCRF, GTA Wiki | rujukan, bukan daftar fix |
 
 Urutan yang disarankan: **crash → frame-rate → gameplay/AI → sisanya**. Crash dan frame-rate paling terasa di HP.
 
@@ -103,6 +104,8 @@ source:
 SilentPatch (https://github.com/CookiePLMonster/SilentPatch),
 sa_modern (https://github.com/Almamu/sa_modern),
 sa_modern wiki — daftar fix (https://github.com/Almamu/sa_modern/wiki),
+sa_scm_sources — fix skrip misi (https://github.com/Almamu/sa_scm_sources),
+Sanny Builder Library — definisi opcode (https://github.com/sannybuilder/library),
 gtasa-android-matching (https://github.com/Almamu/gtasa-android-matching),
 JPatch (https://github.com/AndroidModLoader/JPatch),
 AndroidModLoader (https://github.com/RusJJ/AndroidModLoader),

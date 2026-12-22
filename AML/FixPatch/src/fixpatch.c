@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.60"
+#define FIXPATCH_VERSION "1.61"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3225,7 +3225,12 @@ __asm__(
 // --- M8 SP_FixMissionSoftlocks: perbaikan bytecode misi Sweet (SWEET5) dan Wu Zi (WUZI1) saat dimulai
 static void* (*o_StartScriptA)(uint8_t*);
 static void* (*o_StartScriptB)(uint8_t*);
+static uint8_t* g_scSpace; // CTheScripts::ScriptSpace, batch 57
 static void FixMissionCode(uint8_t* ip) {
+    // SK3 sekolah mengemudi & motor: daftar 46 kerucut berisi nomor lama dari pelajaran terdahulu. Saat pelajaran selesai semuanya
+    // dihapus, dan nomor yang sudah dipakai objek lain membuat objek peta itu ikut hilang. Dikosongkan di awal misi.
+    if (g_scSpace && ip[0] == 0xA4 && ip[1] == 3 && ip[2] == 9 && (!memcmp(ip + 3, "DSKOOL", 7) || !memcmp(ip + 3, "BSKOOL", 7)))
+        for (int i = 0; i < 46; i++) { const int32_t none = -1; memcpy(g_scSpace + 800 + i * 4, &none, 4); }
     static const uint8_t kSweet[10] = {0xA4, 0x03, 0x09, 'S', 'W', 'E', 'E', 'T', '5', 0};
     uint8_t* p = ip + 0x95F;
     if (!memcmp(ip, kSweet, 10)) {
@@ -6429,7 +6434,8 @@ static void FpUpdate(float ts, float full) {
 }
 static void (*o_FpTimer)(void);
 static void (*g_rqFrame)(void); // batch 50
-static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); }
+static void (*g_scFrame)(void); // batch 57
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); }
 
 // Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
 static bool FpPatchOne(const FpSite* s) {
@@ -7298,6 +7304,84 @@ static void InstallJPatchChoices(void) {
     PatchWords("AU1 keluaran suara 44100 Hz (Allow44100HzAudio)", hz, 1);
 }
 
+// ================================================================ Batch 57 (v1.61): bug di skrip misi (main.scm & script.img)
+// Bug-nya dicatat Almamu di sa_scm_sources/sa_modern (sebagian dari SilentPatch) untuk versi PC. Setiap titik dicocokkan dengan
+// skrip Android 2.10 yang dibongkar; yang tidak ada di Android tidak dipasang. OBB tidak diubah: skrip dibetulkan di memori.
+// Banyak skrip menghitung sekali per frame. Angkanya di skrip diganti tiap frame menurut lama frame (k = lama frame / frame 30 FPS),
+// jadi di 30 FPS sama persis dengan aslinya.
+enum { SC_FIX, SC_ALT, SC_POW, SC_LIN, SC_EDIV, SC_DIVK, SC_EMUL, SC_FRM };
+typedef struct {
+    uint32_t off; uint8_t type, imm, len; // imm: letak angka di dalam instruksi
+    uint8_t orig[10], alt[10];
+    float c;
+} ScItem;
+#include "script_fix.inc"
+enum { SC_GROUPS = sizeof kScGroups / sizeof *kScGroups };
+static uint8_t** g_scActive; // CTheScripts::pActiveScripts
+static uint8_t g_scSaid[SC_GROUPS];
+
+static bool ScApply(const ScItem* it, uint8_t* base, float k, bool tick) {
+    uint8_t* p = base + it->off;
+    if (it->type == SC_FIX || it->type == SC_ALT) {
+        const bool isOrig = !memcmp(p, it->orig, it->len);
+        if (!isOrig && memcmp(p, it->alt, it->len)) return false;
+        const bool wantOrig = it->type == SC_ALT && tick; // SC_ALT: langkahnya hanya 30 kali per detik
+        if (isOrig != wantOrig) memcpy(p, wantOrig ? it->orig : it->alt, it->len);
+        return true;
+    }
+    if (memcmp(p, it->orig, it->imm)) return false;
+    float v = it->c;
+    switch (it->type) {
+        case SC_POW: v = powf(v, k); break;                       // x *= c
+        case SC_LIN: v = v * k; break;                            // x += c
+        case SC_EDIV: v = 1 / (1 - powf(1 - 1 / v, k)); break;    // x += selisih / c
+        case SC_DIVK: v = v / k; break;                           // x += y / c
+        case SC_EMUL: v = 1 - powf(1 - v, k); break;              // sisa dorongan: selisih * c
+        case SC_FRM: { float n = v / k; p[it->imm] = (uint8_t)(n > 127 ? 127 : n + 0.5f); return true; } // jumlah frame
+    }
+    memcpy(p + it->imm, &v, 4);
+    return true;
+}
+static void ScGroup(int g, uint8_t* base, float k, bool tick) {
+    int ok = 0;
+    for (int i = 0; i < kScGroups[g].n; i++) ok += ScApply(&kScItems[kScGroups[g].from + i], base, k, tick);
+    if (!g_scSaid[g]) {
+        g_scSaid[g] = 1;
+        if (ok == kScGroups[g].n) LOGI("SK1 skrip %s: %d titik dibetulkan", kScGroups[g].name[0] ? kScGroups[g].name : "utama", ok);
+        else LOGW("SK1 skrip %s: hanya %d dari %d titik cocok", kScGroups[g].name[0] ? kScGroups[g].name : "utama", ok, kScGroups[g].n);
+    }
+}
+static void ScFrame(void) {
+    uint8_t* s = *g_scActive;
+    if (!s) return;
+    const float k = g_fp[V_K].f;
+    const bool tick = g_fpTick;
+    if (!(k > 0.01f && k < 10)) return;
+    const uint8_t* last = NULL;
+    for (int n = 0; s && n < 256; s = *(uint8_t**)s, n++) {
+        uint8_t* b = *(uint8_t**)(s + 0x18); // awal skrip: SCRIPT_NAME 'NAMA'
+        if (!b || b == last || b[0] != 0xA4 || b[1] != 3 || b[2] != 9) continue;
+        last = b;
+        for (int g = 0; g < SC_GROUPS - 1; g++)
+            if (!strncmp((const char*)b + 3, kScGroups[g].name, 8)) { ScGroup(g, b, k, tick); break; }
+    }
+    ScGroup(SC_GROUPS - 1, g_scSpace, k, tick); // skrip utama
+}
+
+static void InstallScripts(void* h) {
+    uint8_t* space = (uint8_t*)Sym(h, "_ZN11CTheScripts11ScriptSpaceE");
+    g_scActive = (uint8_t**)Sym(h, "_ZN11CTheScripts14pActiveScriptsE");
+    if (space && g_scActive && o_FpTimer) {
+        g_scSpace = space;
+        g_scFrame = ScFrame;
+        LOGI("OK SK1 bug skrip misi: %d titik di %d skrip", (int)(sizeof kScItems / sizeof *kScItems), (int)SC_GROUPS);
+        g_ok++;
+    } else { LOGW("LEWATI SK1 bug skrip misi"); g_skip++; }
+    // SET_CAR_CRUISE_SPEED dengan angka negatif (truk di "Cop Wheels" sedang pelan) menjadi 255 = secepat mungkin. Sekarang 0.
+    static const Word speed[] = {{0x3F5E6C, 0x1E38000B, 0x1E39000B}}; // fcvtzs -> fcvtzu
+    PatchWords("SK2 mobil di belakang truk tidak mengebut (Cop Wheels)", speed, 1);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7890,6 +7974,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallRoadsign(h);
     InstallLastSmall(h);
     InstallJPatchChoices();
+    InstallScripts(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7899,5 +7984,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 60, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 61, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
