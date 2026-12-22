@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.23"
+#define FIXPATCH_VERSION "1.24"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1659,6 +1659,20 @@ __asm__(
     "1:\n"
     "  adrp x16, fp_wn_retgt\n"
     "  ldr x16, [x16, :lo12:fp_wn_retgt]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_cam_stub\n"
+    ".globl fp_cam_stub\n"
+    "fp_cam_stub:\n"
+    // CCam::Process_FollowPed_SA, cabang tanpa paksa-ke-belakang: hitung fDiffMult seperti asli, lalu swing = 0.
+    "  fsqrt s2, s2\n"
+    "  fmul s1, s1, s2\n"
+    "  fmov s2, #1.0\n"
+    "  fminnm s13, s1, s2\n"
+    "  fmov s0, wzr\n"
+    "  adrp x16, fp_cam_ret\n"
+    "  ldr x16, [x16, :lo12:fp_cam_ret]\n"
     "  br x16\n");
 
 
@@ -1949,6 +1963,72 @@ static void (*o_TrainPreRender)(void*);
 static void (*o_BoatPreRender)(void*);
 static void h_TrainPreRender(void* v) { o_TrainPreRender(v); g_StoreVehShadow(v, 0); }
 static void h_BoatPreRender(void* v) { o_BoatPreRender(v); g_StoreVehShadow(v, 0); }
+
+
+// F6: kamera jalan kaki tidak otomatis berputar ke belakang CJ (seperti kamera mouse di PC);
+// tombol "kamera ke belakang" tetap bekerja.
+uintptr_t fp_cam_ret;
+void fp_cam_stub(void);
+
+// F7: bayangan cahaya lampu statis (tiang lampu, lampu jalan) dari 2dfx, seperti di PC.
+static void (*o_ProcessLights)(void*);
+static char* (*g_Get2dEffect)(void*, int);
+static float (*g_DayNight)(void);
+static bool (*g_StoreStaticShadow)(uint64_t, uint8_t, void*, float*, float, float, float, float, int16_t,
+                                   uint8_t, uint8_t, uint8_t, float, float, float, bool, float);
+static float* g_wetRoads;
+static float* g_rain;
+static void h_ProcessLights(void* ent) {
+    o_ProcessLights(ent);
+    char* e = (char*)ent;
+    if ((*(uint64_t*)(e + 0x28) & 0x280) != 0x80) return; // tidak terlihat / rusak
+    if ((e[0x5A] & 7) == 2) return;                        // kendaraan dilewati
+    float* m = *(float**)(e + 0x18);
+    if (m && m[10] < 0.96f) return;                        // objek miring
+    char* mi = (char*)g_modelInfo[*(int16_t*)(e + 0x32)];
+    if (!mi) return;
+    int n = (uint8_t)mi[0x27];
+    float tf = g_DayNight();
+    float c = 1.0f, sn = 0.0f;
+    const float* pos = (const float*)(e + 0x8);
+    if (!m) { float hd = *(const float*)(e + 0x14); c = cosf(hd); sn = sinf(hd); }
+    for (int i = 0; i < n; i++) {
+        char* fx = g_Get2dEffect(mi, i);
+        if (!fx || (uint8_t)fx[0xC] != 0) continue;        // ET_LIGHT
+        float size = *(float*)(fx + 0x20);
+        void* tex = *(void**)(fx + 0x38);
+        if (size == 0.0f || !tex) continue;
+        uint16_t fl = *(uint16_t*)(fx + 0x24);
+        uint8_t flash = (uint8_t)fx[0x26];
+        float fade = 0.0f;
+        if ((fl & 0x20) && (fl & 0x40)) fade = 1.0f;
+        else if ((fl & 0x20) && tf < 1.0f) fade = 1.0f - tf;
+        else if ((fl & 0x40) && tf > 0.0f) fade = tf;
+        if (flash == 2 && g_wetRoads && *g_wetRoads > 0.5f) fade = 1.0f;
+        if (fade <= 0.0f) continue;
+        float mult;
+        if (flash == 0) mult = 1.0f;                        // FL_CONSTANT
+        else if (flash == 10 && g_rain && *g_rain > 0.0001f) mult = *g_rain; // FL_ON_WHEN_RAINING
+        else continue;                                       // lampu berkedip: tanpa bayangan
+        mult *= fade;
+        const float* p = (const float*)fx;
+        float w[3];
+        if (m) {
+            w[0] = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+            w[1] = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+            w[2] = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
+        } else {
+            w[0] = c * p[0] - sn * p[1] + pos[0];
+            w[1] = sn * p[0] + c * p[1] + pos[1];
+            w[2] = p[2] + pos[2];
+        }
+        float a = (uint8_t)fx[0x29] * mult / 256.0f;
+        float depth = (uint8_t)fx[0x2A] ? (float)(uint8_t)fx[0x2A] : 15.0f;
+        g_StoreStaticShadow((uint64_t)(uintptr_t)e + i, 2, tex, w, size, 0.0f, 0.0f, -size, 128,
+                            (uint8_t)((uint8_t)fx[0x10] * a), (uint8_t)((uint8_t)fx[0x11] * a),
+                            (uint8_t)((uint8_t)fx[0x12] * a), depth, 1.0f, 40.0f, false, 0.0f);
+    }
+}
 
 // ---------------------------------------------------------------- pemasangan
 static void* Sym(void* h, const char* s) {
@@ -2534,6 +2614,24 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         } else g_skip++;
     }
 
+    {   // F6 kamera ala PC
+        fp_cam_ret = g_base + 0x4A2C04;
+        const uint32_t old[4] = {0x1E21C042, 0x1E220821, 0x1E2E1002, 0x1E22782D};
+        PatchJump("F6 kamera tidak otomatis ke belakang CJ", 0x4A2BF4, old, (void*)fp_cam_stub);
+    }
+    {   // F7 bayangan lampu statis
+        g_Get2dEffect = (char* (*)(void*, int))Sym(h, "_ZN14CBaseModelInfo11Get2dEffectEi");
+        g_DayNight = (float (*)(void))Sym(h, "_Z18GetDayNightBalancev");
+        g_StoreStaticShadow = (bool (*)(uint64_t, uint8_t, void*, float*, float, float, float, float, int16_t, uint8_t, uint8_t, uint8_t, float, float, float, bool, float))
+            Sym(h, "_ZN8CShadows17StoreStaticShadowEyhP9RwTextureP7CVectorffffshhhfffbf");
+        g_wetRoads = (float*)Sym(h, "_ZN8CWeather8WetRoadsE");
+        g_rain = (float*)Sym(h, "_ZN8CWeather4RainE");
+        if (!g_modelInfo) g_modelInfo = (void**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
+        if (g_Get2dEffect && g_DayNight && g_StoreStaticShadow && g_modelInfo)
+            HookSlot("F7 bayangan cahaya lampu statis", 0x849858, 0x6C7904, (void*)h_ProcessLights, (void**)&o_ProcessLights);
+        else g_skip++;
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -2542,5 +2640,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 23, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 24, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.23 lengkap: `selesai: 96 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.24 lengkap: `selesai: 98 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -192,6 +192,12 @@ Dicek tapi tidak perlu di Android: crosshair kamera foto geng saat bawa sniper (
 | F5 | Kereta & kapal tanpa bayangan | kereta dan kapal memakai bayangan kendaraan (fitur JPatch) |
 
 Kredit dan sumber: lihat `plans/FixKode-libGTASA.md` bagian 7.
+
+## Fix batch 25 (v1.24, fitur)
+| Kode | Fitur | Cara kerja |
+|---|---|---|
+| F6 | Kamera jalan kaki ala PC | kamera tidak lagi berputar sendiri ke belakang CJ saat berjalan; arah kamera hanya berubah lewat geser layar (tombol kamera-ke-belakang tetap bekerja) |
+| F7 | Bayangan cahaya lampu statis ala PC | lampu 2dfx yang punya tekstur bayangan (tiang lampu, lampu jalan) menyinari tanah di bawahnya saat menyala; lampu berkedip dilewati |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
