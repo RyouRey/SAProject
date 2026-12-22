@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.18 lengkap: `selesai: 74 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.19 lengkap: `selesai: 77 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -152,6 +152,15 @@ Catatan: "jendela mobil hilang di sudut tertentu" saat draw distance tinggi diat
 | V16 | Panah checkpoint balapan salah warna sebelum marker pintu masuk muncul | geometri panah diberi flag modulate warna material |
 
 Dicek tapi tidak perlu di Android: pengali cahaya timecyc (sudah benar), simpan specular lampu mobil (Android sudah menyimpan ambient+specular), refleksi lampu di jalan basah (rumus kedalaman sprite Android berbeda, tidak membagi dengan nol).
+
+## Fix batch 20 (v1.19, rendering)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V17 | Bayangan dan cahaya lampu di objek miring (ramp, atap miring) melayang atau meleset | titik bayangan dikembalikan ke dunia lewat matriks penuh objek |
+| V18 | Parasut tidak menampilkan animasinya | atomic ber-skin tetap memakai pipeline skin, tidak diganti pipeline bangunan |
+| V19 | Bagian mobil yang lepas (pintu, kap) gelap dan hanya terlihat satu sisi | bagian lepas diberi pencahayaan objek dan digambar tanpa culling |
+
+Dicek tapi tidak perlu di Android: crosshair kamera foto geng saat bawa sniper (Android sudah memakai tekstur kamera), ikon senjata hilang di jetpack (khusus driver D3D9 PC).
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

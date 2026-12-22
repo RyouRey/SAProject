@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.18"
+#define FIXPATCH_VERSION "1.19"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1608,6 +1608,26 @@ __asm__(
     "  mov x0, x19\n"
     "  adrp x16, fp_hu_ret\n"
     "  ldr x16, [x16, :lo12:fp_hu_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_sh_stub\n"
+    ".globl fp_sh_stub\n"
+    "fp_sh_stub:\n"
+    // CShadows::CastShadowEntityXY: fp_shadow_xform(entity, aTempShadowPoly, jumlah titik) ganti loop asli.
+    "  ldr x0, [sp, #0x68]\n"
+    "  adrp x16, fp_sh_list\n"
+    "  ldr x1, [x16, :lo12:fp_sh_list]\n"
+    "  mov w2, w23\n"
+    "  bl fp_shadow_xform\n"
+    "  ldr x0, [sp, #0x68]\n"
+    "  ldr x10, [sp, #0x58]\n"
+    "  cmp w23, #1\n"
+    "  b.lt 1f\n"
+    "  ldr x26, [sp, #0x60]\n"
+    "1:\n"
+    "  adrp x16, fp_sh_ret\n"
+    "  ldr x16, [x16, :lo12:fp_sh_ret]\n"
     "  br x16\n");
 
 
@@ -1655,6 +1675,56 @@ static void* fp_marker_cb(void* atomic, void* data) {
     char* mat = **(char***)(geo + 0x28);
     *(uint32_t*)(mat + 0x8) = *g_userMarkerColor;
     return NULL;
+}
+
+
+// V17: titik bayangan/cahaya di objek miring dikembalikan lewat matriks penuh objeknya.
+uintptr_t fp_sh_list, fp_sh_ret;
+void fp_sh_stub(void);
+__attribute__((visibility("hidden"))) void fp_shadow_xform(char* ent, float* p, int n) {
+    const float* m = *(const float**)(ent + 0x18);
+    const float* pos = (const float*)(ent + 0x8);
+    float c = 1.0f, sn = 0.0f;
+    if (!m) { float hd = *(const float*)(ent + 0x14); c = cosf(hd); sn = sinf(hd); }
+    for (int i = 0; i < n; i++, p += 3) {
+        float x = p[0], y = p[1], z = p[2];
+        if (m) {
+            p[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
+            p[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+            p[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        } else {
+            p[0] = c * x - sn * y + pos[0];
+            p[1] = sn * x + c * y + pos[1];
+            p[2] = z + pos[2];
+        }
+    }
+}
+
+// V18: atomic ber-skin (parasut) tetap memakai pipeline skin, animasinya tampil.
+static void* (*g_SkinPipe)(int);
+static void* (*o_BuildingAtomicSetup)(void*);
+static void* h_BuildingAtomicSetup(void* atomic) {
+    void* pipe = *(void**)((char*)atomic + 0xA0);
+    if (pipe && (pipe == g_SkinPipe(1) || pipe == g_SkinPipe(2))) return atomic;
+    return o_BuildingAtomicSetup(atomic);
+}
+
+// V19: bagian mobil yang lepas diterangi seperti objek dan digambar dua sisi.
+static void (*o_EntityRender)(void*);
+static void h_EntityRender(void* ent) {
+    char* e = (char*)ent;
+    if ((e[0x5A] & 7) == 4 && *(int16_t*)(e + 0x1AE) != -1 && (uint8_t)e[0x1A0] == 3 &&
+        (*(uint32_t*)(e + 0x1A4) & 0x80)) {
+        uint32_t* fl = (uint32_t*)(e + 0x28);
+        *fl = (*fl & ~(1u << 27)) | (1u << 28); // bBackfaceCulled=0, bLightObject=1
+        void* cull = 0;
+        int ok = g_RsGet(20, &cull);
+        g_RsSet(20, (void*)1); // rwCULLMODECULLNONE
+        o_EntityRender(ent);
+        if (ok) g_RsSet(20, cull);
+        return;
+    }
+    o_EntityRender(ent);
 }
 
 // ---------------------------------------------------------------- pemasangan
@@ -2127,6 +2197,22 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         PatchJump("V16 warna panah checkpoint balapan", 0x6E3A58, old, (void*)fp_marker_cb);
     }
 
+    {   // V17 bayangan di objek miring
+        fp_sh_list = g_base + 0xCF7760; // titik poligon bayangan sementara
+        fp_sh_ret = g_base + 0x6E150C;
+        const uint32_t old[4] = {0xF94037E0, 0xF9402FEA, 0x710006FF, 0x54000C6B};
+        PatchJump("V17 bayangan & cahaya di objek miring", 0x6E1374, old, (void*)fp_sh_stub);
+    }
+    {   // V18 parasut tetap ber-skin
+        g_SkinPipe = (void* (*)(int))Sym(h, "RpSkinGetOpenGLPipeline");
+        if (g_SkinPipe) HookSlot("V18 animasi parasut tampil", 0x848858, 0x38B550, (void*)h_BuildingAtomicSetup, (void**)&o_BuildingAtomicSetup);
+        else g_skip++;
+    }
+    {   // V19 bagian mobil yang lepas
+        if (g_RsGet && g_RsSet) HookSlot("V19 bagian mobil lepas tidak hitam/satu sisi", 0x83F610, 0x4CCF24, (void*)h_EntityRender, (void**)&o_EntityRender);
+        else g_skip++;
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -2135,5 +2221,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 18, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 19, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
