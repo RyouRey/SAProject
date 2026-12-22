@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.58"
+#define FIXPATCH_VERSION "1.59"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3174,6 +3174,8 @@ static int h_GenPickup(float x, float y, float z, uint32_t mi, uint8_t type, uin
         x = FB(0x44A16666); y = FB(0xC4478000); z = FB(0x44882C7B);
     } else if (m == 357 && y == FB(0xC3F40000) && x == FB(0xC502E000)) { // senapan stadion SF
         y = FB(0xC3F5199A);
+    } else if (m == 1247 && (int)x == -2120 && (int)y == 96 && (int)z == 39) { // SX3 bintang suap di dalam gedung Doherty (SF)
+        x = -2115.0f; z = 35.25f;
     }
     return o_GenPickup(x, y, z, mi, type, ammo, money, b, msg);
 }
@@ -7212,6 +7214,67 @@ static void InstallRoadsign(void* h) {
     PatchJump("RS1 huruf rambu jalan HQ (RoadsignFontHQ)", 0x6C9168, old, (void*)fp_CreateRoadsignTexture);
 }
 
+// ================================================================ Batch 55 (v1.59): tiga fix kecil terakhir dari JPatch
+// --- SX1 BrokenLetterSizeInMenu: Menu_MapRender menulis teks tanpa mengatur mode lebar huruf, jadi ikut setelan terakhir dari HUD.
+static void (*o_MapRender)(void);
+static void (*g_SetProportional)(uint8_t);
+static void h_MapRender(void) { g_SetProportional(1); o_MapRender(); }
+
+// --- SX2 MichelleDatingFix: skrip kencan versi mobile memasang SET_CHAR_CANT_BE_DRAGGED_OUT (039E) ke pacar CJ sejak awal; di PC tidak
+// ada. Saat Michelle mau menyetir, dia pindah dari kursi penumpang ke kursi sopir sambil CJ naik sebagai penumpang. Karena tanda itu,
+// CJ berhenti di pintu dan tertinggal di luar. Opcode itu diabaikan untuk skrip "gfdate" (sama dengan JPatch).
+__attribute__((visibility("hidden"))) uintptr_t fp_gfd_cont, fp_gfd_skip;
+void fp_gfd_stub(void);
+__asm__(
+    ".text\n"
+    ".hidden fp_gfd_stub\n"
+    ".globl fp_gfd_stub\n"
+    "fp_gfd_stub:\n"
+    "  add x8, x8, #0x584\n"        // instruksi asli
+    "  ldr x10, [x19, #0x10]\n"     // nama skrip (8 byte)
+    "  mov x11, #0x2020\n"
+    "  movk x11, #0x2020, lsl #16\n"
+    "  movk x11, #0x2020, lsl #32\n"
+    "  orr x10, x10, x11\n"         // huruf kecil
+    "  lsl x10, x10, #8\n"          // byte ke-8 tidak dibandingkan
+    "  mov x11, #0x6700\n"          // "gfdate\0"
+    "  movk x11, #0x6466, lsl #16\n"
+    "  movk x11, #0x7461, lsl #32\n"
+    "  movk x11, #0x0065, lsl #48\n"
+    "  cmp x10, x11\n"
+    "  adrp x16, fp_gfd_cont\n"
+    "  ldr x16, [x16, :lo12:fp_gfd_cont]\n"
+    "  adrp x17, fp_gfd_skip\n"
+    "  ldr x17, [x17, :lo12:fp_gfd_skip]\n"
+    "  csel x16, x17, x16, eq\n"
+    "  br x16\n");
+
+// --- SX3 FixStarBribeInSFBuilding: bintang suap di (-2120, 96.4, 39) ada di dalam gedung Doherty. Game baru: dipindah di h_GenPickup.
+// Simpanan lama: dipindah setelah pickup dimuat. JPatch memindahkannya ke x = +2120 (salah tanda), jadi titiknya dicari sendiri dari
+// data kolisi: trotoar di luar dinding timur gedung itu.
+static void (*o_PickupsLoad)(void);
+static void h_PickupsLoad(void) {
+    o_PickupsLoad();
+    char* p = *(char**)(g_base + 0x84F818); // CPickups::aPickUps
+    for (int i = 0; p && i < 620; i++, p += 0x24) {
+        int16_t* c = (int16_t*)(p + 0x14);
+        if (*(uint16_t*)(p + 0x1C) == 1247 && c[0] == -2120 * 8 && c[1] == 771 && c[2] == 39 * 8) {
+            c[0] = -2115 * 8; c[2] = 282; // 35,25
+            LOGI("SX3 bintang suap di simpanan ini dipindah ke luar gedung");
+        }
+    }
+}
+
+static void InstallLastSmall(void* h) {
+    g_SetProportional = (void (*)(uint8_t))Sym(h, "_ZN5CFont15SetProportionalEh");
+    if (g_SetProportional) HookSlot("SX1 ukuran huruf di peta menu", 0x847A40, 0x3699C0, (void*)h_MapRender, (void**)&o_MapRender);
+    else g_skip++;
+    fp_gfd_cont = g_base + 0x41479C;
+    fp_gfd_skip = g_base + 0x4147B4;
+    PatchB("SX2 kencan Michelle: CJ tidak tertinggal", 0x414798, 0x91161108, (void*)fp_gfd_stub);
+    HookSlot("SX3 bintang suap di dalam gedung San Fierro", 0x846240, 0x57F408, (void*)h_PickupsLoad, (void**)&o_PickupsLoad);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7802,6 +7865,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallBoat();
     InstallGangWanted();
     InstallRoadsign(h);
+    InstallLastSmall(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7811,5 +7875,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 58, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 59, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.58
+# FixPatch (mod AML) v1.59
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.58 lengkap: `selesai: 412 fix terpasang, 0 dilewati`, atau 421 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `404 fix terpasang, 1 dilewati` (413 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.59 lengkap: `selesai: 415 fix terpasang, 0 dilewati`, atau 424 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `407 fix terpasang, 1 dilewati` (416 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -266,7 +266,7 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | M7 | Latihan gym terkunci "sudah latihan hari ini" karena tanggal (`FixGymWorkoutDate`) | skrip gym memakai jumlah hari bermain, bukan tanggal |
 | M8 | Misi Sweet (SWEET5) dan Wu Zi (WUZI1) bisa macet (`SP_FixMissionSoftlocks`) | bytecode misi diperbaiki saat skrip dimulai (hanya bila isinya cocok persis) |
 
-Tidak dipasang: `FixStarBribeInSFBuilding` (versi JPatch memindah bintang ke x=+2120, sepertinya salah tanda), `MichelleDatingFix` (membaca parameter skrip yang tidak dikumpulkan), `SCMFixes` (isinya beberapa fitur skrip lain yang belum jelas).
+`FixStarBribeInSFBuilding` dan `MichelleDatingFix` menyusul di batch 55. Tidak dipasang: `SCMFixes` (isinya beberapa fitur skrip lain yang belum jelas).
 
 ## Fix batch 31 (v1.31, fix kecil dari JPatch + BMX lengkap)
 Patch kata saja, sama persis dengan JPatch (nama key JPatch di kurung).
@@ -541,7 +541,7 @@ Sisa JPatch yang tidak dikerjakan:
 - Y2 beda dari JPatch: sentuhan layar menghentikannya. Di mobile waktu sentuhan terakhir tidak pernah dicatat, jadi versi JPatch hanya berhenti kalau CJ bergerak. Hitungannya juga tidak jalan saat kontrol pemain dimatikan skrip.
 - Y4 beda dari JPatch: nozzle tetap otomatis (gas & rem) sampai tombolnya diketuk pertama kali.
 
-Opsi JPatch lain yang tidak dipasang: `PlaneRotorBlur` & `NoVehicleFOVEffect` & `PCStyledMoney` & `AlwaysDrawWantedStars` (bawaan JPatch juga mati), `MorePeds` (lebih berat, bertumpuk dengan P1), `Allow44100HzAudio` (untuk mod suara), `BrokenLetterSizeInMenu`, `DynamicStreamingMem` & `IS_UnloadUnusedModels` (bagian LimitAdjustment).
+Opsi JPatch lain yang tidak dipasang: `PlaneRotorBlur` & `NoVehicleFOVEffect` & `PCStyledMoney` & `AlwaysDrawWantedStars` (bawaan JPatch juga mati), `MorePeds` (lebih berat, bertumpuk dengan P1), `Allow44100HzAudio` (untuk mod suara), `BrokenLetterSizeInMenu` (menyusul di batch 55), `DynamicStreamingMem` & `IS_UnloadUnusedModels` (bagian LimitAdjustment).
 
 ## Batch 48 (v1.51, FPS tinggi 60/90/120: fisika, bidikan, dan pengatur waktu)
 
@@ -677,3 +677,13 @@ GB1 (`AllowGangWarsWantedLvl`): empat panggilan di `CPad::Update` dibuang.
 RS1: `CCustomRoadsignMgr::CreateRoadsignTexture` ditulis ulang. Tekstur pengganti `roadsignfont` (lebar pangkat dua di atas 32, 4 kolom x 32 baris huruf) otomatis didahulukan. Memori sekitar 170 KB per baris tulisan 16 huruf (asli 11 KB).
 
 Huruf bawaan: [Barlow Condensed](https://github.com/jpt/barlow) SemiBold (Copyright 2017 The Barlow Project Authors, SIL OFL 1.1, lihat `src/Barlow-OFL.txt`), lebarnya disesuaikan dengan huruf asli game. Panah dan pesawat digambar sendiri.
+
+## Batch 55 (v1.59, tiga fix kecil terakhir dari JPatch)
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| SX1 | Lebar huruf di peta menu kadang salah (`BrokenLetterSizeInMenu`) | mode lebar huruf diatur sebelum `Menu_MapRender` |
+| SX2 | Kencan Michelle: saat dia mau menyetir, CJ tertinggal di luar mobil (`MichelleDatingFix`) | opcode 039E (tidak bisa ditarik keluar mobil) diabaikan untuk skrip `gfdate`. Di skrip PC, tanda untuk pacar CJ memang tidak ada |
+| SX3 | Bintang suap San Fierro (Doherty) ada di dalam gedung (`FixStarBribeInSFBuilding`) | dipindah ke trotoar di luar dinding timur, (-2115, 96,4, 35,25). Berlaku untuk game baru dan simpanan lama |
+
+SX3 beda dari JPatch: JPatch memindahkannya ke x = +2120 (salah tanda, jadi di tempat yang sama sekali lain). Titik di sini dihitung dari data kolisi peta.
