@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.33"
+#define FIXPATCH_VERSION "1.34"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3839,6 +3839,118 @@ static void InstallJPatchBatch11(void* h) {
     }
 }
 
+// ================================================================ Batch 34: sisa fitur JPatch (RusJJ)
+// --- Z1 FixStreamingDistScale: jarak streaming mengikuti FOV (70/FOV), tanpa pengali tetap
+float fp_sds_scale = 1.0f;
+uintptr_t fp_sds_ret;
+void fp_sds_stub(void);
+__asm__(
+    ".text\n"
+    ".hidden fp_sds_stub\n"
+    ".globl fp_sds_stub\n"
+    "fp_sds_stub:\n"
+    "  adrp x8, fp_sds_scale\n"
+    "  ldr s0, [x8, :lo12:fp_sds_scale]\n"
+    "  adrp x16, fp_sds_ret\n"
+    "  ldr x16, [x16, :lo12:fp_sds_ret]\n"
+    "  br x16\n");
+static void (*o_SetFOV)(float, bool);
+static void h_SetFOV(float fov, bool b) {
+    if (fov < 1.0f) fp_sds_scale = 70.0f;
+    else if (fov > 170.0f) fp_sds_scale = FB(0x3ED2D2D3);
+    else fp_sds_scale = 70.0f / fov;
+    o_SetFOV(fov, b);
+}
+// --- Z2 FixColorPicker: pemilih warna (kotak 8x8) membaca posisi sentuh dengan benar
+static float (*o_ColorPickerValue)(char*);
+static float* g_touchPos;
+static float g_cpLast;
+static float h_ColorPickerValue(char* w) {
+    bool (*touched)(void*, void*) = (bool (*)(void*, void*))(*(void***)w)[20];
+    if (!touched(w, NULL)) return 0.0f;
+    const float* p = g_touchPos + (int64_t)*(int32_t*)(w + 0x84) * 2;
+    float py = p[1], px = p[0];
+    float top = *(float*)(w + 0x30) * 0.8f;
+    if (py > top) return g_cpLast;
+    float left = *(float*)(w + 0x2C) * 0.7f;
+    if (px < left) return g_cpLast;
+    float right = *(float*)(w + 0x34) * 0.7f;
+    if (px > right) return g_cpLast;
+    float bottom = *(float*)(w + 0x38) * 0.8f;
+    if (py < bottom) return g_cpLast;
+    int row = (int)((py - bottom) / (top - bottom) * 8.0f) * 8;
+    g_cpLast = (float)(int)((px - left) / (right - left) * 8.0f + (float)row);
+    return g_cpLast;
+}
+// --- Z6 ReturnShootBtnForVehicles: tombol tembak kembali untuk Firetruck, SWAT, Predator
+static bool (*o_CarGunFired)(char*, bool, bool);
+static bool h_CarGunFired(char* pad, bool a, bool b) {
+    bool r = o_CarGunFired(pad, a, b);
+    if (r || !a || b || *(uint16_t*)(pad + 0x110) || pad[0x118]) return r;
+    char* v = (char*)g_FindPlayerVehicleB(-1, false);
+    if (!v) return false;
+    uint16_t m = *(uint16_t*)(v + 0x32);
+    if (m != 407 && m != 601 && m != 430) return false;
+    return g_IsTouched(11, NULL, 1);
+}
+// --- Z7 EquippedParaAttackAnimFix: animasi kena serang saat memegang parasut normal
+static void (*o_DamageAnim)(char*, void*, bool);
+static void h_DamageAnim(char* ev, void* ped, bool b) {
+    if (*(int*)(ev + 0x24) == 46) { // parasut
+        *(int*)(ev + 0x24) = 0;
+        o_DamageAnim(ev, ped, b);
+        *(int*)(ev + 0x24) = 46;
+        return;
+    }
+    o_DamageAnim(ev, ped, b);
+}
+// --- Z8 SP_FixRiotHelicopterPanic: heli polisi saat kerusuhan tidak membuat panik anggota geng CJ saat misi
+static void* (*o_EventGroupAdd)(char*, void*, bool);
+static bool (*g_InPlayersGroup)(void*);
+static void* fp_EventGroupAdd(char* g, void* ev, bool b) {
+    void* ped = *(void**)(g + 8);
+    if (ped && g_IsOnMission() && g_InPlayersGroup(ped)) return NULL;
+    return o_EventGroupAdd(g, ev, b);
+}
+
+static void InstallJPatchBatch12(void* h) {
+    {   // Z1
+        fp_sds_ret = g_base + 0x4BBB50;
+        const uint32_t old[4] = {0x90001C88, 0xF943A108, 0xD00013E9, 0xBD418121};
+        static const Word w[] = {{0x4BBB68, 0x1E220821, 0xD503201F}, {0x4BBB70, 0x1E220802, 0x1E204002}};
+        if (HookSlot("Z1 jarak streaming ikut FOV: FOV", 0x846898, 0x6C9C88, (void*)h_SetFOV, (void**)&o_SetFOV) &&
+            PatchJump("Z1 jarak streaming ikut FOV", 0x4BBB38, old, (void*)fp_sds_stub))
+            PatchWords("Z1 jarak streaming ikut FOV: pengali", w, 2);
+    }
+    g_touchPos = (float*)Sym(h, "_ZN15CTouchInterface14m_vecCachedPosE");
+    if (g_touchPos) HookSlot("Z2 pemilih warna", 0x829BE0, 0x380698, (void*)h_ColorPickerValue, (void**)&o_ColorPickerValue);
+    else g_skip++;
+    {   // Z3 FixAdjustableSizeLowering: ukuran minimum HUD yang bisa diatur
+        static const Word w[] = {{0x33D6E8, 0xBD414500, 0x1E229000}, {0x340B7C, 0xBD414540, 0x1E229000}, {0x33F968, 0xBD414540, 0x1E229000}};
+        PatchWords("Z3 HUD bisa diperkecil lagi", w, 3);
+    }
+    {   // Z4 Re3_ExtOffscreenDespRange: mobil & ped di luar layar tidak cepat dihapus
+        static const Word w[] = {{0x3B06E0, 0x97F9D21C, 0x14000012}, {0x5CDAF8, 0x97FFFD23, 0x1400003B}};
+        PatchWords("Z4 jarak hapus di luar layar", w, 2);
+    }
+    {   // Z5 FixVehicleDetachmentAtRot: kendaraan yang ditempelkan tidak lepas saat berputar
+        static const Word w[] = {{0x4EA3B8, 0x7100091F, 0x14000086}};
+        PatchWords("Z5 kendaraan tempelan tidak lepas", w, 1);
+    }
+    {   // Z6
+        static const Word w[] = {{0x7083EC, 0x2A1F03E1, 0x52800021}};
+        if (g_FindPlayerVehicleB && g_IsTouched &&
+            HookSlot("Z6 tombol tembak kendaraan", 0x849750, 0x4DC234, (void*)h_CarGunFired, (void**)&o_CarGunFired))
+            PatchWords("Z6 tombol tembak kendaraan: senapan tetap", w, 1);
+        else g_skip++;
+    }
+    HookSlot("Z7 animasi kena serang saat memegang parasut", 0x847D30, 0x4459C4, (void*)h_DamageAnim, (void**)&o_DamageAnim);
+    g_InPlayersGroup = (bool (*)(void*))Sym(h, "_ZN10CPedGroups16IsInPlayersGroupEPK4CPed");
+    if (g_InPlayersGroup && g_IsOnMission)
+        PatchBL("Z8 heli kerusuhan tidak membuat panik geng", 0x69D190, 0x97EDF154, (void*)fp_EventGroupAdd, (void**)&o_EventGroupAdd);
+    else g_skip++;
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -4395,6 +4507,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch10(h);
     // --- Batch 33 (v1.33): fitur lanjutan dari JPatch
     InstallJPatchBatch11(h);
+    // --- Batch 34 (v1.34): sisa fitur JPatch
+    InstallJPatchBatch12(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -4404,5 +4518,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 33, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 34, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

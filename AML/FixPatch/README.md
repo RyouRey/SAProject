@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.33
+# FixPatch (mod AML) v1.34
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.33 lengkap: `selesai: 239 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.34 lengkap: `selesai: 250 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -342,6 +342,20 @@ Tidak dipasang: `FixWaterPhysics`, `FixPhysicalPushForce`, `FixCruisingVehiclesS
 
 Catatan Y6: JPatch menulis arah ke parameter skrip ketiga, padahal `SET_CAR_HEADING` hanya punya dua; di FixPatch arah ditulis ke parameter kedua (arah kendaraan).
 Belum dipasang: `FixBurglaryHouseMarkers` (mengubah data pintu interior, perlu analisis lebih lanjut).
+
+## Fix batch 34 (v1.34, sisa fitur JPatch)
+| Kode | Perubahan |
+|---|---|
+| Z1 | jarak streaming dunia mengikuti FOV kamera (70/FOV), tanpa pengali tetap (`FixStreamingDistScale`) |
+| Z2 | pemilih warna (kotak 8x8) membaca posisi sentuh dengan benar (`FixColorPicker`) |
+| Z3 | HUD yang bisa diatur dapat diperkecil lebih jauh (`FixAdjustableSizeLowering`) |
+| Z4 | mobil & ped di luar layar tidak cepat dihapus, seperti re3 (`Re3_ExtOffscreenDespRange`) |
+| Z5 | kendaraan yang ditempelkan ke kendaraan lain tidak lepas saat berputar (`FixVehicleDetachmentAtRot`) |
+| Z6 | tombol tembak kembali muncul untuk Firetruck, SWAT van, Predator (`ReturnShootBtnForVehicles`) |
+| Z7 | animasi kena serang normal saat memegang parasut (`EquippedParaAttackAnimFix`) |
+| Z8 | heli polisi saat kerusuhan tidak membuat anggota geng CJ panik saat misi (`SP_FixRiotHelicopterPanic`) |
+
+Tidak dipasang: `RandomLicensePlates` (bertumpuk dengan V20), `FixPlanesGenerationCoords` (hook-nya pada fungsi kolisi kamera, belum jelas hubungannya), `HeliRotorBlur`, `SaveCameraPhotos`, `BringBackSkipButton_Texture`, `ParticlesJumpOffGround`, `FixBreakableGibsNightColours`, `FixBurglaryHouseMarkers` (besar, belum), fitur audio (`RadioBassEQ`, `AudioReverb`, `Mixtape`), `MultiTouch4`, mouse/gamepad, High FPS.
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
