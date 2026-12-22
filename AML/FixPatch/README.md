@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.28
+# FixPatch (mod AML) v1.29
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.28 lengkap: `selesai: 148 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.29 lengkap: `selesai: 158 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -241,6 +241,19 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | G6 | Peluru terakhir tidak mengeluarkan kilatan moncong (`MuzzleFlashForLastBullet`) | cek sisa amunisi dibuang |
 | G7 | Country rifle tidak bisa membidik seperti senapan lain (`FixCountryRifleAim`) | pengecualian country rifle dibuang |
 | G8 | Kontrol BMX (lompat dengan gas) hilang (`BringBackBMXControls`) | di BMX, tekan gas = sprint/lompat sekali tekan; AI BMX memakai jalur kontrol yang sama |
+
+## Fix batch 29 (v1.29, gameplay lanjutan dari JPatch)
+| Kode | Masalah / fitur | Perbaikan |
+|---|---|---|
+| G9 | Roda pendarat pesawat tidak bisa diatur sendiri di layar sentuh (`ManualLandingGear`) | tombol widget 43 di pesawat menaikkan/menurunkan roda (ikon ikut berganti); kecuali RC Baron |
+| G10 | Skimmer sulit/tidak bisa lepas landas dari air (`SkimmerPlaneFix`) | `ApplyBoatWaterResistance` diganti versi JPatch (gaya putar hambatan air dibalik arah) |
+| G11 | Tidak ada animasi mendarat dengan parasut (`FixParachuteLandingAnim`) | saat jatuh mendarat sambil memegang parasut, animasi `PARA_Land` dimainkan |
+| G12 | Animasi menekan detonator tidak dipakai (`UnusedDetonatorAnimation`) | ped yang memakai detonator memainkan animasi `bomber` |
+| G13 | Crosshair orang ketiga meleset di layar lebar (`FixCrosshair`) | posisi crosshair dihitung dari rasio layar (country rifle punya posisi sendiri) |
+| G14 | Sebaran peluru selalu ke arah yang sama (`WeaponSpreadFix`) | sudut sebaran diacak tiap tembakan |
+| G15 | Jalan sambil membidik senapan tidak stabil (`FixAimingWalkRifle`) | gerak bidik diproses dengan langkah waktu tetap 30 fps |
+
+`FixShutDoorAtHighSpeed` tidak dipasang: di 30 fps hasilnya sama dengan bawaan game.
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

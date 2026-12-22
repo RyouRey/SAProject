@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.28"
+#define FIXPATCH_VERSION "1.29"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2878,6 +2878,192 @@ static void InstallJPatchBatch6(void* h) {
     }
 }
 
+// ================================================================ Batch 29: gameplay lanjutan dari JPatch (RusJJ)
+// --- G9 ManualLandingGear: tombol (widget 43) di pesawat menaikkan/menurunkan roda pendarat
+static int (*g_GetInputType)(void);
+static bool (*o_IsReleased)(int);
+static void (*o_PlaneCtrl)(void*, uint8_t);
+static char* g_lgTexA;
+static char* g_lgTexB;
+static bool g_lgPrev, g_lgPress;
+static bool h_IsReleased(int map) {
+    if (map == 0x66 && g_lgPress) return true; // tombol roda pendarat
+    return o_IsReleased(map);
+}
+static void h_PlaneCtrl(char* plane, uint8_t pad) {
+    if (g_GetInputType() == 0) {
+        float* fh = *(float**)(plane + 0x4B0);
+        if (fh && fh[0x30 / 4] < 1.0f && *(uint16_t*)(plane + 0x32) != 464) { // bukan RC Baron
+            char* w43 = (char*)g_widgetsJ[43];
+            char* w45 = (char*)g_widgetsJ[45];
+            if (w43 && w45) {
+                if (!g_lgTexA) {
+                    g_lgTexA = *(char**)(w43 + 0x10);
+                    g_lgTexB = *(char**)(w45 + 0x10);
+                    if (g_lgTexA) ++*(int*)(g_lgTexA + 0x64);
+                    if (g_lgTexB) ++*(int*)(g_lgTexB + 0x64);
+                }
+                *(char**)(w43 + 0x10) = *(float*)(plane + 0xC0C) > 0.0f ? g_lgTexB : g_lgTexA;
+            }
+            bool t = g_IsTouched(43, NULL, 1);
+            g_lgPress = t && !g_lgPrev;
+            g_lgPrev = t;
+        }
+    }
+    o_PlaneCtrl(plane, pad);
+    g_lgPress = false;
+}
+
+// --- G10 SkimmerPlaneFix: hambatan air kapal (Skimmer bisa lepas landas), cara JPatch
+static void (*o_BoatWaterRes)(void*, void*, float);
+static void (*g_ApplyTurnForce)(void*, float, float, float, float, float, float);
+static void h_BoatWaterRes(char* veh, char* bh, float depth) {
+    float magic = *g_timeStep / 1.6666666f;
+    const float* M = *(const float**)(veh + 0x18);
+    float* v = (float*)(veh + 0x68);
+    float mass = *(float*)(veh + 0xB0);
+    float k = depth * depth * *(float*)(*(char**)(veh + 0x4A8) + 0xAC) * mass / 1000.0f;
+    if (*(uint16_t*)(veh + 0x32) == 460) k *= 30.0f; // Skimmer
+    float fwd = v[0] * M[4] + v[1] * M[5] + v[2] * M[6];
+    k = magic * k * (fwd * fwd + 0.05f);
+    float inv = 1.0f / fabsf(k + 1.0f);
+    float ts = *g_timeStep * 0.5f;
+    float px = powf(*(float*)(bh + 0x24) * inv, ts);
+    float py = powf(*(float*)(bh + 0x28) * inv, ts);
+    float pz = powf(*(float*)(bh + 0x2C) * inv, ts);
+    float dr = v[0] * M[0] + v[1] * M[1] + v[2] * M[2];
+    float da = v[0] * M[8] + v[1] * M[9] + v[2] * M[10];
+    float sx = px * dr, sy = py * fwd, sz = pz * da;
+    for (int i = 0; i < 3; i++) v[i] = M[i] * sx + M[4 + i] * sy + M[8 + i] * sz;
+    float f = mass * ((py - 1.0f) * sy);
+    g_ApplyTurnForce(veh, M[4] * f, M[5] * f, M[6] * f, -M[8], -M[9], -M[10]);
+    float vz = v[2];
+    v[2] = vz * (vz > 0.0f ? pz : pz + (1.0f - pz) * 0.5f);
+}
+
+// --- G11 FixParachuteLandingAnim / G12 UnusedDetonatorAnimation: animasi yang hilang
+static void* (*g_TaskNew)(size_t);
+static void (*g_RunNamedAnim)(void*, const char*, const char*, int, float, int, bool, bool, bool, bool);
+static void (*g_SetTask)(void*, void*, int, bool);
+static int* g_activeSeq;
+static void* (*g_GetAssocName)(void*, const char*);
+static void PlayNamedAnim(char* ped, const char* anim, const char* group, int flags, float blend) {
+    void* t = g_TaskNew(0x80);
+    if (!t) return;
+    g_RunNamedAnim(t, anim, group, flags, blend, -1, true, *g_activeSeq >= 0, false, false);
+    g_SetTask(*(char**)(ped + 0x538) + 8, t, 3, false);
+}
+static void (*o_PlayerProcess)(void*, int);
+static void h_PlayerProcess(char** pi, int idx) {
+    char* ped = *pi;
+    if (ped) {
+        int8_t slot = *(int8_t*)(ped + 0x8DC);
+        if (*(int*)(ped + slot * 32 + 0x730) == 46) { // parasut
+            char* a = (char*)g_GetAssocName(*(void**)(ped + 0x20), "FALL_front");
+            if (a) {
+                *(float*)(a + 0x34) = -1000.0f;
+                *(uint16_t*)(a + 0x46) |= 4;
+                PlayNamedAnim(ped, "PARA_Land", "PARACHUTE", 0xD8, 10.0f);
+            }
+        }
+    }
+    o_PlayerProcess(pi, idx);
+}
+static bool (*o_UseDetonator)(char*);
+static bool h_UseDetonator(char* ent) {
+    bool r = o_UseDetonator(ent);
+    if ((ent[0x5A] & 7) == 3) PlayNamedAnim(ent, "bomber", "ped", 0x18, 4.0f); // ped
+    return r;
+}
+
+// --- G13 FixCrosshair: posisi crosshair orang ketiga menyesuaikan rasio layar
+static void (*o_DrawCrossHairs)(void);
+static float* g_chX;
+static float* g_chY;
+static float* g_aspect;
+static char* g_players;
+static void h_DrawCrossHairs(void) {
+    float ox = *g_chX, oy = *g_chY;
+    char* ped = *(char**)g_players;
+    int w = ped ? *(int*)(ped + *(int8_t*)(ped + 0x8DC) * 32 + 0x730) : 0;
+    if (w == 33) { // country rifle
+        *g_chX = 0.5175120f;
+        *g_chY = 0.4425600f;
+    } else {
+        *g_chX = (*g_aspect - 1.3333334f) * -0.01115f + 0.53f;
+        *g_chY = (*g_aspect - 1.3333334f) * 0.038f + 0.4f;
+    }
+    o_DrawCrossHairs();
+    *g_chX = ox;
+    *g_chY = oy;
+}
+
+// --- G14 WeaponSpreadFix: arah sebaran peluru diacak tiap tembakan
+static void (*o_FireInstantHit)(void*, void*, void*, void*, void*, void*, void*, bool, bool);
+static float* g_aimRotRate;
+static void h_FireInstantHit(void* w, void* a, void* b, void* c, void* d, void* e, void* f, bool g, bool h) {
+    *g_aimRotRate = (float)((double)((float)rand() * 2.0f) * 3.141592653589793 * 4.656612873077393e-10);
+    o_FireInstantHit(w, a, b, c, d, e, f, g, h);
+}
+
+// --- G15 FixAimingWalkRifle: gerak sambil membidik senapan dengan langkah waktu tetap (30 fps)
+static void (*o_ControlGunMove)(void*, void*);
+static void h_ControlGunMove(void* t, void* v) {
+    float old = *g_timeStep;
+    *g_timeStep = 1.6666666f;
+    o_ControlGunMove(t, v);
+    *g_timeStep = old;
+}
+
+static void InstallJPatchBatch7(void* h) {
+    {   // G9
+        g_GetInputType = (int (*)(void))Sym(h, "_ZN4CHID12GetInputTypeEv");
+        static const Word w[] = {{0x699A54, 0x54000100, 0xD503201F}, {0x699A70, 0x54FFFF41, 0x17FFFFFA}};
+        const uint32_t old[4] = {0x6DB83BEF, 0x6D0133ED, 0x6D022BEB, 0x6D0323E9};
+        if (g_GetInputType && g_IsTouched && g_widgetsJ &&
+            HookSlot("G9 roda pendarat manual: tombol", 0x83FAA8, 0x3468A0, (void*)h_IsReleased, (void**)&o_IsReleased) &&
+            HookHead("G9 roda pendarat manual: pesawat", 0x699628, old, (void*)h_PlaneCtrl, (void**)&o_PlaneCtrl))
+            PatchWords("G9 roda pendarat manual: kontrol", w, 2);
+        else g_skip++;
+    }
+    {   // G10
+        g_ApplyTurnForce = (void (*)(void*, float, float, float, float, float, float))Sym(h, "_ZN9CPhysical14ApplyTurnForceE7CVectorS0_");
+        const uint32_t old[4] = {0xFC1A0FEC, 0x6D012BEB, 0x6D0223E9, 0xA90357F6};
+        if (g_ApplyTurnForce && g_timeStep)
+            HookHead("G10 Skimmer bisa lepas landas", 0x6AD450, old, (void*)h_BoatWaterRes, (void**)&o_BoatWaterRes);
+        else g_skip++;
+    }
+    g_TaskNew = (void* (*)(size_t))Sym(h, "_ZN5CTasknwEm");
+    g_RunNamedAnim = (void (*)(void*, const char*, const char*, int, float, int, bool, bool, bool, bool))
+        Sym(h, "_ZN23CTaskSimpleRunNamedAnimC2EPKcS1_ifibbbb");
+    g_SetTask = (void (*)(void*, void*, int, bool))Sym(h, "_ZN12CTaskManager7SetTaskEP5CTaskib");
+    g_activeSeq = (int*)Sym(h, "_ZN14CTaskSequences18ms_iActiveSequenceE");
+    g_GetAssocName = (void* (*)(void*, const char*))Sym(h, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpPKc");
+    bool anim = g_TaskNew && g_RunNamedAnim && g_SetTask && g_activeSeq;
+    if (anim && g_GetAssocName) HookSlot("G11 animasi mendarat parasut", 0x846998, 0x4ED8B0, (void*)h_PlayerProcess, (void**)&o_PlayerProcess);
+    else g_skip++;
+    if (anim) HookSlot("G12 animasi detonator", 0x840048, 0x510798, (void*)h_UseDetonator, (void**)&o_UseDetonator);
+    else g_skip++;
+    {   // G13
+        g_chX = (float*)Sym(h, "_ZN7CCamera22m_f3rdPersonCHairMultXE");
+        g_chY = (float*)Sym(h, "_ZN7CCamera22m_f3rdPersonCHairMultYE");
+        g_aspect = (float*)Sym(h, "_ZN5CDraw15ms_fAspectRatioE");
+        g_players = (char*)Sym(h, "_ZN6CWorld7PlayersE");
+        const uint32_t old[4] = {0xD10283FF, 0x6D023BEF, 0x6D0333ED, 0x6D042BEB};
+        if (g_chX && g_chY && g_aspect && g_players)
+            HookHead("G13 posisi crosshair", 0x51C694, old, (void*)h_DrawCrossHairs, (void**)&o_DrawCrossHairs);
+        else g_skip++;
+    }
+    {   // G14
+        g_aimRotRate = (float*)Sym(h, "fPlayerAimRotRate");
+        const uint32_t old[4] = {0xFC160FEE, 0x6D0133ED, 0x6D022BEB, 0x6D0323E9};
+        if (g_aimRotRate) HookHead("G14 sebaran peluru acak", 0x701494, old, (void*)h_FireInstantHit, (void**)&o_FireInstantHit);
+        else g_skip++;
+    }
+    if (g_timeStep) HookSlot("G15 jalan sambil membidik senapan", 0x83F9D8, 0x5DFC38, (void*)h_ControlGunMove, (void**)&o_ControlGunMove);
+    else g_skip++;
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -3423,6 +3609,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch5(h);
     // --- Batch 28 (v1.28): gameplay dari JPatch
     InstallJPatchBatch6(h);
+    // --- Batch 29 (v1.29): gameplay lanjutan dari JPatch
+    InstallJPatchBatch7(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -3432,5 +3620,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 28, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 29, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
