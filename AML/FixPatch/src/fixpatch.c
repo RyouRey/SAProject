@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.64"
+#define FIXPATCH_VERSION "1.65"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6355,6 +6355,9 @@ static const FpSite kFpSites[] = {
     {0x6580A4, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
     {0x658110, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
     {0x658148, 0xBD4C6500, 1, {0x1C000000}, {V_D95}},
+    // batas kecepatan CJ mengikuti permukaan air = 0,1 x langkah waktu; langkahnya dibuat tetap 30 FPS (s16 tidak terpakai di situ)
+    {0x657FA0, 0x1E240824, 2, {0x1C000010, 0x1E240A04}, {V_TS30, -1}},
+    {0x657FBC, 0x1E230823, 2, {0x1C000010, 0x1E230A03}, {V_TS30, -1}},
 };
 static const struct { const char* name; int from, n; } kFpGroups[] = {
     {"HF2 kendaraan: hambatan putar di udara", 0, 1},
@@ -6374,6 +6377,7 @@ static const struct { const char* name; int from, n; } kFpGroups[] = {
     {"HF16 kehabisan napas", 50, 1},
     {"HF17 ketukan lari & renang", 51, 1},
     {"HF19 naik ke permukaan saat berenang", 52, 3},
+    {"HF51 CJ mengikuti ombak saat berenang", 55, 2}, // Framerate Vigilante
 };
 static const uint32_t kMsSites[] = {
     0x3A82F0, 0x3D18E8, 0x3D1A18, 0x3D1B30, 0x3DAD34, 0x3DB0E0, 0x3F0BA4, 0x430784, 0x430950, 0x4A0EF8,
@@ -7713,6 +7717,60 @@ static void InstallMta(void* h) {
     } else { LOGW("LEWATI HF48-HF50: pengatur waktu tidak terpasang"); g_skip++; }
 }
 
+// ================================================================ Batch 61: gtasa_vita (TheFloW dkk., MIT) & Framerate Vigilante
+// --- HD1 tekstur CJ (kulit, baju, tato, rambut) 2x lebih tajam. Datanya ikut di OBB (texdb/playerhi) dan gamenya sudah
+// punya jalurnya, tapi UseHiDetailPlayer selalu menjawab "tidak". Dijawab "ya" hanya kalau berkasnya memang ada.
+static int (*g_osOpen)(int, void**, const char*, int);
+static void (*g_osClose)(void*);
+static void* o_HiPlayer;
+static bool h_HiPlayer(void) {
+    static int have = -1;
+    if (have < 0) {
+        static const char* const files[] = {"texdb/playerhi/playerhi.txt", "texdb/playerhi/playerhi.pvr.dat", "texdb/playerhi/playerhi.pvr.tmb"};
+        have = 1;
+        for (int i = 0; i < 3; i++) {
+            void* f = NULL;
+            if (g_osOpen(0, &f, files[i], 0) == 0 && f) g_osClose(f);
+            else { have = 0; break; }
+        }
+        LOGI(have ? "HD1 tekstur CJ: memakai playerhi" : "HD1 tekstur CJ: playerhi tidak ada di data game, memakai yang biasa");
+    }
+    return have;
+}
+// --- RV1 Resume di menu utama hanya melihat simpanan otomatis (8) & checkpoint (9), dan pilihannya tidak pernah dihitung
+// ulang. Sekarang simpanan paling baru dari semua slot, dihitung setiap menu dibuka.
+static bool (*o_HasResume)(void*);
+static void (*g_saveName)(void*, int, char*);
+static uint64_t (*g_osDate)(int, const char*);
+static void* g_saveHelper;
+static int* g_resumeSlot;
+static bool h_HasResume(void* self) {
+    uint64_t best = 0;
+    int slot = -1;
+    for (int i = 0; i < 10; i++) {
+        char name[260];
+        name[0] = 0;
+        g_saveName(g_saveHelper, i, name);
+        uint64_t d = g_osDate(1, name);
+        if (d > best) { best = d; slot = i; }
+    }
+    if (slot >= 0) *g_resumeSlot = slot;
+    return o_HasResume(self);
+}
+static void InstallVita(void* h) {
+    g_osOpen = (int (*)(int, void**, const char*, int))Sym(h, "_Z11OS_FileOpen14OSFileDataAreaPPvPKc16OSFileAccessType");
+    g_osClose = (void (*)(void*))Sym(h, "_Z12OS_FileClosePv");
+    if (g_osOpen && g_osClose) HookSlot("HD1 tekstur CJ resolusi penuh", 0x845BF8, 0x352A10, (void*)h_HiPlayer, &o_HiPlayer);
+    else { LOGW("LEWATI HD1 tekstur CJ"); g_skip++; }
+    g_saveName = (void (*)(void*, int, char*))Sym(h, "_ZN8C_PcSave20GenerateGameFilenameEiPc");
+    g_osDate = (uint64_t (*)(int, const char*))Sym(h, "_Z14OS_FileGetDate14OSFileDataAreaPKc");
+    g_saveHelper = Sym(h, "PcSaveHelper");
+    g_resumeSlot = (int*)Sym(h, "lastSaveForResume");
+    if (g_saveName && g_osDate && g_saveHelper && g_resumeSlot)
+        HookSlot("RV1 Resume memuat simpanan terbaru", 0x8444D0, 0x35A680, (void*)h_HasResume, (void**)&o_HasResume);
+    else { LOGW("LEWATI RV1 Resume"); g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -8309,6 +8367,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallQuad(h);
     InstallSaModernLast(h);
     InstallMta(h);
+    InstallVita(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -8318,5 +8377,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 64, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 65, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

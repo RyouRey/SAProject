@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.64
+# FixPatch (mod AML) v1.65
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.64 lengkap: `selesai: 444 fix terpasang, 0 dilewati`, atau 453 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `436 fix terpasang, 1 dilewati` (445 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.65 lengkap: `selesai: 447 fix terpasang, 0 dilewati`, atau 456 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `439 fix terpasang, 1 dilewati` (448 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -780,3 +780,15 @@ Sumber: [mtasa-blue](https://github.com/multitheftauto/mtasa-blue) (GPLv3). [gta
 CG1-CG8 hanya penjaga: tidak terasa apa-apa sampai kejadian itu muncul, lalu log menulis `CGn crash dicegah: ...` (sekali per jenis).
 
 Dicek dan tidak perlu di Android: `FinishAnimFallOutCB`, `CTaskComplexCarSlowBeDraggedOut`, `ProcessVerticalLine` (sudah menjaga penunjuk kosong), nama tekstur panjang di `FindTextureCB` dan ukuran roda Skimmer/perahu di `vehicles.ide` (kodenya sudah berbeda/diberi nilai awal), kedalaman menyelam dan kecepatan renang (sudah dibagi langkah waktu), batas "mobil diam 10 frame". Tidak berlaku: semua yang memakai Direct3D 9, dan crash karena server MTA menghapus elemen atau mengganti model saat bermain.
+
+## Batch 61 (v1.65, dari gtasa_vita dan Framerate Vigilante)
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| HD1 | Tekstur CJ (kulit, baju, tato, rambut) memakai versi setengah ukuran, padahal versi penuhnya ada di OBB | `texdb/playerhi` dipakai (2x lebih tajam, mis. 256 -> 512). Kalau berkasnya tidak ada, tetap yang biasa. Mod baju yang mengganti `texdb/player` tidak akan terlihat, harus diganti di `playerhi` |
+| RV1 | Tombol Resume hanya melihat simpanan otomatis & checkpoint | memuat simpanan paling baru dari semua slot |
+| HF51 | FPS tinggi: CJ yang berenang lambat mengikuti naik turunnya ombak | batas kecepatan 30 FPS |
+
+Sumber: [gtasa_vita](https://github.com/XirXes/gtasa_vita) (MIT, Andy "TheFloW" Nguyen dkk.) untuk HD1 & RV1, [Framerate Vigilante](https://github.com/GTAmodding/FramerateVigilante) (MIT, Junior_Djjr dkk.) untuk HF51. Kode ditulis ulang.
+
+Isi lain Framerate Vigilante sudah tercakup (HF3, HF4, HF6, HF7, HF8, HF10, HF19, HF24, HF30, G10, G15, H14) atau sudah benar di Android (kecepatan renang & menyelam, sirene memakai ketukan layar). Isi lain gtasa_vita sudah tercakup (X1 bobot vertex, G9 roda pendarat, N3 bidik bebas, H20 cheat, F2, X23, U0, AU1, RM3) atau khusus Vita/gamepad. [opensa-plugin](https://github.com/shadergz/opensa-plugin) hanya kerangka hook, tidak berisi fix.

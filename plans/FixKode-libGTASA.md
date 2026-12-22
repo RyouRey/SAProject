@@ -3,7 +3,7 @@
 Kumpulan sumber perbaikan bug yang ada di **kode game** (libGTASA.so), untuk di-port ke GTA SA Android 2.10 arm64
 (LimitAdjustment atau `.so` sendiri). Pasangannya: `FixData-OBB.md` untuk bug di data/OBB.
 
-Status: **berjalan** di `AML/FixPatch/` (rincian per fix di README-nya). JPatch selesai; SilentPatch & sa_modern hampir selesai; sumber lain di bagian 5.
+Status: **semua sumber di daftar sudah diperiksa** (FixPatch v1.65, `AML/FixPatch/`, rincian per fix di README-nya). Bug baru ditambahkan kalau ketemu saat main.
 
 ---
 
@@ -77,15 +77,15 @@ Fix berbentuk kode dari mod Android harus di-port ulang, tidak bisa dipakai lang
 
 Format: `kategori | bug | sumber fix | fungsi di decomp | ada di mobile? | status`
 
-| Sumber | Status (FixPatch v1.64) |
+| Sumber | Status (FixPatch v1.65) |
 |---|---|
 | JPatch | selesai, kecuali yang sengaja dilewati (mouse/gamepad, memori streaming, NEON, khusus perangkat) |
 | SilentPatch & sa_modern | crash, gameplay, kendaraan, visual, audio, frame-rate, dan skrip misi sudah digarap |
 | sa_modern, dicek v1.62 | setang Quadbike difix (QB1). Tidak ada di Android: wilayah geng di luar peta, macet di layar hitam, panah awal minigame, kotak bantuan saat Mission Passed, jangkauan `rand()`, jumlah tag geng di simpanan |
 | sa_modern, sisa enam bug (v1.63) | selesai di batch 59: tangga Firela, Good Citizen Bonus, senjata cheat, cat mobil di garasi, satuan kaki, fase bulan |
-| Framerate Vigilante | belum dibuka, kemungkinan besar sudah tercakup batch 48, 49, 57 |
+| Framerate Vigilante | selesai: 1 fix baru (HF51), sisanya sudah tercakup |
 | gtasa_crashfix, MTA:SA | selesai di batch 60 (v1.64). gtasa_crashfix hanya salinan lama dari berkas crash MTA |
-| gtasa_vita, opensa-plugin | belum dibuka |
+| gtasa_vita, opensa-plugin | selesai: tekstur CJ penuh (HD1) & Resume (RV1) dari gtasa_vita. opensa-plugin tidak berisi fix |
 | gta-reversed, TCRF, GTA Wiki | rujukan, bukan daftar fix |
 
 Urutan yang disarankan: **crash → frame-rate → gameplay/AI → sisanya**. Crash dan frame-rate paling terasa di HP.
@@ -99,13 +99,16 @@ Urutan yang disarankan: **crash → frame-rate → gameplay/AI → sisanya**. Cr
 
 credit: RusJJ (JPatch — batch 23 FixPatch v1.22 memakai titik patch dan mekanisme yang sama dengan JPatch, dibaca dari log AMLSpy dan disassembly libJPatch64.so; kode ditulis ulang, tidak disalin. JPatch berlisensi proprietary freeware; dipakai untuk keperluan pribadi dengan izin. Unduh JPatch hanya dari tautan resminya)
 
-Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), tim MTA:SA (mtasa-blue, GPLv3), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML), The Barlow Project Authors (font Barlow Condensed untuk huruf rambu jalan, SIL OFL 1.1)
+Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), tim MTA:SA (mtasa-blue, GPLv3), Andy "TheFloW" Nguyen dkk. (gtasa_vita, MIT), Junior_Djjr dkk. (Framerate Vigilante, MIT), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML), The Barlow Project Authors (font Barlow Condensed untuk huruf rambu jalan, SIL OFL 1.1)
 
 source:
 SilentPatch (https://github.com/CookiePLMonster/SilentPatch),
 sa_modern (https://github.com/Almamu/sa_modern),
 sa_modern wiki — daftar fix (https://github.com/Almamu/sa_modern/wiki),
 sa_scm_sources — fix skrip misi (https://github.com/Almamu/sa_scm_sources),
+MTA:SA mtasa-blue (https://github.com/multitheftauto/mtasa-blue),
+gtasa_vita (https://github.com/XirXes/gtasa_vita),
+Framerate Vigilante (https://github.com/GTAmodding/FramerateVigilante),
 Sanny Builder Library — definisi opcode (https://github.com/sannybuilder/library),
 gtasa-android-matching (https://github.com/Almamu/gtasa-android-matching),
 JPatch (https://github.com/AndroidModLoader/JPatch),
