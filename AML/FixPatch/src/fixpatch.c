@@ -33,7 +33,7 @@
 #include <media/NdkMediaExtractor.h>
 #include <time.h>
 
-#define FIXPATCH_VERSION "1.42"
+#define FIXPATCH_VERSION "1.43"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1971,6 +1971,19 @@ static bool PatchBL(const char* name, uint32_t off, uint32_t expect, void* to, v
     if (d < -0x8000000 || d >= 0x8000000) { LOGW("LEWATI %s: trampolin terlalu jauh", name); g_skip++; return false; }
     *orig = (void*)(at + (intptr_t)imm * 4);
     Word w[1] = {{off, expect, 0x94000000u | ((uint32_t)(d >> 2) & 0x03FFFFFFu)}};
+    return PatchWords(name, w, 1);
+}
+
+// Sama seperti PatchBL, untuk satu instruksi B (lompat tanpa kembali, cara HookB AML).
+static bool PatchB(const char* name, uint32_t off, uint32_t expect, void* to) {
+    uintptr_t at = g_base + off;
+    uint32_t* t = (uint32_t*)TrampAlloc(16);
+    if (!t) { LOGW("LEWATI %s: trampolin tidak tersedia", name); g_skip++; return false; }
+    TrampJump(t, (uintptr_t)to);
+    FlushCode((uintptr_t)t, 16);
+    intptr_t d = (intptr_t)(uintptr_t)t - (intptr_t)at;
+    if (d < -0x8000000 || d >= 0x8000000) { LOGW("LEWATI %s: trampolin terlalu jauh", name); g_skip++; return false; }
+    Word w[1] = {{off, expect, 0x14000000u | ((uint32_t)(d >> 2) & 0x03FFFFFFu)}};
     return PatchWords(name, w, 1);
 }
 
@@ -5103,6 +5116,121 @@ static void InstallMultiTouch(void* h) {
     }
 }
 
+// ================================================================ Batch 40: lewati perjalanan misi dari JPatch (RusJJ)
+// --- L1 BringBackTripSkip: tawaran "trip skip" versi PC. Logikanya masih ada di mobile (SetUpSkip, teleport, waktu
+//     berjalan), tapi tombolnya tidak pernah dibaca. Dipakai widget 41 (tombol lewati cutscene, aslinya tak terlihat).
+#define SKIP_WIDGET 41
+static bool (*g_SkipCan)(void);      // CGameLogic::SkipCanBeActivated asli
+static bool (*o_SkipCanHud)(void);   // pemanggil di CHud::Draw
+static void (*o_SkipBtnDraw)(char*);
+static void (*o_SkipBtnUpdate)(char*);
+static void (*g_BtnDraw)(char*);
+static bool (*g_IsReleasedS)(int, void*, int);
+static void* (*g_FindTaskS)(void*, int);
+static char* (*g_GetPadS)(int);
+static void (*g_SetFadeColourS)(void*, uint8_t, uint8_t, uint8_t);
+static void (*g_FadeS)(void*, float, int16_t);
+static uint16_t* (*g_TextGetS)(void*, const char*);
+static void (*g_SetHelpS)(const char*, uint16_t*, bool, bool, bool, uint32_t);
+static void (*g_AddBigS)(uint16_t*, uint32_t, uint16_t);
+static void** g_widgetsS;
+static void** g_hudSprites;
+static void* g_cameraS;
+static void* g_textS;
+static int* g_skipState;
+static uint32_t* g_skipTimer;
+static uint32_t g_skipFrame = 0xFFFFFF00u; // frame terakhir tawaran aktif
+
+static bool SkipOffered(const char* w) {
+    return *g_frameCounter - g_skipFrame < 2 && w == (char*)g_widgetsS[SKIP_WIDGET];
+}
+static bool h_SkipUpdate(void) {
+    if (!g_SkipCan()) return false;
+    char* w = (char*)g_widgetsS[SKIP_WIDGET];
+    if (!w) return true;
+    g_skipFrame = *g_frameCounter;
+    // 0x2000 = tombol Back Android dihitung sebagai sentuhan; dimatikan supaya pause tidak ikut melewati perjalanan
+    uint32_t* flags = (uint32_t*)(w + 0x8C);
+    uint32_t back = *flags & 0x2000u;
+    *flags &= ~0x2000u;
+    bool hit = g_IsReleasedS(SKIP_WIDGET, NULL, 3);
+    *flags |= back;
+    if (!hit) return false;
+    char* ped = (char*)g_FindPlayerPed(-1);
+    char* intel = ped ? *(char**)(ped + 0x538) : NULL;
+    if (!intel || g_FindTaskS(intel + 8, 704)) return true;
+    *g_skipState = 2;
+    *(uint16_t*)(g_GetPadS(0) + 0x110) |= 0x100; // dilepas lagi oleh UpdateSkip / ClearSkip
+    g_SetFadeColourS(g_cameraS, 0, 0, 0);
+    g_FadeS(g_cameraS, 2.5f, 0);
+    *g_skipTimer = *g_timeMs + 3000;
+    uint16_t* t = g_TextGetS(g_textS, "SKIP");
+    if (t && *t) g_AddBigS(t, 4500, 1);
+    return true;
+}
+static bool h_SkipCanHud(void) {
+    bool r = o_SkipCanHud();
+    if (r && !*(uint8_t*)(g_base + 0xC20E90)) { // sekali tiap tawaran
+        static uint16_t own[64];
+        uint16_t* t = g_TextGetS(g_textS, "SKIP_1"); // tidak ada di GXT mobile, kecuali ditambah mod teks
+        if (!t || !*t) {
+            static const char msg[] = "Tap the skip icon to skip the journey.";
+            for (size_t i = 0; i < sizeof msg; i++) own[i] = (uint8_t)msg[i];
+            t = own;
+        }
+        g_SetHelpS("SKIP_1", t, true, false, false, 0);
+    }
+    return r;
+}
+// Posisi bawaan menimpa ikon senjata (WIDGET_POSITION_PLAYER_INFO), jadi selama tawaran digeser ke kirinya.
+static void h_SkipBtnUpdate(char* w) {
+    if (!SkipOffered(w)) { o_SkipBtnUpdate(w); return; }
+    float* pos = (float*)(w + 0x18);
+    float x = pos[0], y = pos[1];
+    pos[0] = 445.0f;
+    pos[1] = 85.0f;
+    o_SkipBtnUpdate(w);
+    pos[0] = x;
+    pos[1] = y;
+}
+static void h_SkipBtnDraw(char* w) {
+    void* icon = g_hudSprites[5]; // "skipicon"
+    if (!icon || !SkipOffered(w)) { o_SkipBtnDraw(w); return; }
+    void** tex = (void**)(w + 0x10);
+    void* old = *tex;
+    *tex = icon;
+    g_BtnDraw(w);
+    *tex = old;
+}
+static void InstallTripSkip(void* h) {
+    g_SkipCan = (bool (*)(void))(g_base + 0x3CF348);
+    g_BtnDraw = (void (*)(char*))Sym(h, "_ZN13CWidgetButton4DrawEv");
+    g_IsReleasedS = (bool (*)(int, void*, int))Sym(h, "_ZN15CTouchInterface10IsReleasedENS_9WidgetIDsEP9CVector2Di");
+    g_FindTaskS = (void* (*)(void*, int))Sym(h, "_ZNK12CTaskManager20FindActiveTaskByTypeEi");
+    g_GetPadS = (char* (*)(int))Sym(h, "_ZN4CPad6GetPadEi");
+    g_SetFadeColourS = (void (*)(void*, uint8_t, uint8_t, uint8_t))Sym(h, "_ZN7CCamera13SetFadeColourEhhh");
+    g_FadeS = (void (*)(void*, float, int16_t))Sym(h, "_ZN7CCamera4FadeEfs");
+    g_TextGetS = (uint16_t* (*)(void*, const char*))Sym(h, "_ZN5CText3GetEPKc");
+    g_SetHelpS = (void (*)(const char*, uint16_t*, bool, bool, bool, uint32_t))Sym(h, "_ZN4CHud14SetHelpMessageEPKcPtbbbj");
+    g_AddBigS = (void (*)(uint16_t*, uint32_t, uint16_t))Sym(h, "_ZN9CMessages13AddBigMessageEPtjt");
+    g_widgetsS = (void**)Sym(h, "_ZN15CTouchInterface10m_pWidgetsE");
+    g_hudSprites = (void**)Sym(h, "_ZN4CHud7SpritesE");
+    g_cameraS = Sym(h, "TheCamera");
+    g_textS = Sym(h, "TheText");
+    g_skipState = (int*)Sym(h, "_ZN10CGameLogic9SkipStateE");
+    g_skipTimer = (uint32_t*)Sym(h, "_ZN10CGameLogic9SkipTimerE");
+    if (!g_FindPlayerPed) g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    if (!g_frameCounter) g_frameCounter = (uint32_t*)Sym(h, "_ZN6CTimer14m_FrameCounterE");
+    if (!g_timeMs) g_timeMs = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    if (!(g_BtnDraw && g_IsReleasedS && g_FindTaskS && g_GetPadS && g_SetFadeColourS && g_FadeS && g_TextGetS && g_SetHelpS &&
+          g_AddBigS && g_widgetsS && g_hudSprites && g_cameraS && g_textS && g_skipState && g_skipTimer && g_FindPlayerPed &&
+          g_frameCounter && g_timeMs)) { g_skip++; return; }
+    // ikon & posisi dulu; tanpa itu tombolnya tak terlihat dan menimpa ikon senjata
+    if (!HookSlot("L1 lewati perjalanan: ikon", 0x827A30, 0x3752CC, (void*)h_SkipBtnDraw, (void**)&o_SkipBtnDraw)) return;
+    if (!HookSlot("L1 lewati perjalanan: posisi tombol", 0x827B10, 0x375248, (void*)h_SkipBtnUpdate, (void**)&o_SkipBtnUpdate)) return;
+    if (!PatchB("L1 lewati perjalanan: tombol", 0x3CEA24, 0x14000249, (void*)h_SkipUpdate)) return;
+    HookSlot("L1 lewati perjalanan: petunjuk", 0x848C48, 0x3CF348, (void*)h_SkipCanHud, (void**)&o_SkipCanHud);
+}
 
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
@@ -5673,6 +5801,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallMixtape(h);
     // --- Batch 39 (v1.42): sentuh 4 jari dari JPatch
     InstallMultiTouch(h);
+    // --- Batch 40 (v1.43): lewati perjalanan misi dari JPatch
+    InstallTripSkip(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -5682,5 +5812,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 42, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 43, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
