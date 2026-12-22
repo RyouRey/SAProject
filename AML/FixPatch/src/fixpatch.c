@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.30"
+#define FIXPATCH_VERSION "1.31"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3205,6 +3205,141 @@ static void InstallJPatchBatch8(void* h) {
     PatchBL("M8 misi macet: START_MISSION", 0x41AD88, 0x97F8514A, (void*)h_StartScriptB, (void**)&o_StartScriptB);
 }
 
+// ================================================================ Batch 31: fix kecil dari JPatch (RusJJ), patch kata saja
+typedef struct { uint32_t off; const char* expect; const char* value; } BytesPatch;
+static bool PatchBytes(const char* name, const BytesPatch* p, int n) {
+    for (int i = 0; i < n; i++) if (memcmp((void*)(g_base + p[i].off), p[i].expect, strlen(p[i].value))) { LOGW("LEWATI %s: isi 0x%X berbeda", name, p[i].off); g_skip++; return false; }
+    for (int i = 0; i < n; i++) { uintptr_t a = g_base + p[i].off; size_t l = strlen(p[i].value);
+        if (!MakeWritable(a, l)) { LOGW("GAGAL %s", name); g_skip++; return false; }
+        memcpy((void*)a, p[i].value, l); mprotect((void*)(a & ~((uintptr_t)getpagesize() - 1)), ((a + l + getpagesize() - 1) & ~((uintptr_t)getpagesize() - 1)) - (a & ~((uintptr_t)getpagesize() - 1)), PROT_READ); }
+    LOGI("OK %s", name); g_ok++; return true;
+}
+static void InstallJPatchBatch9(void) {
+    {   static const Word w[] = {{0x25C278, 0x2A1F03FB, 0x5280003B}, {0x25C28C, 0x1E212000, 0xD503201F}, {0x25C290, 0x1A9FB7FB, 0x5280003B}};
+        PatchWords("X1 bobot vertex skin (FixVertexWeight)", w, 3); }
+    {   static const Word w[] = {{0x6C39F8, 0xB0000268, 0xD503201F}, {0x6C3A04, 0xBD49B903, 0x1E249003}};
+        PatchWords("X2 langit berlapis (FixSkyMultitude)", w, 2); }
+    {   static const Word w[] = {{0x6B5288, 0x320007E1, 0x52800041}, {0x6B52E0, 0x320007E1, 0x52800041}};
+        PatchWords("X3 lampu belakang mengikuti status lampu (FixCarsBacklightLightState)", w, 2); }
+    {   static const Word w[] = {{0x4EF9C4, 0x1E205000, 0x1E2E1000}};
+        PatchWords("X4 jarak ambil objek (ClampObjectToStealDist)", w, 1); }
+    {   static const Word w[] = {{0x51D9D8, 0x340001E1, 0x39403102}, {0x51D9DC, 0x39403102, 0x39403503}, {0x51D9E0, 0x340001A2, 0x35000061}, {0x51D9E4, 0x39403503, 0x35000042}};
+        PatchWords("X5 nama zona berwarna geng (ColoredZoneNames)", w, 4); }
+    {   static const Word w[] = {{0x64B8D4, 0xB0000768, 0x52A86908}, {0x64B8D8, 0xBD4F6D0E, 0x1E27010E}};
+        PatchWords("X6 batas tinggi jetpack (BuffJetpackMaxHeight)", w, 2); }
+    {   static const Word w[] = {{0x6C6770, 0x97ED66E4, 0xD503201F}, {0x6C6774, 0x4EA01C02, 0xBD407BE2}};
+        PatchWords("X7 pantulan jalan basah (Re3_WetRoadsReflections)", w, 2); }
+    {   static const Word w[] = {{0x693AE0, 0xAA1403E0, 0x2A1403E0}, {0x694498, 0xD1000500, 0x51000500}};
+        PatchWords("X8 ID tali SWAT heli (FixSwatRopeID)", w, 2); }
+    {   static const Word w[] = {{0x485FFC, 0x321513E8, 0x1400003D}, {0x486038, 0xF9400675, 0x52800028}, {0x48603C, 0xAA1503E0, 0x3900DE68}, {0x486040, 0x97F67238, 0x14000019}};
+        PatchWords("X9 radio tidak hening tiba-tiba (FixIngameRadioSilence)", w, 4); }
+    {   static const Word w[] = {{0x4D7DB4, 0x12800000, 0x1400001E}};
+        PatchWords("X10 buffer kamera dibersihkan penuh (CompletelyClearCameraBuffer)", w, 1); }
+    {   static const Word w[] = {{0x6586E4, 0xB940F808, 0xF9411C08}, {0x6586EC, 0xF9407808, 0xF9411808}};
+        PatchWords("X11 gelembung udara dari mulut (AirBubblesFromJaw)", w, 2); }
+    {   static const Word w[] = {{0x6614E4, 0xB9400288, 0xB9401E88}, {0x6614E8, 0x34000128, 0x51007508}, {0x6614EC, 0x7100151F, 0x7100051F}, {0x6614F0, 0x540000E0, 0x540000E8}, {0x6614F4, 0x39A37268, 0x14000027}};
+        PatchWords("X12 jongkok dengan senjata apa pun (MIX_DuckAnyWeapon)", w, 5); }
+    {   static const Word w[] = {{0x6DF67C, 0x320083F3, 0x52800033}};
+        PatchWords("X13 bayangan real-time di semua permukaan (DrawShadowsOnAllSurfaces)", w, 1); }
+    {   static const Word w[] = {{0x5283D4, 0xEB1A02DF, 0x14000006}, {0x5282F4, 0xA9BE4FF4, 0x17FFFFD3}};
+        PatchWords("X14 streaming radar (FixRadarStreaming)", w, 2); }
+    {   static const BytesPatch b[] = {{0x7111A0, "\x2c\x20\x2d\x31\x2e\x35", "\x20\x20\x20\x20\x20\x20"}, {0x711214, "\x2c\x20\x2d\x30\x2e\x35", "\x20\x20\x20\x20\x20\x20"}, {0x711269, "\x2c\x20\x2d\x31\x2e\x30", "\x20\x20\x20\x20\x20\x20"}, {0x711297, "\x2c\x20\x2d\x31\x2e\x30", "\x20\x20\x20\x20\x20\x20"}, {0x71132D, "\x2c\x20\x2d\x30\x2e\x35", "\x20\x20\x20\x20\x20\x20"}};
+        PatchBytes("X15 tanpa bias tekstur di shader (NoShaderTextureBias)", b, 5); }
+    {   static const Word w[] = {{0x3C6DFC, 0x35006328, 0xD503201F}};
+        PatchWords("X16 obrolan ped dengan CJ (FixPedConversation)", w, 1); }
+    {   static const Word w[] = {{0x6B503C, 0x321903E5, 0x52801E05}};
+        PatchWords("X17 lampu belakang lebih terang (IncreaseTailLightIntensity)", w, 1); }
+    {   static const Word w[] = {{0x700F70, 0x14000039, 0x14000041}};
+        PatchWords("X18 akurasi lemparan (ThrownProjectilesAccuracy)", w, 1); }
+    {   static const Word w[] = {{0x4A02E0, 0x97F60E28, 0xD2800000}, {0x4A0E94, 0x97F60B3B, 0xD2800000}, {0x4A1258, 0x97F60A4A, 0xD2800000}, {0x4DF9F0, 0x97F51064, 0xD2800000}, {0x4DFDB4, 0x97F50F73, 0xD2800000}};
+        PatchWords("X19 kamera heli tidak macet (UnstuckHeliCamera)", w, 5); }
+    {   static const Word w[] = {{0x6DDFE0, 0xB0000309, 0x900002E9}, {0x6DDFE4, 0xBD4B7522, 0xBD418922}, {0x6DDFE8, 0x1E265001, 0x1E204041}};
+        PatchWords("X20 jarak bayangan mobil (BiggerCarShadowsDistance)", w, 3); }
+    {   static const Word w[] = {{0x6DDFFC, 0x5400200A, 0x5400220A}};
+        PatchWords("X21 bayangan mobil klasik di kejauhan (DrawCarShadowsClassicAtDist)", w, 1); }
+    {   static const Word w[] = {{0x6F621C, 0x321F03E8, 0x52800075}, {0x6F6220, 0x1A880515, 0xD503201F}};
+        PatchWords("X22 jumlah cahaya di luar ruangan (BiggerLightsCountOutside)", w, 2); }
+    {   static const Word w[] = {{0x4DBD90, 0x97F51F7C, 0xD2800000}};
+        PatchWords("X23 tanpa popup kemudi (NoSteerPopup)", w, 1); }
+    {   static const Word w[] = {{0x4D8664, 0x1F002540, 0x1E204120}};
+        PatchWords("X24 bidang dekat kamera (FixNearClippingIssues)", w, 1); }
+}
+
+// --- G8 lanjutan (BringBackBMXControls lengkap): sprint, bunny hop lewat tombol misi, wheelie ketuk dua kali
+static bool IsPlayerOnBmx(void) {
+    char* v = (char*)g_FindPlayerVehicleB(-1, false);
+    return v && *(int*)(v + 0x738) == 10;
+}
+static bool (*o_GetSprint)(void*, int);
+static bool h_GetSprint(void* pad, int x) {
+    if (IsPlayerOnBmx()) return g_GetAccelerate(pad) > 0;
+    return o_GetSprint(pad, x);
+}
+static bool (*o_GetBunnyHop)(void*);
+static bool h_GetBunnyHop(void* pad) { (void)pad; return false; }
+static bool (*o_BunnyHopDown)(char*);
+static char* g_bhTex70;
+static char* g_bhTex44;
+static uint32_t g_bhFrame;
+static uint32_t* g_frameCounter;
+static bool h_BunnyHopDown(char* pad) {
+    if (*(uint16_t*)(pad + 0x110) || pad[0x132]) return false;
+    if (g_GetInputType()) return o_BunnyHopDown(pad);
+    if (!g_bhTex70) {
+        char* w70 = (char*)g_widgetsJ[70];
+        char* w44 = (char*)g_widgetsJ[44];
+        if (w70 && w44 && *(char**)(w70 + 0x10) && *(char**)(w44 + 0x10)) {
+            g_bhTex70 = *(char**)(w70 + 0x10);
+            g_bhTex44 = *(char**)(w44 + 0x10);
+            ++*(int*)(g_bhTex70 + 0x64);
+            ++*(int*)(g_bhTex44 + 0x64);
+        }
+    }
+    g_bhFrame = *g_frameCounter;
+    return g_IsTouched(70, NULL, 1);
+}
+static void (*o_MissionBtnUpdate)(char*);
+static void h_MissionBtnUpdate(char* w) {
+    if (g_bhTex70 && w == (char*)g_widgetsJ[70]) // tombol misi menampilkan ikon lompat saat di BMX
+        *(char**)(w + 0x10) = (*g_frameCounter - g_bhFrame < 2) ? g_bhTex44 : g_bhTex70;
+    o_MissionBtnUpdate(w);
+}
+static void (*o_ProcessWheelie)(char*, float);
+static uint32_t g_whT0, g_whT1;
+static bool g_whPrev, g_whDbl;
+static void h_ProcessWheelie(char* pad, float f) {
+    if (!IsPlayerOnBmx()) { o_ProcessWheelie(pad, f); return; }
+    bool t2 = g_IsTouched(2, NULL, 1);
+    bool pressed = t2 || g_IsTouched(158, NULL, 1);
+    uint32_t now = *g_timeMs;
+    if (pressed && !g_whPrev) {
+        g_whDbl = (now - g_whT0 < 300) && (g_whT0 - g_whT1 > 500);
+        g_whT1 = g_whT0;
+        g_whT0 = now;
+    }
+    g_whPrev = pressed;
+    if (g_whDbl && pressed && now - g_whT0 >= 200 && (f > 15.0f || !t2)) {
+        g_whDbl = false;
+        pad[0x119] = 1;
+        o_ProcessWheelie(pad, f);
+        return;
+    }
+    if (pad[0x119] && pressed) { o_ProcessWheelie(pad, f); return; }
+    pad[0x119] = 0;
+}
+static void InstallJPatchBmx(void* h) {
+    g_frameCounter = (uint32_t*)Sym(h, "_ZN6CTimer14m_FrameCounterE");
+    if (!g_timeMs) g_timeMs = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    if (!(g_FindPlayerVehicleB && g_GetAccelerate && g_GetInputType && g_IsTouched && g_widgetsJ && g_frameCounter && g_timeMs)) { g_skip++; return; }
+    const uint32_t oldS[4] = {0xA9BE4FF4, 0xA9017BFD, 0x910043FD, 0x79422008};
+    HookHead("G8 BMX: gas = sprint", 0x4DF100, oldS, (void*)h_GetSprint, (void**)&o_GetSprint);
+    HookSlot("G8 BMX: bunny hop lama dimatikan", 0x847A30, 0x4DEE84, (void*)h_GetBunnyHop, (void**)&o_GetBunnyHop);
+    HookSlot("G8 BMX: bunny hop lewat tombol", 0x83EC38, 0x4DEEF0, (void*)h_BunnyHopDown, (void**)&o_BunnyHopDown);
+    HookSlot("G8 BMX: ikon tombol lompat", 0x827798, 0x374E74, (void*)h_MissionBtnUpdate, (void**)&o_MissionBtnUpdate);
+    const uint32_t oldW[4] = {0xFC1D0FE8, 0xF90007F5, 0xA9014FF4, 0xA9027BFD};
+    HookHead("G8 BMX: wheelie ketuk dua kali", 0x4DBFB4, oldW, (void*)h_ProcessWheelie, (void**)&o_ProcessWheelie);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -3754,6 +3889,9 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch7(h);
     // --- Batch 30 (v1.30): misi & skrip dari JPatch
     InstallJPatchBatch8(h);
+    // --- Batch 31 (v1.31): fix kecil dari JPatch + BMX lengkap
+    InstallJPatchBatch9();
+    InstallJPatchBmx(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -3763,5 +3901,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 30, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 31, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

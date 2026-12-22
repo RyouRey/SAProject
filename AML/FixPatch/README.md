@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.30
+# FixPatch (mod AML) v1.31
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.30 lengkap: `selesai: 164 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.31 lengkap: `selesai: 193 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -267,6 +267,40 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | M8 | Misi Sweet (SWEET5) dan Wu Zi (WUZI1) bisa macet (`SP_FixMissionSoftlocks`) | bytecode misi diperbaiki saat skrip dimulai (hanya bila isinya cocok persis) |
 
 Tidak dipasang: `FixStarBribeInSFBuilding` (versi JPatch memindah bintang ke x=+2120, sepertinya salah tanda), `MichelleDatingFix` (membaca parameter skrip yang tidak dikumpulkan), `SCMFixes` (isinya beberapa fitur skrip lain yang belum jelas).
+
+## Fix batch 31 (v1.31, fix kecil dari JPatch + BMX lengkap)
+Patch kata saja, sama persis dengan JPatch (nama key JPatch di kurung).
+
+| Kode | Perubahan |
+|---|---|
+| X1 | bobot vertex skin tidak salah dibaca (`FixVertexWeight`) |
+| X2 | langit tidak tergambar berlapis (`FixSkyMultitude`) |
+| X3 | lampu belakang mobil mengikuti status lampu (`FixCarsBacklightLightState`) |
+| X4 | jarak mengambil objek dibatasi 1.0 (`ClampObjectToStealDist`) |
+| X5 | nama zona berwarna sesuai geng pemilik (`ColoredZoneNames`) |
+| X6 | batas tinggi jetpack dinaikkan (`BuffJetpackMaxHeight`) |
+| X7 | pantulan lampu di jalan basah ala re3 (`Re3_WetRoadsReflections`) |
+| X8 | ID tali SWAT dari heli benar (`FixSwatRopeID`) |
+| X9 | radio tidak tiba-tiba hening (`FixIngameRadioSilence`) |
+| X10 | buffer kamera dibersihkan penuh tiap frame (`CompletelyClearCameraBuffer`) |
+| X11 | gelembung udara keluar dari mulut saat menyelam (`AirBubblesFromJaw`) |
+| X12 | jongkok dengan senjata apa pun (`MIX_DuckAnyWeapon`) |
+| X13 | bayangan real-time di semua jenis permukaan (`DrawShadowsOnAllSurfaces`) |
+| X14 | bagian peta radar tidak dibongkar-muat terus (`FixRadarStreaming`) |
+| X15 | shader tanpa bias tekstur, tekstur lebih tajam (`NoShaderTextureBias`) |
+| X16 | ped bisa mengobrol dengan CJ (`FixPedConversation`) |
+| X17 | lampu belakang mobil lebih terang (`IncreaseTailLightIntensity`) |
+| X18 | lemparan (granat dll.) lebih akurat (`ThrownProjectilesAccuracy`) |
+| X19 | kamera heli/bidikan tidak macet karena kendaraan pemain (`UnstuckHeliCamera`) |
+| X20 | bayangan mobil terlihat lebih jauh (`BiggerCarShadowsDistance`) |
+| X21 | bayangan mobil klasik di kejauhan (`DrawCarShadowsClassicAtDist`) |
+| X22 | jumlah cahaya terarah di luar ruangan ditambah (`BiggerLightsCountOutside`) |
+| X23 | tanpa popup petunjuk kemudi (`NoSteerPopup`) |
+| X24 | bidang dekat kamera diperbaiki, objek dekat tidak terpotong (`FixNearClippingIssues`) |
+
+G8 dilengkapi (`BringBackBMXControls` ternyata lebih dari satu hook): di BMX gas = sprint, bunny hop lama dimatikan, lompat lewat tombol misi (ikon ikut berganti), wheelie dengan ketuk dua kali tombol.
+
+Tidak dipasang dari kelompok ini: fitur High FPS (tidak berpengaruh di 30 fps), mouse/gamepad, penambah jumlah ped/mobil (berat untuk HP), `FuzzySeek`, `WESTP` & `DoubleReflectionsRenderSize` (sudah ada di FixPatch), `AllowLicensePlatesForAllCars` (bertumpuk dengan V20).
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
