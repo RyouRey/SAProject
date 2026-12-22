@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.53"
+#define FIXPATCH_VERSION "1.54"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6139,6 +6139,7 @@ static const uint16_t* h_GyText(void* self, const char* key) {
         if (key[5] == 'R') return (const uint16_t*)kGyText[0];
         if (key[5] >= '1' && key[5] <= '0' + kGyMax) return (const uint16_t*)kGyText[key[5] - '0'];
     }
+    if (key && !strcmp(key, "FP_TR3")) return (const uint16_t*)u"Very Heavy"; // batch 51
     return o_GyText(self, key);
 }
 
@@ -6287,7 +6288,7 @@ static void InstallIdle(void* h) {
 // tiap frame untuk lama frame saat itu (k = lama frame / frame 30 FPS). Di 30 FPS k = 1, jadi hasilnya sama persis.
 enum { V_K, V_N2, V_P5, V_C4K, V_D99, V_D98, V_D97, V_D95, V_D92, V_D90, V_N1090, V_P1090, V_TURN, V_P3E3, V_P1E3, V_N1E3, V_P3E1,
        V_P09, V_N07, V_N25, V_TS, V_N10K, V_TAP, V_DROWN, V_MS, V_MSFULL,
-       V_TICK, V_FCT, V_TS30, V_GRAV, V_50K, V_COUNT };
+       V_TICK, V_FCT, V_TS30, V_GRAV, V_50K, V_PED25, V_PED17, V_PARK9, V_PARK4, V_COUNT };
 typedef union { float f; uint32_t u; } FpVal;
 typedef struct { uint32_t off, expect; int n; uint32_t code[7]; int8_t var[7]; } FpSite;
 static const FpSite kFpSites[] = {
@@ -7045,6 +7046,78 @@ static void InstallRender(void* h) {
         g_rqFrame = RqFrame; // baru dinyalakan kalau thread gambarnya memang h_RqThread
 }
 
+// ================================================================ Batch 51 (v1.54): ped & mobil lebih banyak
+// Jumlahnya ditahan tiga angka: tabel popcycle.dat (paling banyak 20 ped & 18 mobil), batas mobile 25 ped (17 kalau Visuals rendah)
+// dan 12 mobil, lalu mobil parkir 5 (malam 10). Semuanya dikali menurut setelan Traffic di menu: Heavy 2x, Very Heavy 3x.
+// Di game asli Heavy sama persis dengan Classic. Kepadatan yang diatur misi & cutscene tetap berlaku.
+enum { kTrSlot = 4 };
+static const char* const kTrKeys[] = {"FEG_CLA", "FEG_LIG", "FEG_HEA", "FP_TR3", ""};
+static float* g_trNum[8];  // CPopCycle::m_Num{Dealers,Gangs,Cops,Other}_{Peds,Cars}
+static int *g_trMaxCars, *g_trPeds, *g_trCars, *g_trParked;
+static float* g_trCarDensity;
+
+static void TrVars(int m) { // batas asli x m
+    g_fp[V_PED25].u = 25u * (uint32_t)m; g_fp[V_PED17].u = 17u * (uint32_t)m;
+    g_fp[V_PARK9].u = 10u * (uint32_t)m - 1; g_fp[V_PARK4].u = 5u * (uint32_t)m - 1; // pembandingnya "lebih dari"
+}
+static void TrLog(int m) { // tiap menit, 5 kali: rata-rata & terbanyak, untuk mencocokkan setelan dengan keadaan di jalan
+    static int n, lines, peak[3];
+    static double sum[3];
+    if (lines >= 5 || !(*g_timeStep > 0.05f)) return;
+    const int v[3] = {*g_trPeds, *g_trCars, *g_trParked};
+    for (int i = 0; i < 3; i++) { sum[i] += v[i]; if (v[i] > peak[i]) peak[i] = v[i]; }
+    static float t;
+    n++;
+    t += *g_timeStep * 0.02f;
+    if (t < 60) return;
+    LOGI("PM %dx, 1 menit: ped rata-rata %.0f (terbanyak %d), mobil jalan %.0f (%d), mobil parkir %.0f (%d)", m,
+         sum[0] / n, peak[0], sum[1] / n, peak[1], sum[2] / n, peak[2]);
+    for (int i = 0; i < 3; i++) { sum[i] = 0; peak[i] = 0; }
+    n = 0; t = 0; lines++;
+}
+static void (*o_TrPercent)(void);
+static void h_TrPercent(void) { // dihitung ulang dari tabel tiap frame, jadi aman dikali sesudahnya
+    o_TrPercent();
+    static int old = -1;
+    static int set = 12;
+    const int v = g_gySet[kTrSlot].value, m = v == 2 ? 2 : v == 3 ? 3 : 1;
+    if (v == 3 && old == 1) *g_trCarDensity = 1; // CGame::Process hanya mengembalikannya untuk Classic & Heavy
+    old = v;
+    if (m > 1) for (int i = 0; i < 8; i++) *g_trNum[i] *= (float)m;
+    TrVars(m);
+    if (*g_trMaxCars == 12 || *g_trMaxCars == set) *g_trMaxCars = set = 12 * m;
+    TrLog(m);
+}
+static void InstallTraffic(void* h) {
+    static const char* const sym[8] = {"_ZN9CPopCycle17m_NumDealers_PedsE", "_ZN9CPopCycle15m_NumGangs_PedsE", "_ZN9CPopCycle14m_NumCops_PedsE", "_ZN9CPopCycle15m_NumOther_PedsE",
+                                       "_ZN9CPopCycle17m_NumDealers_CarsE", "_ZN9CPopCycle15m_NumGangs_CarsE", "_ZN9CPopCycle14m_NumCops_CarsE", "_ZN9CPopCycle15m_NumOther_CarsE"};
+    bool ok = g_fp && g_timeStep;
+    for (int i = 0; i < 8; i++) if (!(g_trNum[i] = (float*)Sym(h, sym[i]))) ok = false;
+    g_trMaxCars = (int*)Sym(h, "_ZN8CCarCtrl20MaxNumberOfCarsInUseE");
+    g_trPeds = (int*)Sym(h, "_ZN11CPopulation13ms_nTotalPedsE");
+    g_trCars = (int*)Sym(h, "_ZN8CCarCtrl13NumRandomCarsE");
+    g_trParked = (int*)Sym(h, "_ZN8CCarCtrl13NumParkedCarsE");
+    g_trCarDensity = (float*)Sym(h, "_ZN8CCarCtrl20CarDensityMultiplierE");
+    if (!g_gySet) g_gySet = (GySetting*)Sym(h, "_ZN14MobileSettings8settingsE");
+    GySetup* setup = (GySetup*)Sym(h, "setupValues");
+    if (!ok || !g_trMaxCars || !g_trPeds || !g_trCars || !g_trParked || !g_trCarDensity || !g_gySet || !setup) { LOGW("LEWATI PM ped & mobil: simbol tidak lengkap"); g_skip++; return; }
+    TrVars(1);
+    static const FpSite lim[] = {
+        {0x5CC0E8, 0x52800328, 1, {0x18000008}, {V_PED25}},
+        {0x5CC0EC, 0x5280022A, 1, {0x1800000A}, {V_PED17}},
+        {0x68F5C4, 0x7100251F, 2, {0x18000011, 0x6B11011F}, {V_PARK9, -1}},
+        {0x68F6D8, 0x7100111F, 2, {0x18000011, 0x6B11011F}, {V_PARK4, -1}},
+    };
+    FpGroup("PM1 batas ped", lim, 2);
+    FpGroup("PM2 batas mobil parkir", lim + 2, 2);
+    if (!PatchBL("PM3 ped & mobil lebih banyak (menu Traffic)", 0x5C9D40, 0x94000048, (void*)h_TrPercent, (void**)&o_TrPercent)) return;
+    if (o_GyText) { // pilihan keempat; tulisannya lewat hook giroskop
+        setup[kTrSlot].max = 3; setup[kTrSlot].values = kTrKeys;
+        if (g_gySet[kTrSlot].name) { g_gySet[kTrSlot].max = 3; g_gySet[kTrSlot].values = kTrKeys; }
+        LOGI("OK PM4 pilihan Very Heavy di menu Traffic"); g_ok++;
+    } else { LOGW("LEWATI PM4 pilihan Very Heavy: hook teks giroskop tidak terpasang"); g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7631,6 +7704,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallHighFps(h);
     InstallHighFx(h);
     InstallRender(h);
+    InstallTraffic(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7640,5 +7714,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 53, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 54, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
