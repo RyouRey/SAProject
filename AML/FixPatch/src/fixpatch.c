@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.62"
+#define FIXPATCH_VERSION "1.63"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -7410,6 +7410,143 @@ static void InstallQuad(void* h) {
     else { LOGW("LEWATI QB1 setang Quadbike"); g_skip++; }
 }
 
+// ================================================================ Batch 59: enam bug terakhir dari daftar sa_modern
+// --- FL1 tangga Firela. UpdateMovingCollision dan PreRender mengenal tangganya, tapi ProcessControl tidak pernah
+// memanggilnya, dan tombol hidrolik di layar tidak pernah muncul. Di sini tombolnya dipakai seperti di Packer: sekali ketuk
+// naik, ketuk lagi turun. GetCarGunUpDown membaca model dari mobil yang diberikan, jadi modelnya dipinjam sebentar.
+typedef void (*AutoPC_t)(char*);
+static AutoPC_t o_AutoPC;
+static int16_t (*g_carGunUD)(void*, bool, void*, float, bool);
+static void* (*g_flPad)(void*);
+static bool (*g_flIsPlayer)(const void*);
+static float* g_flStep;
+static void h_AutoPC(char* car) {
+    o_AutoPC(car);
+    if (*(int16_t*)(car + 0x32) != 544 || *(uint8_t*)(car + 0x5A) >> 3) return; // Firela, STATUS_PLAYER
+    void* drv = *(void**)(car + 0x5A0);
+    if (!drv || !g_flIsPlayer(drv)) return;
+    void* pad = g_flPad(drv);
+    if (!pad) return;
+    *(int16_t*)(car + 0x32) = 443; // MODEL_PACKER
+    int dir = g_carGunUD(pad, true, car, 2500.0f, false);
+    *(int16_t*)(car + 0x32) = 544;
+    uint16_t* hyd = (uint16_t*)(car + 0xA88); // m_nSuspensionHydraulics, 0..2500
+    car[0xA8A] = car[0xA88]; car[0xA8B] = car[0xA89];
+    int step = (int)(20.0f * *g_flStep + 0.5f);
+    if (step < 1) step = 1;
+    int v = *hyd + (dir > 10 ? step : dir < -10 ? -step : 0);
+    *hyd = (uint16_t)(v < 0 ? 0 : v > 2500 ? 2500 : v);
+}
+
+// --- GC1 Good Citizen Bonus. Bonus $50 untuk memukul penjahat yang sedang kabur dari polisi memakai tanda
+// bBeingChasedByPolice yang tidak pernah dinyalakan siapa pun. Sekarang dinyalakan kalau ped itu sedang kabur dari polisi;
+// satu kali per ped, dan polisinya mengucapkan terima kasih (SilentPatch, MIT).
+typedef void (*ReportCrime_t)(int, char*, char*);
+static ReportCrime_t o_ReportCrime;
+static bool (*g_gcValid)(void*);
+static void* (*g_gcEvent)(void*);
+static int16_t (*g_gcSay)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t);
+static void h_ReportCrime(int type, char* vic, char* by) {
+    if (type == 2 && vic && by && *(uint32_t*)(by + 0x720) <= 1 && (vic[0x5A] & 7) == 3 && g_gcValid(vic) &&
+        *(int*)(**(char***)(by + 0x540) + 0x2C) == 0) { // CRIME_HIT_PED, pemain tanpa bintang
+        if (vic[0x586] & 0x80) return; // bonusnya sudah diberikan
+        char* intel = *(char**)(vic + 0x538);
+        void** ev = intel ? (void**)g_gcEvent(intel + 0x70) : NULL;
+        if (ev && ((int (*)(void*))(*(void***)ev)[2])(ev) == 26) { // EVENT_PED_TO_FLEE
+            char* cop = (char*)ev[2];
+            if (cop && *(int*)(cop + 0x720) == 6) {
+                if ((*(int*)(vic + 0x54C) & ~1) == 0x36) return; // sedang/sudah mati
+                vic[0x586] |= 0x80;
+                g_gcSay(cop, 113, 0, 1.0f, 0, 0, 0); // CONTEXT_GLOBAL_GOOD_CITIZEN
+            }
+        }
+    }
+    o_ReportCrime(type, vic, by);
+}
+static uint16_t* (*o_gcText)(void*, const char*);
+static uint16_t* h_gcText(void* text, const char* key) { // GOODBOY tidak ada di berkas teks game
+    static uint16_t own[] = u"$50 Good Citizen Bonus!";
+    uint16_t* t = o_gcText(text, key);
+    return t && *t ? t : own;
+}
+
+// --- PJ1 cat (paint job) mobil yang baru diminta belum tercatat sampai mobilnya digambar, jadi garasi menyimpan "tanpa cat".
+static int (*o_RemapIndex)(char*);
+static char** g_pjModels;
+static int (*g_pjNum)(void*);
+static int h_RemapIndex(char* veh) {
+    int r = o_RemapIndex(veh);
+    void* want = *(void**)(veh + 0x748); // m_newRemapTxdName
+    char* mi = g_pjModels[*(int16_t*)(veh + 0x32)];
+    if (r != -1 || !want || !mi) return r;
+    for (int i = 0, n = g_pjNum(mi); i < n; i++)
+        if (*(void**)(mi + 0x688 + 8 * i) == want) return i;
+    return -1;
+}
+
+// --- MF1 fase bulan. Bayangannya digambar ke alpha layar, padahal layar game (RGB565) tidak punya alpha, jadi bulan
+// selalu purnama. Bulan sekarang digambar sebagai kisi yang gelap di bagian bayangannya.
+#include "moon_phase.inc"
+typedef void (*Sprite_t)(float, float, float, float, float, uint8_t, uint8_t, uint8_t, int16_t, float, uint8_t, uint8_t, uint8_t, float, float);
+static Sprite_t o_MoonSprite;
+static int (*g_im2d)(int, void*, int);
+static uint8_t* g_moonDay;
+static void h_MoonSprite(float x, float y, float z, float w, float h, uint8_t r, uint8_t g, uint8_t b, int16_t mult, float rz,
+                         uint8_t a, uint8_t fu, uint8_t fv, float p1, float p2) {
+    static MoonVert verts[MOON_VERTS];
+    const uint8_t col[3] = {(uint8_t)(r * mult >> 8), (uint8_t)(g * mult >> 8), (uint8_t)(b * mult >> 8)};
+    o_MoonSprite(x, y, z, w, h, 0, 0, 0, mult, rz, a, fu, fv, p1, p2); // hitam (tidak terlihat): mengisi z dan rhw
+    const MoonVert* v0 = (const MoonVert*)(g_base + 0xD20714);         // CSprite: verts[0]
+    int n = MoonMesh(verts, *g_moonDay, x, y, w, h, v0->z, v0->rhw, col);
+    g_im2d(4, verts, n); // rwPRIMTYPETRISTRIP
+}
+
+static void InstallSaModernLast(void* h) {
+    {   // FL1
+        g_carGunUD = (int16_t (*)(void*, bool, void*, float, bool))Sym(h, "_ZN4CPad15GetCarGunUpDownEbP11CAutomobilefb");
+        g_flPad = (void* (*)(void*))Sym(h, "_ZN10CPlayerPed16GetPadFromPlayerEv");
+        g_flIsPlayer = (bool (*)(const void*))Sym(h, "_ZNK4CPed8IsPlayerEv");
+        g_flStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+        if (g_carGunUD && g_flPad && g_flIsPlayer && g_flStep)
+            HookSlot("FL1 tangga Firela bisa dinaikkan", 0x83BBA8, 0x67459C, (void*)h_AutoPC, (void**)&o_AutoPC);
+        else { LOGW("LEWATI FL1 tangga Firela"); g_skip++; }
+    }
+    {   // GC1
+        g_gcValid = (bool (*)(void*))Sym(h, "_Z17IsPedPointerValidP4CPed");
+        g_gcEvent = (void* (*)(void*))Sym(h, "_ZNK20CEventHandlerHistory15GetCurrentEventEv");
+        g_gcSay = (int16_t (*)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t))Sym(h, "_ZN4CPed3SayEtjfhhh");
+        if (g_gcValid && g_gcEvent && g_gcSay) {
+            if (PatchBL("GC1 teks Good Citizen Bonus", 0x4CA028, 0x97F53DC2, (void*)h_gcText, (void**)&o_gcText))
+                HookSlot("GC1 Good Citizen Bonus", 0x840738, 0x4C9E00, (void*)h_ReportCrime, (void**)&o_ReportCrime);
+        } else { LOGW("LEWATI GC1 Good Citizen Bonus"); g_skip++; }
+    }
+    {   // CW1 senjata tangan & parasut dari cheat berisi 0 peluru, dianggap kosong oleh CPickup::Update. Sekarang 1.
+        static const Word w[] = {{0x3C1594, 0x2A1F03E2, 0x320003E2}, {0x3C1678, 0x2A1F03E2, 0x320003E2},  // pisau
+                                 {0x3C180C, 0x2A1F03E2, 0x320003E2}, {0x3C18C0, 0x2A1F03E2, 0x320003E2},  // gergaji mesin
+                                 {0x3C1A30, 0x2A1F03E2, 0x320003E2}, {0x3C27E4, 0x2A1F03E2, 0x320003E2},  // dildo, katana
+                                 {0x3C2A24, 0x2A1F03E2, 0x320003E2}};                                     // parasut
+        PatchWords("CW1 senjata tangan dari cheat tidak tertukar", w, 7);
+    }
+    {   // PJ1
+        g_pjModels = (char**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
+        g_pjNum = (int (*)(void*))Sym(h, "_ZN17CVehicleModelInfo12GetNumRemapsEv");
+        if (g_pjModels && g_pjNum) HookSlot("PJ1 cat mobil tersimpan di garasi", 0x83E758, 0x6A59F4, (void*)h_RemapIndex, (void**)&o_RemapIndex);
+        else { LOGW("LEWATI PJ1 cat mobil"); g_skip++; }
+    }
+    {   // ST1 meter ke kaki: dibagi 0,3 -> dikali 3,28125 (1 kaki = 0,3048 m, sisa selisih 0,01%)
+        static const Word w[] = {{0x4FDE90, 0xD00011A8, 0x52A80A48}, // movz w8, #0x4052, lsl #16
+                                 {0x4FDE98, 0xBD490101, 0x1E270101}, // fmov s1, w8
+                                 {0x4FDEA8, 0x1E211800, 0x1E210800}}; // fmul s0, s0, s1
+        PatchWords("ST1 satuan kaki di Stats", w, 3);
+    }
+    {   // MF1
+        g_im2d = (int (*)(int, void*, int))Sym(h, "_Z28RwIm2DRenderPrimitive_BUGFIX15RwPrimitiveTypeP14RwOpenGLVertexi");
+        g_moonDay = (uint8_t*)Sym(h, "_ZN6CClock17ms_nGameClockDaysE");
+        if (g_im2d && g_moonDay) PatchBL("MF1 fase bulan", 0x6C2E7C, 0x97ED7E11, (void*)h_MoonSprite, (void**)&o_MoonSprite);
+        else { LOGW("LEWATI MF1 fase bulan"); g_skip++; }
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -8004,6 +8141,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchChoices();
     InstallScripts(h);
     InstallQuad(h);
+    InstallSaModernLast(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -8013,5 +8151,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 62, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 63, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

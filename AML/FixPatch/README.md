@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.62
+# FixPatch (mod AML) v1.63
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.62 lengkap: `selesai: 421 fix terpasang, 0 dilewati`, atau 430 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `413 fix terpasang, 1 dilewati` (422 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.63 lengkap: `selesai: 428 fix terpasang, 0 dilewati`, atau 437 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `420 fix terpasang, 1 dilewati` (429 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -745,3 +745,16 @@ Dicek di kode 2.10 dan tidak perlu difix di Android:
 | Macet di layar hitam saat masuk/keluar interior | `CdStreamSync` memakai mutex per saluran, sinyalnya tidak bisa terlewat |
 | Panah awal minigame lowrider & dansa terlalu cepat | waktu lagu dibaca dari posisi putar OpenAL yang sebenarnya |
 | Baju CJ tidak tertiup angin di Quadbike | sudah dicakup Q4 (batch 43) |
+
+## Batch 59 (v1.63, enam bug terakhir dari sa_modern)
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| FL1 | Tangga mobil pemadam Firela tidak bisa dinaikkan | tombol hidrolik muncul seperti di Packer: ketuk = naik, ketuk lagi = turun. Firela tidak pernah muncul sendiri di jalan (`ignore` di `vehicles.ide`), jadi perlu dimunculkan lewat mod |
+| GC1 | "Good Citizen Bonus" tidak pernah didapat | memukul penjahat yang sedang kabur dari polisi, tanpa bintang: $50, pesan besar, dan ucapan polisi. Sekali per ped |
+| CW1 | Senjata tangan & parasut dari cheat tertukar otomatis dengan senjata di jalan | diberi 1 peluru, bukan 0 (pisau, gergaji mesin, dildo, katana, parasut) |
+| PJ1 | Cat (paint job) hilang kalau mobil disimpan sebelum sempat digambar | cat yang baru diminta ikut dihitung |
+| ST1 | Jarak dalam kaki di Stats 1,6% terlalu panjang | 1 kaki = 0,3048 m, bukan 0,3 m |
+| MF1 | Bulan selalu purnama | fase mengikuti tanggal di game: purnama sekitar tanggal 1 dan 31, paling tipis sekitar tanggal 15 |
+
+GC1, CW1, PJ1, ST1 mengikuti SilentPatch (MIT, Silent). MF1 beda cara: PC menggambar bayangan bulan ke alpha layar (aap), tapi layar game di Android (RGB565) tidak punya alpha, jadi bulannya digambar sebagai kisi 24 baris yang gelap di bagian bayangan (`src/moon_phase.inc`). FL1 dibuat sendiri karena kontrolnya layar sentuh.
