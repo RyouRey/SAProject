@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.31
+# FixPatch (mod AML) v1.32
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.31 lengkap: `selesai: 193 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.32 lengkap: `selesai: 227 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -301,6 +301,33 @@ Patch kata saja, sama persis dengan JPatch (nama key JPatch di kurung).
 G8 dilengkapi (`BringBackBMXControls` ternyata lebih dari satu hook): di BMX gas = sprint, bunny hop lama dimatikan, lompat lewat tombol misi (ikon ikut berganti), wheelie dengan ketuk dua kali tombol.
 
 Tidak dipasang dari kelompok ini: fitur High FPS (tidak berpengaruh di 30 fps), mouse/gamepad, penambah jumlah ped/mobil (berat untuk HP), `FuzzySeek`, `WESTP` & `DoubleReflectionsRenderSize` (sudah ada di FixPatch), `AllowLicensePlatesForAllCars` (bertumpuk dengan V20).
+
+## Fix batch 32 (v1.32, fitur dengan hook dari JPatch)
+| Kode | Perubahan |
+|---|---|
+| H1 | partikel debu/pasir dari peluru dibatasi sekali per 100 ms (`LimitSandDustBulletParticles`) |
+| H2 | kabut jarak tidak membentuk dinding (`FixFogWall`) |
+| H3 | asap pesawat stunt memakai tombolnya sendiri, tidak bentrok dengan roda pendarat (`FixStuntSmoke`) |
+| H4 | bintang jatuh berwarna benar (`FallingStarColor`) |
+| H5 | batas ketinggian pesawat x1.25 (`BuffPlanesMaxHeight`) |
+| H6 | cahaya lampu lalu lintas (`CBrightLights`) digambar lagi (`FixTrafficLights`) |
+| H7 | jarak tampil efek partikel x2.5 (`FxDistanceMult`) |
+| H8 | mati = kehilangan semua senjata, seperti PC (`WeaponPenaltyIfDied`) |
+| H9 | kilau matahari di bodi kendaraan (`VehicleSunGlare`) |
+| H10 | radar disembunyikan di interior, kecuali saat misi (`NoInteriorRadar`) |
+| H11 | mobil dari generator di interior masuk area interior (`InteriorCarGenerators`) |
+| H12 | mobil terkunci yang masih utuh tidak dihapus dari jalan (`Re3_DontRemoveLockedCars`) |
+| H13 | geng tetap bermusuhan saat misi (`MIX_HostileGangs`) |
+| H14 | putaran roda mobil AI mengikuti langkah waktu (`FixWheelsRotationSpeed`) |
+| H15 | bagian rusak diambil dari sisi tabrakan yang benar (`FixCollisionDamagePiece`) |
+| H16 | animasi ganti radio di kapal tidak merusak animasi mengemudi kapal (`BoatRadioAnimationFix`) |
+| H17 | popup statistik tidak muncul saat cutscene/menu/pesan besar (`FixStatUpdatePopup`) |
+| H18 | arah naik/turun saat menyelam dibalik (`InverseSwimmingDivingControl`) |
+| H19 | tombol sprint tidak hilang saat berenang (`FixSprintButtonSwimDisappear`) |
+| H20 | cheat bisa diketik lewat keyboard, tabel hash cheat diperbaiki (`FixCheats`) |
+| H21 | ketuk dua kali tombol kamera di kendaraan = kamera sinematik (`CinematicCameraOnDoubleTap`) |
+
+Tidak dipasang: `FixWaterPhysics`, `FixPhysicalPushForce`, `FixCruisingVehiclesSpeed` (hanya berpengaruh di atas 30 fps), `DontKillPedsOnCarJacking` (titik patchnya sudah dipakai fix FixPatch lain).
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

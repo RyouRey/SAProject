@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.31"
+#define FIXPATCH_VERSION "1.32"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3340,6 +3340,348 @@ static void InstallJPatchBmx(void* h) {
     HookHead("G8 BMX: wheelie ketuk dua kali", 0x4DBFB4, oldW, (void*)h_ProcessWheelie, (void**)&o_ProcessWheelie);
 }
 
+// ================================================================ Batch 32: fitur dengan hook dari JPatch (RusJJ)
+// --- H1 LimitSandDustBulletParticles: partikel pasir/debu peluru maksimal sekali per 100 ms
+static int (*o_GetBulletFx)(void*, uint32_t);
+static uint32_t g_dustNext;
+static int h_GetBulletFx(void* si, uint32_t surf) {
+    int r = o_GetBulletFx(si, surf);
+    if (r == 4 || r == 2) {
+        uint32_t now = *g_timeMs;
+        if (g_dustNext < now) { g_dustNext = now + 100; return r; }
+        return 0;
+    }
+    return r;
+}
+// --- H2 FixFogWall: kabut jarak tidak membentuk dinding
+static void (*o_FogSetup)(float, float, float, float, float);
+static void h_FogSetup(float a, float b, float c, float d, float e) { o_FogSetup(a * 0.8f, b * 0.95f, c, d, e); }
+// --- H3 FixStuntSmoke: asap pesawat stunt memakai tombolnya sendiri
+static bool fp_StuntSmokeKey(int map) { (void)map; return g_IsTouched(7, NULL, 2); }
+// --- H4 FallingStarColor: bintang jatuh tanpa tekstur (warna benar)
+static int (*o_RsSetStar)(int, void*);
+static int fp_StarRsSet(int st, void* v) { int r = o_RsSetStar(st, v); o_RsSetStar(1, NULL); return r; }
+// --- H5 BuffPlanesMaxHeight: batas ketinggian pesawat x1.25
+static float (*o_HeightAboveCeiling)(void*, float, int);
+static float h_HeightAboveCeiling(void* v, float h, int mode) {
+    float r = o_HeightAboveCeiling(v, h / 1.25f, mode);
+    return r < 0.0f ? r : r * 1.25f;
+}
+// --- H6 FixTrafficLights: lampu lalu lintas (CBrightLights) digambar lagi
+static void (*o_ShinyRender)(void);
+static void (*o_GameInit2)(const char*);
+static void (*g_BrightRender)(void);
+static void (*g_BrightInit)(void);
+static void h_ShinyRender(void) { g_BrightRender(); o_ShinyRender(); }
+static void h_GameInit2(const char* s) { o_GameInit2(s); g_BrightInit(); }
+// --- H7 FxDistanceMult: jarak efek partikel x2.5
+uintptr_t fp_fxd_orig;
+float fp_fxd_mult = 2.5f;
+void fp_fxd_stub(void);
+__asm__(
+    ".text\n"
+    ".hidden fp_fxd_stub\n"
+    ".globl fp_fxd_stub\n"
+    "fp_fxd_stub:\n"
+    "  stp x29, x30, [sp, #-32]!\n"
+    "  str x3, [sp, #16]\n"
+    "  adrp x16, fp_fxd_orig\n"
+    "  ldr x16, [x16, :lo12:fp_fxd_orig]\n"
+    "  blr x16\n"
+    "  ldr x3, [sp, #16]\n"
+    "  adrp x16, fp_fxd_mult\n"
+    "  ldr s1, [x16, :lo12:fp_fxd_mult]\n"
+    "  ldr s0, [x3]\n"
+    "  fmul s0, s0, s1\n"
+    "  str s0, [x3]\n"
+    "  ldp x29, x30, [sp], #32\n"
+    "  ret\n");
+// --- H8 WeaponPenaltyIfDied: mati = kehilangan senjata (selain potongan uang)
+static char* g_playersW;
+static void (*g_ClearWeapons)(void*);
+uintptr_t fp_wpd_ret;
+void fp_wpd_stub(void);
+void fp_weapon_penalty(void);
+void fp_weapon_penalty(void) {
+    int* money = (int*)(g_playersW + 0xF0);
+    if (*money >= 1) *money = *money - 100 < 0 ? 0 : *money - 100;
+    void* ped = *(void**)g_playersW;
+    if (ped) g_ClearWeapons(ped);
+}
+__asm__(
+    ".text\n"
+    ".hidden fp_wpd_stub\n"
+    ".globl fp_wpd_stub\n"
+    "fp_wpd_stub:\n"
+    "  str x1, [sp, #-16]!\n"
+    "  bl fp_weapon_penalty\n"
+    "  ldr x1, [sp], #16\n"
+    "  adrp x16, fp_wpd_ret\n"
+    "  ldr x16, [x16, :lo12:fp_wpd_ret]\n"
+    "  br x16\n");
+// --- H9 VehicleSunGlare: kilau matahari di bodi kendaraan
+static void (*o_VehRenderA)(void*);
+static void (*o_VehRenderB)(void*);
+static void (*g_DoSunGlare)(void*);
+static void h_VehRenderA(void* v) { o_VehRenderA(v); g_DoSunGlare(v); }
+static void h_VehRenderB(void* v) { o_VehRenderB(v); g_DoSunGlare(v); }
+// --- H10 NoInteriorRadar: radar disembunyikan di interior (kecuali saat misi)
+static void (*o_DrawRadar)(void*);
+static int* g_currArea;
+static bool (*g_IsOnMission)(void);
+static void h_DrawRadar(void* hud) {
+    if (*g_currArea && !g_IsOnMission()) return;
+    o_DrawRadar(hud);
+}
+// --- H11 InteriorCarGenerators: mobil generator di interior (z >= 950) masuk area interior
+static void (*o_CarGenProcess)(void*);
+static void (*o_WorldAdd)(char*);
+static bool g_inCarGen;
+static void h_CarGenProcess(void* g) { g_inCarGen = true; o_CarGenProcess(g); g_inCarGen = false; }
+static void h_WorldAdd(char* e) {
+    if (g_inCarGen) {
+        float* m = *(float**)(e + 0x18);
+        float z = m ? m[14] : *(float*)(e + 0x10);
+        if (z >= 950.0f) e[0x4B] = 13;
+    }
+    o_WorldAdd(e);
+}
+// --- H12 Re3_DontRemoveLockedCars: mobil terkunci & masih hidup tidak dihapus dari jalan
+static void (*o_PossiblyRemoveVehicle)(char*);
+static void h_PossiblyRemoveVehicle(char* v) {
+    if ((v[0x568] & 8) && *(float*)(v + 0x634) > 0.0f && ((uint8_t)v[0x5A] & 0xF8) != 0x28) return;
+    o_PossiblyRemoveVehicle(v);
+}
+// --- H13 MIX_HostileGangs: geng tetap bermusuhan walau sedang misi
+static void (*o_PedGroupsProcess)(void);
+static bool (*o_IsPlayerOnMission)(void);
+static uint8_t* g_pgOnMission;
+static bool g_hgActive;
+static void h_PedGroupsProcess(void) {
+    g_hgActive = true;
+    uint8_t s = *g_pgOnMission;
+    *g_pgOnMission = 0;
+    o_PedGroupsProcess();
+    *g_pgOnMission = s;
+    g_hgActive = false;
+}
+static bool h_IsPlayerOnMission(void) { return g_hgActive ? true : o_IsPlayerOnMission(); }
+// --- H14 FixWheelsRotationSpeed: putaran roda AI mengikuti langkah waktu
+static float (*o_WheelRot)(void*, int, void*, void*, float);
+static float fp_WheelRot(void* v, int st, void* a, void* b, float r) { return o_WheelRot(v, st, a, b, r) * *g_timeStep; }
+// --- H15 FixCollisionDamagePiece: bagian rusak diambil dari sisi tabrakan yang benar
+uintptr_t fp_dp_ret;
+void fp_dp_stub(void);
+__asm__(
+    ".text\n"
+    ".hidden fp_dp_stub\n"
+    ".globl fp_dp_stub\n"
+    "fp_dp_stub:\n"
+    "  fmov w8, s8\n"
+    "  tbz w8, #31, 1f\n"
+    "  ldrb w8, [x21, #0x24]\n"
+    "  b 2f\n"
+    "1:\n"
+    "  ldrb w8, [x21, #0x21]\n"
+    "2:\n"
+    "  ldr x0, [x19, #0x128]\n"
+    "  add x22, x19, #0x128\n"
+    "  str s0, [x19, #0x124]\n"
+    "  adrp x16, fp_dp_ret\n"
+    "  ldr x16, [x16, :lo12:fp_dp_ret]\n"
+    "  br x16\n");
+// --- H16 BoatRadioAnimationFix: animasi ganti radio di kapal tidak menimpa animasi mengemudi kapal
+static void (*o_DrivingAnims)(void*, char*, bool);
+static void* (*g_GetAssocId)(void*, uint32_t);
+static void h_DrivingAnims(void* v, char* ped, bool b) {
+    if (b) b = g_GetAssocId(*(void**)(ped + 0x20), 81) == NULL; // ANIM_STD_BOAT_DRIVE
+    o_DrivingAnims(v, ped, b);
+}
+// --- H17 FixStatUpdatePopup: popup statistik tidak muncul saat cutscene/menu/pesan besar
+static void (*o_StatPopup)(bool, uint16_t, float, float);
+static char* g_theCamera;
+static uint8_t* g_csRunning;
+static uint8_t* g_csProcessing;
+static uint8_t* g_menusInUse;
+static uint8_t* g_garageMsg;
+static uint8_t* g_bigMessage;
+static void h_StatPopup(bool b, uint16_t s, float x, float y) {
+    if (g_theCamera[0x43] || *g_csRunning || *g_csProcessing || *g_menusInUse || *g_garageMsg || *(uint16_t*)(g_bigMessage + 0x400)) return;
+    o_StatPopup(b, s, x, y);
+}
+// --- H18 InverseSwimmingDivingControl: arah naik/turun saat menyelam dibalik (stik atas = naik)
+static void (*o_SwimInput)(char*, void*);
+static uint16_t g_swimState;
+static int16_t (*o_SwimUpDown)(void*);
+static void h_SwimInput(char* task, void* ped) { g_swimState = *(uint16_t*)(task + 0x12); o_SwimInput(task, ped); }
+static int16_t fp_SwimUpDown(void* pad) {
+    int16_t v = o_SwimUpDown(pad);
+    return (unsigned)(g_swimState - 3) < 2 ? -v : v;
+}
+// --- H19 FixSprintButtonSwimDisappear: tombol sprint tidak hilang saat berenang
+static bool (*o_IsTargetingPed)(void*, char*);
+static bool (*o_IsTargeting)(void*);
+static void* (*g_GetTaskSwim)(void*);
+static bool h_IsTargetingPed(void* cam, char* ped) {
+    if (ped && g_GetTaskSwim(*(char**)(ped + 0x538))) return false;
+    return o_IsTargetingPed(cam, ped);
+}
+static bool h_IsTargeting(void* cam) {
+    char* ped = (char*)g_FindPlayerPed(-1);
+    if (ped && g_GetTaskSwim(*(char**)(ped + 0x538))) return false;
+    return o_IsTargeting(cam);
+}
+// --- H20 FixCheats: cheat diketik lewat keyboard, hash cheat diperbaiki
+static const uint8_t kCheatHashes[444] = {
+#include "jp_cheathash.inc"
+};
+static void (*o_DoCheats)(void);
+static void h_DoCheats(void) {}
+static void (*o_KeyEvent)(bool, int, int, bool);
+static void (*g_AddToCheat)(char);
+static void (*g_VehicleCheat)(int);
+static void fp_Cheat67(void) { g_VehicleCheat(430); }
+static void h_KeyEvent(bool down, int key, int a, bool b) {
+    o_KeyEvent(down, key, a, b);
+    if (down) return;
+    int c;
+    if ((unsigned)(key - 0x11) <= 9) c = key + 0x1F;          // angka
+    else if ((unsigned)(key - 0x1B) < 26) c = key + 0x46;     // huruf
+    else return;
+    c &= 0xFF;
+    if (!c) return;
+    g_AddToCheat((char)(c > 0x60 ? c ^ 0x20 : c));
+}
+// --- H21 CinematicCameraOnDoubleTap: ketuk dua kali tombol kamera di kendaraan = kamera sinematik
+static void (*o_PlayerProcessCine)(char*, int);
+static bool g_cineOn;
+static uint8_t* g_didCinema;
+static void (*g_CamBehind)(void*);
+static void (*g_CamRestore)(void*);
+static void h_PlayerProcessCine(char* pi, int idx) {
+    o_PlayerProcessCine(pi, idx);
+    if (pi != g_playersW) return;
+    if (!*g_csRunning && !*(void**)(pi + 0xE0)) {
+        char* ped = *(char**)pi;
+        char* veh = ped ? *(char**)(ped + 0x708) : NULL;
+        if (veh && *(int*)(ped + 0x54C) == 0x32) {
+            if (*(int*)(veh + 0x734) == 6) return;
+            if (g_IsDoubleTapped(18, true, 1)) {
+                bool on = !g_theCamera[0xD24];
+                g_cineOn = on;
+                g_theCamera[0xD24] = on;
+                char* w = (char*)g_widgetsJ[18];
+                if (w) memset(w + 0x5C, 0, 0x28);
+            }
+            return;
+        }
+    }
+    if (!g_cineOn) return;
+    g_theCamera[0xD24] = 0;
+    *g_didCinema = 0;
+    if (!*g_csRunning && !*(void**)(g_theCamera + 0x938)) {
+        g_CamBehind(g_theCamera);
+        g_CamRestore(g_theCamera);
+    }
+    char* w = (char*)g_widgetsJ[18];
+    if (w) w[0x59] = 0;
+    g_cineOn = false;
+}
+
+static void InstallJPatchBatch10(void* h) {
+    if (g_timeMs) HookSlot("H1 batasi partikel debu peluru", 0x846068, 0x501B28, (void*)h_GetBulletFx, (void**)&o_GetBulletFx);
+    else g_skip++;
+    {   static const BytesPatch b[] = {{0x712095, "0.90", "1.00"}};
+        if (HookSlot("H2 kabut tanpa dinding", 0x8465E0, 0x252BF8, (void*)h_FogSetup, (void**)&o_FogSetup))
+            PatchBytes("H2 kabut tanpa dinding: shader", b, 1); }
+    {   void* d;
+        PatchBL("H3 asap pesawat stunt", 0x699418, 0x97EE0FF6, (void*)fp_StuntSmokeKey, &d); }
+    PatchBL("H4 warna bintang jatuh", 0x6C34C4, 0x97ED7A9F, (void*)fp_StarRsSet, (void**)&o_RsSetStar);
+    HookSlot("H5 batas tinggi pesawat x1.25", 0x840B20, 0x6A9630, (void*)h_HeightAboveCeiling, (void**)&o_HeightAboveCeiling);
+    {   g_BrightRender = (void (*)(void))Sym(h, "_ZN13CBrightLights6RenderEv");
+        g_BrightInit = (void (*)(void))Sym(h, "_ZN13CBrightLights4InitEv");
+        const uint32_t old[4] = {0xD101C3FF, 0xA9016FFC, 0xA90267FA, 0xA9035FF8};
+        if (g_BrightRender && g_BrightInit &&
+            HookSlot("H6 lampu lalu lintas: init", 0x843A80, 0x55F544, (void*)h_GameInit2, (void**)&o_GameInit2))
+            HookHead("H6 lampu lalu lintas: render", 0x6E54E8, old, (void*)h_ShinyRender, (void**)&o_ShinyRender);
+        else g_skip++; }
+    {   void* o1; void* o2; void* o3;
+        if (PatchBL("H7 jarak efek x2.5 (sistem)", 0x559AC8, 0x97F30C42, (void*)fp_fxd_stub, &o1)) fp_fxd_orig = (uintptr_t)o1;
+        PatchBL("H7 jarak efek x2.5 (emitter 1)", 0x559F48, 0x97F30B22, (void*)fp_fxd_stub, &o2);
+        PatchBL("H7 jarak efek x2.5 (emitter 2)", 0x559F78, 0x97F30B16, (void*)fp_fxd_stub, &o3);
+        if (!fp_fxd_orig) fp_fxd_orig = (uintptr_t)o2; }
+    {   g_playersW = (char*)Sym(h, "_ZN6CWorld7PlayersE");
+        g_ClearWeapons = (void (*)(void*))Sym(h, "_ZN4CPed12ClearWeaponsEv");
+        fp_wpd_ret = g_base + 0x3CE2A8;
+        const uint32_t old[4] = {0xB940F268, 0x7100051F, 0x5400008B, 0x71019108};
+        if (g_playersW && g_ClearWeapons) PatchJump("H8 mati = senjata hilang", 0x3CE290, old, (void*)fp_wpd_stub);
+        else g_skip++; }
+    {   g_DoSunGlare = (void (*)(void*))Sym(h, "_ZN8CVehicle10DoSunGlareEv");
+        if (g_DoSunGlare) {
+            HookSlot("H9 kilau matahari kendaraan (1)", 0x83D318, 0x6A5F88, (void*)h_VehRenderA, (void**)&o_VehRenderA);
+            HookSlot("H9 kilau matahari kendaraan (2)", 0x83F048, 0x6A5F88, (void*)h_VehRenderB, (void**)&o_VehRenderB);
+        } else g_skip += 2; }
+    {   g_currArea = (int*)Sym(h, "_ZN5CGame8currAreaE");
+        g_IsOnMission = (bool (*)(void))Sym(h, "_ZN11CTheScripts18IsPlayerOnAMissionEv");
+        if (g_currArea && g_IsOnMission) PatchBL("H10 radar disembunyikan di interior", 0x51F8E0, 0x97FFF5C4, (void*)h_DrawRadar, (void**)&o_DrawRadar);
+        else g_skip++; }
+    {   const uint32_t old[4] = {0xD10383FF, 0xFD003BEA, 0x6D0823E9, 0xA90967FA};
+        if (HookSlot("H11 mobil generator interior: dunia", 0x8469A0, 0x507518, (void*)h_WorldAdd, (void**)&o_WorldAdd))
+            HookHead("H11 mobil generator interior", 0x68F560, old, (void*)h_CarGenProcess, (void**)&o_CarGenProcess); }
+    HookSlot("H12 mobil terkunci tidak dihapus", 0x845D48, 0x3B0410, (void*)h_PossiblyRemoveVehicle, (void**)&o_PossiblyRemoveVehicle);
+    {   g_pgOnMission = (uint8_t*)Sym(h, "_ZN10CPedGroups22ms_bIsPlayerOnAMissionE");
+        if (g_pgOnMission && HookSlot("H13 geng tetap bermusuhan: misi", 0x8418B0, 0x3F4158, (void*)h_IsPlayerOnMission, (void**)&o_IsPlayerOnMission))
+            HookSlot("H13 geng tetap bermusuhan", 0x840660, 0x5B26B0, (void*)h_PedGroupsProcess, (void**)&o_PedGroupsProcess);
+        else g_skip++; }
+    if (g_timeStep) PatchBL("H14 putaran roda AI", 0x67875C, 0x97EEBFF5, (void*)fp_WheelRot, (void**)&o_WheelRot);
+    else g_skip++;
+    {   fp_dp_ret = g_base + 0x4E0CD4;
+        const uint32_t old[4] = {0x394086A8, 0xF9409660, 0x9104A276, 0xBD012660};
+        PatchJump("H15 bagian rusak dari sisi tabrakan benar", 0x4E0CC4, old, (void*)fp_dp_stub); }
+    {   g_GetAssocId = (void* (*)(void*, uint32_t))Sym(h, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpj");
+        const uint32_t old[4] = {0xFC1B0FE8, 0xF90007F9, 0xA9015FF8, 0xA90257F6};
+        if (g_GetAssocId) HookHead("H16 animasi radio di kapal", 0x6AFACC, old, (void*)h_DrivingAnims, (void**)&o_DrivingAnims);
+        else g_skip++; }
+    {   g_theCamera = (char*)Sym(h, "TheCamera");
+        g_csRunning = (uint8_t*)Sym(h, "_ZN12CCutsceneMgr10ms_runningE");
+        g_csProcessing = (uint8_t*)Sym(h, "_ZN12CCutsceneMgr21ms_cutsceneProcessingE");
+        g_menusInUse = (uint8_t*)Sym(h, "_ZN11CMenuSystem16num_menus_in_useE");
+        g_garageMsg = (uint8_t*)Sym(h, "_ZN8CGarages15MessageIDStringE");
+        g_bigMessage = (uint8_t*)Sym(h, "_ZN4CHud12m_BigMessageE");
+        if (g_theCamera && g_csRunning && g_csProcessing && g_menusInUse && g_garageMsg && g_bigMessage)
+            HookSlot("H17 popup statistik tidak mengganggu", 0x849608, 0x51C488, (void*)h_StatPopup, (void**)&o_StatPopup);
+        else g_skip++; }
+    {   const uint32_t old[4] = {0xD101C3FF, 0xFD000BEE, 0x6D01B3ED, 0x6D02ABEB};
+        static const Word w[] = {{0x6571F4, 0xB000082A, 0xD000072A}, {0x6571F8, 0xBD4B5144, 0xBD4E9D44}};
+        if (HookHead("H18 kontrol menyelam dibalik", 0x6569C4, old, (void*)h_SwimInput, (void**)&o_SwimInput) &&
+            PatchBL("H18 kontrol menyelam dibalik: stik", 0x656A1C, 0x97EF2481, (void*)fp_SwimUpDown, (void**)&o_SwimUpDown))
+            PatchWords("H18 kontrol menyelam dibalik: kecepatan", w, 2); }
+    {   g_GetTaskSwim = (void* (*)(void*))Sym(h, "_ZNK16CPedIntelligence11GetTaskSwimEv");
+        if (g_GetTaskSwim && g_FindPlayerPed) {
+            HookSlot("H19 tombol sprint saat berenang (1)", 0x841220, 0x4BF290, (void*)h_IsTargetingPed, (void**)&o_IsTargetingPed);
+            HookSlot("H19 tombol sprint saat berenang (2)", 0x8477E8, 0x4B8154, (void*)h_IsTargeting, (void**)&o_IsTargeting);
+        } else g_skip += 2; }
+    {   g_AddToCheat = (void (*)(char))Sym(h, "_ZN6CCheat16AddToCheatStringEc");
+        g_VehicleCheat = (void (*)(int))Sym(h, "_ZN6CCheat12VehicleCheatEi");
+        uint8_t* hashes = (uint8_t*)Sym(h, "_ZN6CCheat16m_aCheatHashKeysE");
+        void** funcs = (void**)Sym(h, "_ZN6CCheat17m_aCheatFunctionsE");
+        const uint32_t old[4] = {0xF81D0FF5, 0xA9014FF4, 0xA9027BFD, 0x910083FD};
+        if (g_AddToCheat && g_VehicleCheat && hashes && funcs &&
+            HookSlot("H20 cheat keyboard: matikan input lama", 0x848D18, 0x3C345C, (void*)h_DoCheats, (void**)&o_DoCheats) &&
+            HookHead("H20 cheat keyboard", 0x31DCFC, old, (void*)h_KeyEvent, (void**)&o_KeyEvent)) {
+            if (MakeWritable((uintptr_t)hashes, 444)) memcpy(hashes, kCheatHashes, 444);
+            if (MakeWritable((uintptr_t)&funcs[67], 8)) funcs[67] = (void*)fp_Cheat67;
+            LOGI("OK H20 tabel hash cheat");
+            g_ok++;
+        } else g_skip++; }
+    {   g_didCinema = (uint8_t*)Sym(h, "bDidWeProcessAnyCinemaCam");
+        g_CamBehind = (void (*)(void*))Sym(h, "_ZN7CCamera48SetCameraDirectlyBehindForFollowPed_CamOnAStringEv");
+        g_CamRestore = (void (*)(void*))Sym(h, "_ZN7CCamera7RestoreEv");
+        if (g_didCinema && g_CamBehind && g_CamRestore && g_theCamera && g_playersW && g_IsDoubleTapped && g_widgetsJ)
+            HookSlot("H21 kamera sinematik ketuk dua kali", 0x846998, 0x4ED8B0, (void*)h_PlayerProcessCine, (void**)&o_PlayerProcessCine);
+        else g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -3892,6 +4234,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     // --- Batch 31 (v1.31): fix kecil dari JPatch + BMX lengkap
     InstallJPatchBatch9();
     InstallJPatchBmx(h);
+    // --- Batch 32 (v1.32): fitur dengan hook dari JPatch
+    InstallJPatchBatch10(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -3901,5 +4245,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 31, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 32, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
