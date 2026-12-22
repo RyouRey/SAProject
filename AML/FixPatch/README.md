@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.55
+# FixPatch (mod AML) v1.56
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.55 lengkap: `selesai: 411 fix terpasang, 0 dilewati`, atau 420 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `403 fix terpasang, 1 dilewati` (412 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.56 lengkap: `selesai: 410 fix terpasang, 0 dilewati`, atau 419 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `402 fix terpasang, 1 dilewati` (411 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -634,25 +634,17 @@ Uji otomatis: setelah sekitar 600 frame main, cara lama dan baru (RM3-RM5) berga
 
 Hasil di HP pemilik (v1.53, 60 FPS): CPU game 4,33 -> 3,82 ms, CPU gambar 5,83 -> 5,95 ms, menunggu 0,56 -> 0,22 ms per frame. Total CPU -3,7%.
 
-## Batch 51 (v1.54, ped & mobil lebih banyak)
+## Batch 51 (v1.54, v1.56, ped & mobil lebih banyak dari JPatch)
 
-Diatur dari menu: Options > Game > **Traffic**. Di game asli Heavy sama persis dengan Classic.
+| | Bagian | Asli | Sekarang | JPatch |
+|---|---|---|---|---|
+| PM1 | batas ped (Visuals rendah) | 25 (17) | 35 (28) | `BuffMaxPedsCount` |
+| PM2 | batas mobil jalan | 12 | 20 | `BuffMaxCarsCount` |
+| PM3 | kepadatan ped saat memunculkan ped | 1x | 1,25x | `MorePeds` (skala bawaan) |
 
-| Traffic | Ped | Mobil jalan | Mobil parkir (siang/malam) |
-|---|---|---|---|
-| Classic | asli, paling banyak 20 (17 kalau Visuals rendah) | asli, paling banyak 12 | 5 / 10 |
-| Light | asli | setengah | 5 / 10 |
-| Heavy (bawaan) | 2x | 2x, paling banyak 24 | 10 / 20 |
-| Very Heavy (baru) | 3x | 3x, paling banyak 36 | 15 / 30 |
+Jumlah per zona & jam tetap dari `popcycle.dat` (paling banyak 20 ped & 18 mobil), jadi di pusat kota siang hari targetnya sekitar 25 ped & 18 mobil. Mobil parkir dan menu Traffic seperti aslinya.
 
-| | Bagian | Cara |
-|---|---|---|
-| PM1 | batas 25 ped (17 kalau Visuals rendah) | dibaca dari tabel, dikali menurut setelan |
-| PM2 | batas mobil parkir 5 & 10 | sama |
-| PM3 | jumlah dari `popcycle.dat` & batas 12 mobil | dikali setelah `CPopCycle::UpdatePercentages` |
-| PM4 | pilihan Very Heavy | setelan Traffic diberi nilai keempat |
-
-Kepadatan yang diatur misi, cutscene, dan zona sepi tetap berlaku. Jumlah di interior tidak berubah. Lima menit pertama main, log berisi `PM ... 1 menit` (jumlah nyata di jalan).
+v1.54-v1.55 memakai pengali sendiri lewat menu Traffic (Heavy 2x, Very Heavy 3x, parkir ikut dikali). Sudah dicabut di v1.56 supaya sama dengan JPatch. Lima menit pertama main, log berisi `PM 1 menit` (jumlah nyata di jalan).
 
 ## Batch 52 (v1.55, kemudi perahu ala PC)
 
