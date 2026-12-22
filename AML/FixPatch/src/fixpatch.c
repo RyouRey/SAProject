@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.26"
+#define FIXPATCH_VERSION "1.27"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2568,6 +2568,196 @@ static void InstallJPatchBatch4(void* h) {
     }
 }
 
+// ================================================================ Batch 27: bayangan real-time dari JPatch (RusJJ)
+// FixRealTimeShadows: bayangan real-time (CJ, ped, kendaraan) digambar langsung ke segitiga & kotak kolisi
+// bangunan/objek, diproyeksikan lewat kamera bayangan; RealTimeShadowsOnObjects: objek di repeat sector ikut.
+typedef struct { float right[3], up[3], at[3], pos[3], light[3], scale, atDot; uint32_t color; } RtProj;
+typedef struct { float pos[3], nrm[3]; uint32_t color; float u, v; } RtVtx; // 36 byte, format TempVertexBuffer
+static int* g_tbVerts;
+static int* g_tbIdx;
+static RtVtx* g_tbVtxBuf;
+static uint16_t* g_tbIdxBuf;
+static void (*g_RenderStuffInBuffer)(void);
+static void (*g_GetTriPoint)(void*, float*, int);
+static void** g_rtModelInfo;
+
+static void RtCastTri(const RtProj* S, const float* a, const float* b, const float* c) {
+    float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    float e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    float n[3] = {e1[2] * e2[1] - e1[1] * e2[2], e1[0] * e2[2] - e1[2] * e2[0], e1[1] * e2[0] - e1[0] * e2[1]};
+    if (n[0] * S->at[0] + n[1] * S->at[1] + S->at[2] * n[2] > 0.0f) return; // menghadap menjauh
+    if (n[0] * (S->light[0] - a[0]) + n[1] * (S->light[1] - a[1]) + n[2] * (S->light[2] - a[2]) < 0.0f) return;
+    float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-6f) return;
+    n[0] /= len; n[1] /= len; n[2] /= len;
+    RtVtx in[3], out[4];
+    float dist[3];
+    int c0 = 0, c1 = 0, c2 = 0, c3 = 0, c4 = 0;
+    const float* src[3] = {a, b, c};
+    for (int k = 0; k < 3; k++) {
+        RtVtx* v = &in[k];
+        float p[3] = {src[k][0] + n[0] * 0.028f, src[k][1] + n[1] * 0.028f, src[k][2] + n[2] * 0.028f};
+        v->pos[0] = p[0]; v->pos[1] = p[1]; v->pos[2] = p[2];
+        v->nrm[0] = n[0]; v->nrm[1] = n[1]; v->nrm[2] = n[2];
+        v->color = S->color;
+        float d0 = p[0] - S->pos[0], d1 = p[1] - S->pos[1], d2 = p[2] - S->pos[2];
+        v->u = 0.5f - S->scale * ((d0 * S->right[0] + d1 * S->right[1] + d2 * S->right[2]) * 0.5f);
+        v->v = 0.5f - S->scale * ((d0 * S->up[0] + d1 * S->up[1] + d2 * S->up[2]) * 0.5f);
+        dist[k] = (S->at[0] * p[0] + S->at[1] * p[1] + S->at[2] * p[2]) - S->atDot;
+        c0 += v->u < 0.0f; c1 += v->u > 1.0f; c2 += v->v < 0.0f; c3 += v->v > 1.0f; c4 += dist[k] < 0.0f;
+    }
+    if (c4 == 3 || c3 == 3 || c2 == 3 || c1 == 3 || c0 == 3) return;
+    int no = 0;
+    for (int i = 0; i < 3; i++) { // potong di bidang dekat kamera bayangan
+        int j = (i + 1) % 3;
+        float cur = dist[i], nxt = dist[j];
+        if (cur >= 0.0f) out[no++] = in[i];
+        if ((cur >= 0.0f) != (nxt >= 0.0f)) {
+            float t = cur / (cur - nxt);
+            RtVtx* o = &out[no++];
+            *o = in[i];
+            for (int q = 0; q < 3; q++) o->pos[q] = in[i].pos[q] + (in[j].pos[q] - in[i].pos[q]) * t;
+            o->u = in[i].u + (in[j].u - in[i].u) * t;
+            o->v = in[i].v + (in[j].v - in[i].v) * t;
+        }
+    }
+    if (no < 3) return;
+    int vs = *g_tbVerts, is = *g_tbIdx;
+    if (vs + no > 0x7FD || is + 3 * no - 6 >= 0xFFE) {
+        g_RenderStuffInBuffer();
+        vs = *g_tbVerts;
+        is = *g_tbIdx;
+    }
+    memcpy(&g_tbVtxBuf[vs], out, (size_t)no * sizeof(RtVtx));
+    for (int k = 1; k + 1 < no; k++) {
+        g_tbIdxBuf[is++] = (uint16_t)vs;
+        g_tbIdxBuf[is++] = (uint16_t)(vs + k);
+        g_tbIdxBuf[is++] = (uint16_t)(vs + k + 1);
+    }
+    *g_tbVerts = vs + no;
+    *g_tbIdx = is;
+}
+
+typedef void (*CastXYZ_t)(void*, float*, float, float, float, float, int16_t, uint8_t, uint8_t, uint8_t, float, float, void**, void*, uint8_t*);
+static CastXYZ_t o_CastXYZ;
+static void h_CastXYZ(char* ent, float* pos, float frontX, float frontY, float sideX, float sideY, int16_t intensity, uint8_t r,
+                      uint8_t g, uint8_t b, float zDist, float scale, void** ppPoly, char* shadow, uint8_t* pStrength) {
+    char* mi = (char*)g_rtModelInfo[*(uint16_t*)(ent + 0x32)];
+    char* col = *(char**)(mi + 0x30);
+    char* cd = col && shadow ? *(char**)(col + 0x30) : NULL;
+    if (!cd) { o_CastXYZ(ent, pos, frontX, frontY, sideX, sideY, intensity, r, g, b, zDist, scale, ppPoly, shadow, pStrength); return; }
+    RtProj S;
+    char* cam = **(char***)(shadow + 0x10);   // CShadowCamera -> RwCamera
+    const float* F = (const float*)(*(char**)(cam + 8)); // RwFrame (matriks modelling di +0x20)
+    memcpy(S.right, (const char*)F + 0x20, 12);
+    memcpy(S.up, (const char*)F + 0x30, 12);
+    memcpy(S.at, (const char*)F + 0x40, 12);
+    memcpy(S.pos, (const char*)F + 0x50, 12);
+    S.scale = 1.0f / (*(float*)(shadow + 0x3C) * 1.1f);
+    memcpy(S.light, shadow + 0x40, 12);
+    S.atDot = S.pos[0] * S.at[0] + S.pos[1] * S.at[1] + S.pos[2] * S.at[2];
+    uint32_t i8 = (uint8_t)intensity;
+    S.color = i8 | i8 << 8 | i8 << 16 | i8 << 24;
+    float R[3], U[3], A[3], P[3];
+    const float* m = *(const float**)(ent + 0x18);
+    if (m) {
+        R[0] = m[0]; R[1] = m[1]; R[2] = m[2];
+        U[0] = m[4]; U[1] = m[5]; U[2] = m[6];
+        A[0] = m[8]; A[1] = m[9]; A[2] = m[10];
+        P[0] = m[12]; P[1] = m[13]; P[2] = m[14];
+    } else {
+        float s = sinf(*(float*)(ent + 0x14)), co = cosf(*(float*)(ent + 0x14));
+        R[0] = co; R[1] = s; R[2] = 0.0f;
+        U[0] = -s; U[1] = co; U[2] = 0.0f;
+        A[0] = 0.0f; A[1] = 0.0f; A[2] = 1.0f;
+        P[0] = *(float*)(ent + 0x8); P[1] = *(float*)(ent + 0xC); P[2] = *(float*)(ent + 0x10);
+    }
+    float rad = *(float*)(shadow + 0x4C);
+    float flen = sqrtf(frontX * frontX + frontY * frontY);
+    float off = flen + rad * -0.5f, dx = 0.0f, dy = 0.0f;
+    if (flen > 0.0f) { dx = -frontX / flen; dy = -frontY / flen; }
+    float reach = (flen + rad) * 1.15f;
+    float r2 = reach * reach;
+    float d[3] = {off * dx + pos[0] - P[0], off * dy + pos[1] - P[1], pos[2] - P[2]};
+    float lx = R[0] * d[0] + R[1] * d[1] + R[2] * d[2];
+    float ly = U[0] * d[0] + U[1] * d[1] + U[2] * d[2];
+    float lz = A[0] * d[0] + A[1] * d[1] + A[2] * d[2];
+#define RT_W(o, v) do { (o)[0] = P[0] + R[0] * (v)[0] + U[0] * (v)[1] + A[0] * (v)[2]; \
+                        (o)[1] = P[1] + R[1] * (v)[0] + U[1] * (v)[1] + A[1] * (v)[2]; \
+                        (o)[2] = P[2] + R[2] * (v)[0] + U[2] * (v)[1] + A[2] * (v)[2]; } while (0)
+#define RT_AX(mn, mx, c) fmaxf(fmaxf((mn) - (c), (c) - (mx)), 0.0f)
+    int nTri = *(int16_t*)(cd + 0x4);
+    char* tris = *(char**)(cd + 0x28);
+    for (int t = 0; t < nTri; t++) {
+        const uint16_t* tr = (const uint16_t*)(tris + t * 0x10);
+        float v[3][3];
+        g_GetTriPoint(cd, v[0], tr[0]);
+        g_GetTriPoint(cd, v[1], tr[2]);
+        g_GetTriPoint(cd, v[2], tr[4]);
+        float ex = RT_AX(fminf(v[0][0], fminf(v[1][0], v[2][0])), fmaxf(v[0][0], fmaxf(v[1][0], v[2][0])), lx);
+        float ey = RT_AX(fminf(v[0][1], fminf(v[1][1], v[2][1])), fmaxf(v[0][1], fmaxf(v[1][1], v[2][1])), ly);
+        float ez = RT_AX(fminf(v[0][2], fminf(v[1][2], v[2][2])), fmaxf(v[0][2], fmaxf(v[1][2], v[2][2])), lz);
+        if (ex * ex + ey * ey + ez * ez > r2) continue;
+        float w0[3], w1[3], w2[3];
+        RT_W(w0, v[0]); RT_W(w1, v[1]); RT_W(w2, v[2]);
+        RtCastTri(&S, w0, w1, w2);
+    }
+    int nBox = *(int16_t*)(cd + 0x2);
+    char* boxes = *(char**)(cd + 0x10);
+    static const uint8_t kBoxTri[12][3] = {{0, 6, 4}, {0, 2, 6}, {1, 7, 3}, {1, 5, 7}, {0, 5, 1}, {0, 4, 5},
+                                          {2, 7, 6}, {2, 3, 7}, {0, 3, 2}, {0, 1, 3}, {4, 7, 5}, {4, 6, 7}};
+    for (int bi = 0; bi < nBox; bi++) {
+        const float* bx = (const float*)(boxes + bi * 0x1C); // min[3], max[3]
+        float ex = RT_AX(bx[0], bx[3], lx), ey = RT_AX(bx[1], bx[4], ly), ez = RT_AX(bx[2], bx[5], lz);
+        if (ex * ex + ey * ey + ez * ez > r2) continue;
+        float cw[8][3];
+        for (int k = 0; k < 8; k++) {
+            float lc[3] = {(k & 1) ? bx[3] : bx[0], (k & 2) ? bx[4] : bx[1], (k & 4) ? bx[5] : bx[2]};
+            RT_W(cw[k], lc);
+        }
+        for (int k = 0; k < 12; k++) RtCastTri(&S, cw[kBoxTri[k][0]], cw[kBoxTri[k][1]], cw[kBoxTri[k][2]]);
+    }
+#undef RT_W
+#undef RT_AX
+}
+
+typedef void (*CastSector_t)(void*, float, float, float, float, float*, float, float, float, float, int16_t, uint8_t, uint8_t, uint8_t,
+                             void**, void*, float, float, uint8_t*);
+static CastSector_t o_CastSector;
+static char* g_sectors;
+static char* g_repeatSectors;
+static void h_CastSector(char* list, float lx, float ly, float ux, float uy, float* pos, float fx, float fy, float sx, float sy,
+                         int16_t in, uint8_t r, uint8_t g, uint8_t b, void** pp, void* sh, float zd, float sc, uint8_t* st) {
+    o_CastSector(list, lx, ly, ux, uy, pos, fx, fy, sx, sy, in, r, g, b, pp, sh, zd, sc, st);
+    uintptr_t off = (uintptr_t)(list - g_sectors);
+    if ((off >> 10) > 0xE0 || (off & 0xF)) return; // hanya daftar bangunan sektor dunia
+    int i = (int16_t)(off >> 4);
+    int y = i / 120, x = i % 120;
+    int idx = (y % 16) * 16 + (x % 16);
+    o_CastSector(g_repeatSectors + idx * 24 + 0x10, lx, ly, ux, uy, pos, fx, fy, sx, sy, in, r, g, b, pp, sh, zd, sc, st);
+}
+
+static void InstallJPatchBatch5(void* h) {
+    g_tbVerts = (int*)Sym(h, "TempBufferVerticesStored");
+    g_tbIdx = (int*)Sym(h, "TempBufferIndicesStored");
+    g_tbVtxBuf = (RtVtx*)Sym(h, "TempVertexBuffer");
+    g_tbIdxBuf = (uint16_t*)Sym(h, "TempBufferRenderIndexList");
+    g_RenderStuffInBuffer = (void (*)(void))Sym(h, "_ZN12RenderBuffer19RenderStuffInBufferEv");
+    g_GetTriPoint = (void (*)(void*, float*, int))Sym(h, "_ZNK14CCollisionData16GetTrianglePointER7CVectori");
+    g_rtModelInfo = (void**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
+    g_sectors = (char*)Sym(h, "_ZN6CWorld11ms_aSectorsE");
+    g_repeatSectors = (char*)Sym(h, "_ZN6CWorld17ms_aRepeatSectorsE");
+    if (g_tbVerts && g_tbIdx && g_tbVtxBuf && g_tbIdxBuf && g_RenderStuffInBuffer && g_GetTriPoint && g_rtModelInfo &&
+        HookSlot("T1 bayangan real-time di kolisi bangunan", 0x843FF8, 0x6E26E4, (void*)h_CastXYZ, (void**)&o_CastXYZ)) {
+        static const Word w[] = {{0x6DF748, 0x54FFFBCD, 0xD503201F}}; // cek batas bawah z sektor dibuang
+        PatchWords("T1 bayangan real-time: batas z", w, 1);
+    } else g_skip++;
+    const uint32_t old[4] = {0xD10343FF, 0x6D033BEF, 0x6D0433ED, 0x6D052BEB};
+    if (g_sectors && g_repeatSectors)
+        HookHead("T2 bayangan real-time di objek", 0x6DF5E8, old, (void*)h_CastSector, (void**)&o_CastSector);
+    else g_skip++;
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -3109,6 +3299,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch3(h);
     // --- Batch 26 (v1.26): rendering lanjutan dari JPatch
     InstallJPatchBatch4(h);
+    // --- Batch 27 (v1.27): bayangan real-time dari JPatch
+    InstallJPatchBatch5(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -3118,5 +3310,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 26, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 27, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
