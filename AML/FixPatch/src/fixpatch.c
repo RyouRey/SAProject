@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.61"
+#define FIXPATCH_VERSION "1.62"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -7382,6 +7382,34 @@ static void InstallScripts(void* h) {
     PatchWords("SK2 mobil di belakang truk tidak mengebut (Cop Wheels)", speed, 1);
 }
 
+// ================================================================ Batch 58: sisa bug kode dari sa_modern
+// --- QB1 setang Quadbike berputar sendiri. CQuadBike::PreRender memutar setang memakai m_fAnimLeanLeft, dan
+// CBike::ProcessRiderAnims terus menggesernya ke arah belokan walau animasi menyetir sedang diganti animasi lain
+// (kaki turun, mundur, menembak dari motor), jadi setang berputar sedangkan tangan CJ diam. Selama animasi itu ada, miringnya
+// dianggap 0 (SilentPatch, MIT; Wesser). Hanya quad: motor lain memutar setangnya dari sudut setir.
+typedef void (*RiderAnims_t)(char*, char*, char*, void*, short);
+static RiderAnims_t o_RiderAnims;
+static void* (*g_qbAssoc)(void*, unsigned);
+static void h_RiderAnims(char* ped, char* veh, char* ride, void* hand, short flags) {
+    if (*(int*)(veh + 0x738) != 2) { o_RiderAnims(ped, veh, ride, hand, flags); return; } // VEHICLE_TYPE_QUADBIKE
+    const float* v = (const float*)(veh + 0x68);                      // m_vecMoveSpeed
+    const float* m = *(const float**)(veh + 0x18);                    // matriks; arah depan di +0x10
+    bool still = m && fabsf(v[0] * m[4] + v[1] * m[5] + v[2] * m[6]) < 0.02f; // PED_BIKE_FOOTDOWN_SPEED
+    void* clump = *(void**)(ped + 0x20);
+    if (!still && clump)
+        still = g_qbAssoc(clump, 200) || g_qbAssoc(clump, 202) || g_qbAssoc(clump, 203) || g_qbAssoc(clump, 204); // mundur, menembak
+    float* lean = (float*)(ride + 8); // m_fLeanAngle, di fungsi ini hanya dipakai untuk target miring
+    const float keep = *lean;
+    if (still) *lean = 0;
+    o_RiderAnims(ped, veh, ride, hand, flags);
+    *lean = keep;
+}
+static void InstallQuad(void* h) {
+    g_qbAssoc = (void* (*)(void*, unsigned))Sym(h, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpj");
+    if (g_qbAssoc) HookSlot("QB1 setang Quadbike tidak berputar sendiri", 0x83DEA8, 0x688670, (void*)h_RiderAnims, (void**)&o_RiderAnims);
+    else { LOGW("LEWATI QB1 setang Quadbike"); g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7975,6 +8003,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallLastSmall(h);
     InstallJPatchChoices();
     InstallScripts(h);
+    InstallQuad(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7984,5 +8013,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 61, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 62, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

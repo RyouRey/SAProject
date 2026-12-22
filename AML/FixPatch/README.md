@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.61
+# FixPatch (mod AML) v1.62
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.61 lengkap: `selesai: 420 fix terpasang, 0 dilewati`, atau 429 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `412 fix terpasang, 1 dilewati` (421 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.62 lengkap: `selesai: 421 fix terpasang, 0 dilewati`, atau 430 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `413 fix terpasang, 1 dilewati` (422 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -730,3 +730,18 @@ SK2 (Cop Wheels): kecepatan negatif untuk mobil di belakang truk menjadi 255. Se
 Tidak perlu di Android: Air Raid mengambil senjata berat (skrip Android sudah mengembalikannya), bidikan biliar terlalu cepat (Android memakai geseran jari), menu gym tertinggal (menu Android berbeda). Belum diambil: satu urutan tugas penjaga klub striptis tidak dihapus (baru terasa setelah puluhan kunjungan, perlu menambah instruksi).
 
 Sudah ada sebelumnya: SWEET5 & WUZI1 (M8), tanggal gym (M7), titik simpan Madd Dogg (M3), burung Ice Cold Killa (G21).
+
+## Batch 58 (v1.62, sisa bug kode dari sa_modern)
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| QB1 | Setang Quadbike berputar sendiri saat pelan, mundur, atau menembak, padahal tangan CJ diam | target miring dianggap 0 selama animasi itu berjalan (dari SilentPatch, MIT; Wesser). Motor lain tidak disentuh |
+
+Dicek di kode 2.10 dan tidak perlu difix di Android:
+
+| Bug di PC | Di Android |
+|---|---|
+| Wilayah geng rusak kalau jauh di luar peta | posisi sudah dibatasi sampai 2999 (`GetCurrentZoneLockedOrUnlocked`) |
+| Macet di layar hitam saat masuk/keluar interior | `CdStreamSync` memakai mutex per saluran, sinyalnya tidak bisa terlewat |
+| Panah awal minigame lowrider & dansa terlalu cepat | waktu lagu dibaca dari posisi putar OpenAL yang sebenarnya |
+| Baju CJ tidak tertiup angin di Quadbike | sudah dicakup Q4 (batch 43) |

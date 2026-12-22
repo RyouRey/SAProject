@@ -77,11 +77,12 @@ Fix berbentuk kode dari mod Android harus di-port ulang, tidak bisa dipakai lang
 
 Format: `kategori | bug | sumber fix | fungsi di decomp | ada di mobile? | status`
 
-| Sumber | Status (FixPatch v1.61) |
+| Sumber | Status (FixPatch v1.62) |
 |---|---|
 | JPatch | selesai, kecuali yang sengaja dilewati (mouse/gamepad, memori streaming, NEON, khusus perangkat) |
 | SilentPatch & sa_modern | crash, gameplay, kendaraan, visual, audio, frame-rate, dan skrip misi sudah digarap |
-| sa_modern, belum dicek di Android | wilayah geng rusak kalau jauh di luar peta, macet di layar hitam saat masuk/keluar interior, panah awal minigame lowrider & dansa, setang Quadbike |
+| sa_modern, dicek v1.62 | setang Quadbike difix (QB1). Tidak ada di Android: wilayah geng di luar peta, macet di layar hitam, panah awal minigame, kotak bantuan saat Mission Passed, jangkauan `rand()`, jumlah tag geng di simpanan |
+| sa_modern, ada di Android dan belum difix (baru dari source) | tangga mobil pemadam Firela tidak bisa dinaikkan, bonus "Good Citizen" tidak pernah muncul, senjata tangan dari cheat (0 peluru) tertukar otomatis, cat paint job bisa hilang di garasi, satuan kaki di Stats 1,6% terlalu panjang, bulan selalu purnama |
 | Framerate Vigilante | belum dibuka, kemungkinan besar sudah tercakup batch 48, 49, 57 |
 | gtasa_crashfix, MTA:SA | belum dibuka |
 | gtasa_vita, opensa-plugin | belum dibuka |
