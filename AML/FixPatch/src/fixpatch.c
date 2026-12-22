@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.15"
+#define FIXPATCH_VERSION "1.16"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -625,6 +625,105 @@ static int16_t (*g_Say)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint
 __attribute__((visibility("hidden"))) void fp_hit_comment(void* vehicle) {
     void* p = g_PickPassenger(vehicle);
     if (p && g_Say(p, 36, 0, 1.0f, 0, 0, 0) < 0) g_Say(p, 223, 0, 1.0f, 0, 0, 0); // CAR_HIT_PED, TAXI_HIT_PED
+}
+
+// ---------------------------------------------------------------- A8: kalimat suara yang salah tempat di tabel suara
+// Fix (SilentPatch): (1) kalimat yang tersimpan di konteks yang salah dipindah ke konteks yang dicari game, untuk
+// suara yang punya kalimat di konteks pertama dan tidak di konteks kedua: VBFYST2 (CHA/RUN_FROM_FIGH/SAVE/SHOCKE),
+// VWMOTR1 (MUGGING -> MUGGED), pemilik toko (SHOOT_GENERIC -> SHOP_CLOSED, CAR_ON_FIRE -> CAR_FIRE), CJ
+// (JACKING_CAR_FEMALE -> JACKING_CAR_FEM), FAM3 (ATTACK_PLAYER_LIKE -> ATTACK_BY_PLAYER_LIKE), LAPDM1
+// (ARREST_CRIMINAL -> ARREST_CRIM). (2) konteks global yang tidak terhubung ke tabel tipe ped padahal kalimatnya ada:
+// obrolan pacar & pemilik toko, sorakan CJ saat merebut wilayah, ejekan geng ke Triad, Rifa & Da Nang.
+static void* Sym(void* h, const char* s);
+static bool MakeDataWritable(void* p, size_t n) {
+    uintptr_t page = (uintptr_t)getpagesize(), a = (uintptr_t)p & ~(page - 1), e = ((uintptr_t)p + n + page - 1) & ~(page - 1);
+    return mprotect((void*)a, e - a, PROT_READ | PROT_WRITE) == 0;
+}
+static int MoveCtx8(uint8_t* t, int voices, int voice, int from, int to) {
+    uint8_t* f = t + (from * voices + voice) * 2; uint8_t* d = t + (to * voices + voice) * 2;
+    if (f[0] == 255 || f[1] == 255 || d[0] != 255 || d[1] != 255) return 0;
+    d[0] = f[0]; d[1] = f[1]; f[0] = f[1] = 255;
+    return 1;
+}
+static int MoveCtx16(int16_t* t, int voices, int voice, int from, int to) {
+    int16_t* f = t + (from * voices + voice) * 2; int16_t* d = t + (to * voices + voice) * 2;
+    if (f[0] == -1 || f[1] == -1 || d[0] != -1 || d[1] != -1) return 0;
+    d[0] = f[0]; d[1] = f[1]; f[0] = f[1] = -1;
+    return 1;
+}
+static const int16_t kSpecific[][3] = { // konteks global, tipe ped audio, konteks spesifik
+    {56, 4, 9}, // CONV_IGNORED
+    {114, 4, 64}, // GUN_COOL
+    {133, 4, 67}, // LIKE_DISMISS_REPLY
+    {161, 4, 68}, // PCONV_AGREE_BAD
+    {162, 4, 69}, // PCONV_AGREE_GOOD
+    {163, 4, 70}, // PCONV_ANS_NO
+    {164, 4, 71}, // PCONV_DISMISS
+    {165, 4, 72}, // PCONV_GREET_FEM
+    {166, 4, 73}, // PCONV_GREET_MALE
+    {167, 4, 74}, // PCONV_PART_FEM
+    {168, 4, 75}, // PCONV_PART_MALE
+    {169, 4, 76}, // PCONV_QUESTION
+    {170, 4, 77}, // PCONV_STATE_BAD
+    {171, 4, 78}, // PCONV_STATE_GOOD
+    {179, 4, 80}, // SAVED
+    {181, 4, 82}, // SHOCKED
+    {227, 4, 83}, // TRAPPED
+    {115, 4, 107}, // GUN_RUN
+    {208, 2, 102}, // TAKE_TURF_LAS_COLINAS
+    {209, 2, 104}, // TAKE_TURF_LOS_FLORES
+    {210, 2, 96}, // TAKE_TURF_EAST_BEACH
+    {211, 2, 97}, // TAKE_TURF_EAST_LS
+    {212, 2, 101}, // TAKE_TURF_JEFFERSON
+    {213, 2, 99}, // TAKE_TURF_GLEN_PARK
+    {214, 2, 100}, // TAKE_TURF_IDLEWOOD
+    {215, 2, 98}, // TAKE_TURF_GANTON
+    {216, 2, 103}, // TAKE_TURF_LITTLE_MEXICO
+    {217, 2, 107}, // TAKE_TURF_WILLOWFIELD
+    {218, 2, 105}, // TAKE_TURF_PLAYA_DEL_SEVILLE
+    {219, 2, 106}, // TAKE_TURF_TEMPLE
+    {5, 3, 67}, // ABUSE_TRIAD
+    {7, 3, 66}, // ABUSE_RIFA
+    {8, 3, 109}, // ABUSE_DA_NANG
+};
+static void FixSpeechTables(void* h) {
+    uint8_t* gen = (uint8_t*)Sym(h, "gGenSpeechLookup");
+    int16_t* gfd = (int16_t*)Sym(h, "gGfdSpeechLookup");
+    int16_t* ply = (int16_t*)Sym(h, "gPlySpeechLookup");
+    int16_t* gng = (int16_t*)Sym(h, "gGngSpeechLookup");
+    int16_t* emg = (int16_t*)Sym(h, "gEmgSpeechLookup");
+    int16_t* ctx = (int16_t*)Sym(h, "gSpeechContextLookup");
+    if (!gen || !gfd || !ply || !gng || !emg || !ctx) { g_skip++; return; }
+    // ukuran tabel 2.10: GEN 103x209 (byte), GFD 120x18, PLY 111x20, GNG 112x52, EMG 34x46, konteks 360x8
+    if (!MakeDataWritable(gen, 103 * 209 * 2) || !MakeDataWritable(gfd, 120 * 18 * 4) || !MakeDataWritable(ply, 111 * 20 * 4) ||
+        !MakeDataWritable(gng, 112 * 52 * 4) || !MakeDataWritable(emg, 34 * 46 * 4) || !MakeDataWritable(ctx, 360 * 16)) {
+        LOGW("GAGAL A8: tabel suara tidak bisa ditulis"); g_skip++; return;
+    }
+    int moved = 0, linked = 0;
+    for (int v = 0; v < 209; v++) {
+        moved += MoveCtx8(gen, 209, v, 98, 22);   // CHA -> CHAT
+        moved += MoveCtx8(gen, 209, v, 99, 49);   // RUN_FROM_FIGH -> RUN_FROM_FIGHT
+        moved += MoveCtx8(gen, 209, v, 100, 18);  // SAVE -> SAVED
+        moved += MoveCtx8(gen, 209, v, 101, 19);  // SHOCKE -> SHOCKED
+    }
+    moved += MoveCtx8(gen, 209, 153, 92, 16);     // VWMOTR1: MUGGING -> MUGGED
+    for (int v = 0; v < 18; v++) {
+        moved += MoveCtx16(gfd, 18, v, 86, 117);  // SHOOT_GENERIC -> SHOP_CLOSED
+        moved += MoveCtx16(gfd, 18, v, 110, 3);   // CAR_ON_FIRE -> CAR_FIRE
+    }
+    for (int v = 0; v < 20; v++) moved += MoveCtx16(ply, 20, v, 11, 26);  // JACKING_CAR_FEMALE -> JACKING_CAR_FEM
+    for (int v = 0; v < 52; v++) moved += MoveCtx16(gng, 52, v, 105, 52); // ATTACK_PLAYER_LIKE -> ATTACK_BY_PLAYER_LIKE
+    for (int v = 0; v < 46; v++) moved += MoveCtx16(emg, 46, v, 32, 23);  // ARREST_CRIMINAL -> ARREST_CRIM
+    for (unsigned k = 0; k < sizeof kSpecific / sizeof kSpecific[0]; k++) {
+        for (int i = 0; i < 360 && ctx[i * 8] != -1; i++) {
+            if (ctx[i * 8] != kSpecific[k][0]) continue;
+            int16_t* cell = &ctx[i * 8 + kSpecific[k][1] + 1];
+            if (*cell == -1) { *cell = kSpecific[k][2]; linked++; }
+            break;
+        }
+    }
+    LOGI("OK A8 tabel suara: %d kalimat dipindah, %d konteks dihubungkan", moved, linked);
+    g_ok++;
 }
 
 // ---------------------------------------------------------------- stub asm
@@ -1837,6 +1936,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
             PatchWords("A7 komentar penumpang (VehicleDamage)", w, 2);
         else g_skip++;
     }
+    // --- Batch 17 (suara)
+    FixSpeechTables(h); // A8
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1846,5 +1947,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 15, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 16, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
