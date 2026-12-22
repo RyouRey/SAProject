@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.59"
+#define FIXPATCH_VERSION "1.60"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -4423,7 +4423,9 @@ static bool ReverbInit(void) {
     void* ctx = g_alcCurCtx();
     if (!ctx) return false;
     g_rvState = -1;
-    int sends = 0;
+    int sends = 0, hz = 0;
+    g_alcGetInt(g_alcCtxDev(ctx), 0x1007 /*ALC_FREQUENCY*/, 1, &hz);
+    LOGI("AU1 keluaran suara: %d Hz", hz);
     g_alcGetInt(g_alcCtxDev(ctx), 0x20003 /*ALC_MAX_AUXILIARY_SENDS*/, 1, &sends);
     if (sends < 1) { LOGW("U1 gema: OpenAL tanpa auxiliary send, dimatikan"); return false; }
     g_alGetError();
@@ -7275,6 +7277,27 @@ static void InstallLastSmall(void* h) {
     HookSlot("SX3 bintang suap di dalam gedung San Fierro", 0x846240, 0x57F408, (void*)h_PickupsLoad, (void**)&o_PickupsLoad);
 }
 
+// ================================================================ Batch 56 (v1.60): pilihan dari JPatch
+// --- MN1 PCStyledMoney: uang di HUD selalu 8 angka ("$00001234") seperti PC. Beda dari JPatch: utang ditulis "-$0000500" (JPatch
+// "-$-000500"), dan huruf memakai ukuran yang memang dipakai game untuk 8 angka (10 juta ke atas), supaya lebarnya selalu sama.
+static void* o_MoneyText;
+static int h_MoneyText(char* buf, const char* fmt, int v) {
+    (void)fmt;
+    unsigned a = v < 0 ? 0u - (unsigned)v : (unsigned)v;
+    return sprintf(buf, v < 0 ? "-$%07u" : "$%08u", a);
+}
+
+// --- AU1 Allow44100HzAudio: game meminta keluaran 22050 Hz ke OpenAL. Backend OpenSL di versi 2.10 selalu memaksa 44100 Hz sendiri,
+// jadi permintaan ini baru berpengaruh kalau OpenAL jatuh ke backend AudioTrack. Frekuensi yang terpakai ditulis di log.
+static void InstallJPatchChoices(void) {
+    static const Word small[] = {{0x37D4E0, 0x5400012B, 0xD503201F}};
+    if (PatchBL("MN1 uang di HUD gaya PC (PCStyledMoney)", 0x37D4B8, 0x97FAC69E, (void*)h_MoneyText, &o_MoneyText))
+        PatchWords("MN2 ukuran huruf uang untuk 8 angka", small, 1);
+    else g_skip++;
+    static const Word hz[] = {{0x749AA4, 22050, 44100}};
+    PatchWords("AU1 keluaran suara 44100 Hz (Allow44100HzAudio)", hz, 1);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7866,6 +7889,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallGangWanted();
     InstallRoadsign(h);
     InstallLastSmall(h);
+    InstallJPatchChoices();
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7875,5 +7899,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 59, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 60, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

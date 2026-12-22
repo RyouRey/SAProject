@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.59
+# FixPatch (mod AML) v1.60
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.59 lengkap: `selesai: 415 fix terpasang, 0 dilewati`, atau 424 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `407 fix terpasang, 1 dilewati` (416 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.60 lengkap: `selesai: 418 fix terpasang, 0 dilewati`, atau 427 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `410 fix terpasang, 1 dilewati` (419 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -541,7 +541,7 @@ Sisa JPatch yang tidak dikerjakan:
 - Y2 beda dari JPatch: sentuhan layar menghentikannya. Di mobile waktu sentuhan terakhir tidak pernah dicatat, jadi versi JPatch hanya berhenti kalau CJ bergerak. Hitungannya juga tidak jalan saat kontrol pemain dimatikan skrip.
 - Y4 beda dari JPatch: nozzle tetap otomatis (gas & rem) sampai tombolnya diketuk pertama kali.
 
-Opsi JPatch lain yang tidak dipasang: `PlaneRotorBlur` & `NoVehicleFOVEffect` & `PCStyledMoney` & `AlwaysDrawWantedStars` (bawaan JPatch juga mati), `MorePeds` (lebih berat, bertumpuk dengan P1), `Allow44100HzAudio` (untuk mod suara), `BrokenLetterSizeInMenu` (menyusul di batch 55), `DynamicStreamingMem` & `IS_UnloadUnusedModels` (bagian LimitAdjustment).
+Opsi JPatch lain yang tidak dipasang: `PlaneRotorBlur` & `NoVehicleFOVEffect` & `AlwaysDrawWantedStars` (bawaan JPatch juga mati), `MorePeds` (lebih berat, bertumpuk dengan P1), `PCStyledMoney` & `Allow44100HzAudio` (menyusul di batch 56), `BrokenLetterSizeInMenu` (menyusul di batch 55), `DynamicStreamingMem` & `IS_UnloadUnusedModels` (bagian LimitAdjustment).
 
 ## Batch 48 (v1.51, FPS tinggi 60/90/120: fisika, bidikan, dan pengatur waktu)
 
@@ -687,3 +687,14 @@ Huruf bawaan: [Barlow Condensed](https://github.com/jpt/barlow) SemiBold (Copyri
 | SX3 | Bintang suap San Fierro (Doherty) ada di dalam gedung (`FixStarBribeInSFBuilding`) | dipindah ke trotoar di luar dinding timur, (-2115, 96,4, 35,25). Berlaku untuk game baru dan simpanan lama |
 
 SX3 beda dari JPatch: JPatch memindahkannya ke x = +2120 (salah tanda, jadi di tempat yang sama sekali lain). Titik di sini dihitung dari data kolisi peta.
+
+## Batch 56 (v1.60, pilihan dari JPatch)
+
+| | Fitur | Cara |
+|---|---|---|
+| MN1, MN2 | Uang di HUD selalu 8 angka seperti PC, `$00001234` (`PCStyledMoney`) | `sprintf` di `CWidgetPlayerInfo::Draw` diganti; ukuran huruf memakai ukuran 8 angka milik game |
+| AU1 | Keluaran suara diminta 44100 Hz (`Allow44100HzAudio`) | angka 22050 pada atribut konteks OpenAL diganti 44100 |
+
+- MN1 beda dari JPatch: utang ditulis `-$0000500`. Di JPatch tanda minusnya muncul dua kali (`-$-000500`).
+- AU1: backend OpenSL di versi 2.10 selalu memaksa 44100 Hz (`opensl_reset_playback`), jadi biasanya tidak ada bedanya. Hanya berpengaruh kalau OpenAL jatuh ke backend AudioTrack. Log menulis `AU1 keluaran suara: ... Hz`.
+- `RandomLicensePlates` dan `AllowLicensePlatesForAllCars` sudah tercakup V20 (batch 21).
