@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.20"
+#define FIXPATCH_VERSION "1.21"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1640,6 +1640,25 @@ __asm__(
     "  bl fp_plate_create\n"
     "  adrp x16, fp_pl_ret\n"
     "  ldr x16, [x16, :lo12:fp_pl_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_wn_stub\n"
+    ".globl fp_wn_stub\n"
+    "fp_wn_stub:\n"
+    // CPed::Render, sesudah ped dimasukkan ke daftar senjata: gambar senjatanya sekarang (fp_weapon_now).
+    "  mov x0, x19\n"
+    "  bl fp_weapon_now\n"
+    "  ldrsh w8, [x19, #0x670]\n"
+    "  cmp w8, #0\n"
+    "  b.gt 1f\n"
+    "  ldrsh w8, [x19, #0x674]\n"
+    "  adrp x16, fp_wn_ret\n"
+    "  ldr x16, [x16, :lo12:fp_wn_ret]\n"
+    "  br x16\n"
+    "1:\n"
+    "  adrp x16, fp_wn_retgt\n"
+    "  ldr x16, [x16, :lo12:fp_wn_retgt]\n"
     "  br x16\n");
 
 
@@ -1793,7 +1812,7 @@ static void fp_plate_restore(void) {
 }
 static void h_PlateBefore(void* car, void* mi) { (void)mi; fp_plate_swap((char*)car); }
 static void h_PlateAfter(void* car, void* mi) { (void)car; (void)mi; fp_plate_restore(); }
-static void* o_plB; static void* o_plA;
+static void* o_plB; static void* o_plA; static void* o_wpPC;
 static void (*o_SetupRender)(void*);
 static void (*o_ResetAfterRender)(void*);
 static void h_SetupRender(void* veh) {
@@ -1803,6 +1822,90 @@ static void h_SetupRender(void* veh) {
 static void h_ResetAfterRender(void* veh) {
     if (*(int*)((char*)veh + 0x734) != 0) fp_plate_restore();
     o_ResetAfterRender(veh);
+}
+
+
+// V21: senjata digambar bersama ped (di bawah cahayanya) sehingga terlihat lewat jendela mobil; lintasan akhir
+// hanya menggambar kilatan moncong, dan cahaya tiap ped dilepas lagi sesudahnya.
+static void* (*g_HierFromClump)(void*);
+static char* (*g_HierMatrices)(void*);
+static int (*g_HAnimIndex)(void*, int);
+static void* (*g_MatTranslate)(void*, const void*, int);
+static void* (*g_MatRotate)(void*, const void*, float, int);
+static void (*g_ClumpRender)(void*);
+static int (*g_WeaponSkill)(void*);
+static char* (*g_WeaponInfo)(int, int);
+static void (*g_SetGunFlash)(void*, bool);
+static void (*g_ResetGunFlash)(void*);
+static void (*g_RemoveLighting)(void*, bool);
+uintptr_t fp_wn_ret, fp_wn_retgt;
+void fp_wn_stub(void);
+struct AtomFlags { void* a[16]; uint8_t f[16]; int n; void* keep; };
+static void* fp_save_atomic(void* a, void* d) {
+    struct AtomFlags* s = (struct AtomFlags*)d;
+    if (s->n < 16) { s->a[s->n] = a; s->f[s->n++] = ((uint8_t*)a)[2]; }
+    if (a != s->keep) ((uint8_t*)a)[2] = 0;
+    return a;
+}
+static void fp_restore_atomics(struct AtomFlags* s) { for (int i = 0; i < s->n; i++) ((uint8_t*)s->a[i])[2] = s->f[i]; }
+
+// mode 1: senjata saja; mode 2: kilatan saja
+static void fp_render_one(char* ped, void* clump, void* frame, int mode, bool left) {
+    g_FrameUpdate(frame);
+    void* ff = *(void**)(ped + 0x658);
+    void* flash = ff ? g_GetFirstObject(ff) : NULL;
+    if (mode == 1) {
+        uint8_t fl = flash ? ((uint8_t*)flash)[2] : 0;
+        if (flash) ((uint8_t*)flash)[2] = 0;
+        g_ClumpRender(clump);
+        if (flash) ((uint8_t*)flash)[2] = fl;
+    } else if (flash) {
+        g_SetGunFlash(ped, left);
+        if (((uint8_t*)flash)[2] & 4) { // rpATOMICRENDER
+            struct AtomFlags st; st.n = 0; st.keep = flash;
+            g_ClumpForAllAtomics(clump, fp_save_atomic, &st);
+            g_ClumpRender(clump);
+            fp_restore_atomics(&st);
+        }
+    }
+}
+static void fp_render_weapon(char* ped, int mode) {
+    void* clump = *(void**)(ped + 0x650);
+    void* pclump = *(void**)(ped + 0x20);
+    if (!clump || !pclump) return;
+    void* hier = g_HierFromClump(pclump);
+    if (!hier) return;
+    int wtype = *(int*)(ped + 0x730 + (int)(int8_t)ped[0x8DC] * 32);
+    char* frame = *(char**)((char*)clump + 0x8);
+    char* mat = frame + 0x20;
+    memcpy(mat, g_HierMatrices(hier) + 64 * g_HAnimIndex(hier, wtype == 46 ? 3 : 24), 64);
+    if (wtype == 46) { // parasut
+        g_MatTranslate(mat, (void*)(g_base + 0x88F630), 1);
+        g_MatRotate(mat, *(void**)(g_base + 0x84F6B8), 90.0f, 1);
+    }
+    fp_render_one(ped, clump, frame, mode, false);
+    char* wi = g_WeaponInfo(wtype, g_WeaponSkill(ped));
+    if (wi && (wi[0x19] & 8)) { // pistol ganda
+        memcpy(mat, g_HierMatrices(hier) + 64 * g_HAnimIndex(hier, 34), 64);
+        g_MatRotate(mat, (void*)(g_base + 0x88F63C), 180.0f, 1);
+        g_MatTranslate(mat, (void*)(g_base + 0x88F648), 1);
+        fp_render_one(ped, clump, frame, mode, true);
+    }
+}
+__attribute__((visibility("hidden"))) void fp_weapon_now(char* ped) { fp_render_weapon(ped, 1); }
+static void h_RenderWeaponPedsForPC(void) {
+    g_RsSet(6, (void*)1); g_RsSet(8, (void*)1); g_RsSet(14, (void*)1);
+    g_RsSet(10, (void*)5); g_RsSet(11, (void*)6); g_RsSet(30, (void*)20);
+    char* list = *(char**)(g_base + 0x851A08);
+    for (char* link = *(char**)(list + 0x20); link && link != list; link = *(char**)(link + 0x8)) {
+        char* ped = *(char**)link;
+        if (!ped || !*(void**)(ped + 0x650)) continue;
+        bool (*setup)(void*) = *(bool (**)(void*))(*(char**)ped + 0xA0);
+        bool reset = setup(ped);
+        fp_render_weapon(ped, 2);
+        g_ResetGunFlash(ped);
+        g_RemoveLighting(ped, reset);
+    }
 }
 
 // ---------------------------------------------------------------- pemasangan
@@ -2310,6 +2413,35 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         else g_skip++;
     }
 
+    {   // V21 senjata terlihat lewat jendela mobil, cahaya senjata tidak bocor
+        g_HierFromClump = (void* (*)(void*))Sym(h, "_Z29GetAnimHierarchyFromSkinClumpP7RpClump");
+        g_HierMatrices = (char* (*)(void*))Sym(h, "_Z30RpHAnimHierarchyGetMatrixArrayP16RpHAnimHierarchy");
+        g_HAnimIndex = (int (*)(void*, int))Sym(h, "_Z17RpHAnimIDGetIndexP16RpHAnimHierarchyi");
+        g_MatTranslate = (void* (*)(void*, const void*, int))Sym(h, "_Z17RwMatrixTranslateP11RwMatrixTagPK5RwV3d15RwOpCombineType");
+        g_MatRotate = (void* (*)(void*, const void*, float, int))Sym(h, "_Z14RwMatrixRotateP11RwMatrixTagPK5RwV3df15RwOpCombineType");
+        g_ClumpRender = (void (*)(void*))Sym(h, "_Z13RpClumpRenderP7RpClump");
+        g_WeaponSkill = (int (*)(void*))Sym(h, "_ZN4CPed14GetWeaponSkillEv");
+        g_WeaponInfo = (char* (*)(int, int))Sym(h, "_ZN11CWeaponInfo13GetWeaponInfoE11eWeaponTypea");
+        g_SetGunFlash = (void (*)(void*, bool))Sym(h, "_ZN4CPed16SetGunFlashAlphaEb");
+        g_ResetGunFlash = (void (*)(void*))Sym(h, "_ZN4CPed18ResetGunFlashAlphaEv");
+        g_RemoveLighting = (void (*)(void*, bool))Sym(h, "_ZN4CPed14RemoveLightingEb");
+        if (!g_FrameUpdate) g_FrameUpdate = (void* (*)(void*))Sym(h, "_Z20RwFrameUpdateObjectsP7RwFrame");
+        if (!g_GetFirstObject) g_GetFirstObject = (void* (*)(void*))Sym(h, "_Z14GetFirstObjectP7RwFrame");
+        fp_wn_ret = g_base + 0x59D530;   // cmp w8, #1 (blend kedua)
+        fp_wn_retgt = g_base + 0x59D538; // kilatan masih aktif
+        const uint32_t old[4] = {0x79CCE268, 0x7100011F, 0x5400008C, 0x79CCEA68};
+        if (g_HierFromClump && g_HierMatrices && g_HAnimIndex && g_MatTranslate && g_MatRotate && g_ClumpRender &&
+            g_WeaponSkill && g_WeaponInfo && g_SetGunFlash && g_ResetGunFlash && g_RemoveLighting && g_FrameUpdate &&
+            g_GetFirstObject && g_ClumpForAllAtomics && g_RsSet &&
+            HookSlot("V21 lintasan akhir senjata: kilatan saja", 0x849C30, 0x6F99F4, (void*)h_RenderWeaponPedsForPC, &o_wpPC))
+            PatchJump("V21 senjata digambar bersama ped (terlihat lewat jendela)", 0x59D520, old, (void*)fp_wn_stub);
+        else g_skip++;
+    }
+    {   // V22 bayangan senjata & jetpack untuk semua ped (bukan hanya pemain)
+        static const Word w[] = {{0x6DC768, 0x97ED2FFA, 0x52800020}}; // bl CPed::IsPlayer -> mov w0, #1
+        PatchWords("V22 bayangan senjata ped lain", w, 1);
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -2318,5 +2450,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 20, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 21, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

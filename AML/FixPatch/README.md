@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.20 lengkap: `selesai: 82 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.21 lengkap: `selesai: 85 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -166,6 +166,12 @@ Dicek tapi tidak perlu di Android: crosshair kamera foto geng saat bawa sniper (
 | Kode | Masalah | Perbaikan |
 |---|---|---|
 | V20 | Semua mobil satu model punya plat nomor sama; motor & kendaraan non-mobil tidak memakai platnya | tiap kendaraan membuat plat sendiri (teks custom skrip atau acak) dan plat itu dipasang di semua material plat model saat dirender, termasuk motor |
+
+## Fix batch 22 (v1.21, rendering)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V21 | Senjata yang dipegang tidak terlihat lewat jendela mobil; cahaya ped pemegang senjata "bocor" ke objek lain | senjata digambar langsung bersama ped (di bawah cahayanya); lintasan akhir hanya menggambar kilatan moncong lalu melepas cahaya ped |
+| V22 | Hanya pemain yang bayangannya membawa senjata/jetpack | bayangan real-time semua ped ikut menggambar senjata & jetpack (tetap hanya di setelan bayangan High) |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
