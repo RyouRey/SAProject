@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.51"
+#define FIXPATCH_VERSION "1.52"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1948,7 +1948,7 @@ static void h_RenderWeaponPedsForPC(void) {
 // --- trampolin di dekat libGTASA (dipakai untuk mengganti satu instruksi BL dan hook di awal fungsi)
 static uint8_t* g_tr;
 static size_t g_trUsed;
-#define TR_SIZE 0x4000
+#define TR_SIZE 0x8000
 static void* TrampAlloc(size_t n) {
     if (!g_tr) {
         for (int k = 1; k <= 64 && !g_tr; k++) {
@@ -6286,7 +6286,8 @@ static void InstallIdle(void* h) {
 // (RusJJ) dan sa_modern (Almamu, GPLv3). Caranya: konstanta "per frame" di kode game diganti nilai yang dihitung ulang
 // tiap frame untuk lama frame saat itu (k = lama frame / frame 30 FPS). Di 30 FPS k = 1, jadi hasilnya sama persis.
 enum { V_K, V_N2, V_P5, V_C4K, V_D99, V_D98, V_D97, V_D95, V_D92, V_D90, V_N1090, V_P1090, V_TURN, V_P3E3, V_P1E3, V_N1E3, V_P3E1,
-       V_P09, V_N07, V_N25, V_TS, V_N10K, V_TAP, V_DROWN, V_MS, V_MSFULL, V_COUNT };
+       V_P09, V_N07, V_N25, V_TS, V_N10K, V_TAP, V_DROWN, V_MS, V_MSFULL,
+       V_TICK, V_FCT, V_TS30, V_GRAV, V_50K, V_COUNT };
 typedef union { float f; uint32_t u; } FpVal;
 typedef struct { uint32_t off, expect; int n; uint32_t code[7]; int8_t var[7]; } FpSite;
 static const FpSite kFpSites[] = {
@@ -6383,6 +6384,7 @@ static float g_fpWheelBase, g_fpWheelSet;
 static double g_fpRest, g_fpRestFull;
 static float g_fpAcc;
 static bool g_fpTick = true; // benar pada frame yang memulai 1/30 detik baru
+static uint32_t g_fpTicks;   // hitungan frame versi 30 FPS
 
 static uint32_t FpWhole(double* rest, float step) { // milidetik utuh frame ini, pecahannya dibawa ke frame berikut
     if (!(step > 0) || step > 1000) return 0;
@@ -6410,6 +6412,12 @@ static void FpUpdate(float ts, float full) {
     g_fpAcc += k;
     g_fpTick = k > 0.9f || g_fpAcc >= 0.999f;
     if (g_fpTick) g_fpAcc = k > 0.9f ? 0 : fmodf(g_fpAcc, 1.0f) > 0.998f ? 0 : g_fpAcc - 1;
+    if (g_fpTick) g_fpTicks++;
+    v[V_TICK].u = g_fpTick;
+    v[V_FCT].u = g_fpTick ? g_fpTicks : 1; // 1: bukan kelipatan 2/4/8
+    v[V_TS30].f = k > 0.9f ? ts : 5.0f / 3;
+    v[V_GRAV].f = k > 0.9f ? 0 : -0.008f * (5.0f / 3 - ts);
+    v[V_50K].f = k > 0.9f ? 50 : 50 / k;
     if (g_fpWheel) {
         if (*g_fpWheel != g_fpWheelSet) g_fpWheelBase = *g_fpWheel; // game baru saja memuat handling.cfg
         *g_fpWheel = g_fpWheelSet = g_fpWheelBase * k;
@@ -6561,6 +6569,250 @@ static void InstallHighFps(void* h) {
     PatchBL("HF24 CJ mendorong mobil", 0x4E6634, 0x97FFEA33, (void*)h_FpPush, (void**)&o_FpPush);
     if (HookSlot("HF25 pilox, pemadam, penyembur api: tembakan", 0x846360, 0x700294, (void*)h_FpShot, (void**)&o_FpShot))
         HookSlot("HF25 pilox, pemadam, penyembur api: peluru", 0x845578, 0x700C64, (void*)h_FpFire, (void**)&o_FpFire);
+}
+
+// ================================================================ Batch 49 (v1.52): FPS tinggi bagian 2 (efek, partikel, api, streaming)
+// Asap, debu, percikan, hujan, dan sejenisnya dibuat sekali per frame. Tiga cara, sesuai bentuk fungsinya:
+// - fungsi yang isinya hanya efek: dijalankan 30 kali per detik (frame g_fpTick);
+// - fungsi yang juga mengurus hal lain: tetap tiap frame, tapi partikelnya diam di luar g_fpTick (g_efQuiet);
+// - satu partikel di tengah fungsi besar: dilewatkan dengan peluang k, jadi jumlah per detiknya tetap.
+// Selama itu CTimer::m_FrameCounter diganti hitungan 30 FPS, karena "1 dari 2/4 frame" di dalamnya ikut dihitung per frame.
+typedef struct { float x, y, z; } EfV3;
+typedef struct { uint32_t fc; float ts; } EfKeep;
+static bool g_efQuiet;
+static EfKeep EfIn(float ts) {
+    EfKeep e = {*g_frameCounter, *g_timeStep};
+    *g_frameCounter = g_fpTicks;
+    *g_timeStep = ts;
+    return e;
+}
+static void EfOut(EfKeep e) { *g_frameCounter = e.fc; *g_timeStep = e.ts; }
+static bool EfSome(void) { // benar dengan peluang k (selalu benar di sekitar 30 FPS atau kurang)
+    static uint32_t r = 0x9E3779B9u;
+    const float k = g_fp[V_K].f;
+    if (k > 0.9f) return true;
+    r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+    return (float)(r >> 8) * (1.0f / 16777216.0f) < k;
+}
+// peluang kejadian per frame ("rand() & 31 == 0", "acak 0-100 < 10"): dibuat gagal di sebagian frame
+static int EfRand(void) { return EfSome() ? rand() : 0x7FFFFFFF; }
+
+// Ganti beberapa BL yang tujuannya sama. Semua dicek dulu, baru ditulis.
+static bool EfBL(const char* name, const uint32_t* off, int n, uint32_t target, void* to, void** orig) {
+    for (int i = 0; i < n; i++) {
+        uint32_t w = *(volatile uint32_t*)(g_base + off[i]);
+        if ((w & 0xFC000000u) != 0x94000000u || (int64_t)off[i] + (int64_t)((int32_t)(w << 6) >> 6) * 4 != (int64_t)target) {
+            LOGW("LEWATI %s: 0x%X sudah diubah mod lain", name, off[i]); g_skip++; return false;
+        }
+    }
+    uint32_t* t = (uint32_t*)TrampAlloc(16);
+    if (!t) { LOGW("LEWATI %s: trampolin tidak tersedia", name); g_skip++; return false; }
+    TrampJump(t, (uintptr_t)to);
+    FlushCode((uintptr_t)t, 16);
+    if (orig) *orig = (void*)(g_base + target);
+    for (int i = 0; i < n; i++) {
+        intptr_t d = (intptr_t)t - (intptr_t)(g_base + off[i]);
+        SetCodeWord(off[i], 0x94000000u | ((uint32_t)(d >> 2) & 0x03FFFFFFu));
+    }
+    LOGI("OK %s", name);
+    g_ok++;
+    return true;
+}
+
+// --- jalur partikel
+static void (*o_EfAdd)(void*, void*, void*, float, void*, float, float, float, uint8_t);
+static void h_EfAdd(void* s, void* p, void* v, float t, void* m, float rot, float br, float brMul, uint8_t loc) {
+    if (!g_efQuiet) o_EfAdd(s, p, v, t, m, rot, br, brMul, loc);
+}
+static void h_EfAddSome(void* s, void* p, void* v, float t, void* m, float rot, float br, float brMul, uint8_t loc) {
+    if (EfSome()) o_EfAdd(s, p, v, t, m, rot, br, brMul, loc);
+}
+static void h_EfAddTick(void* s, void* p, void* v, float t, void* m, float rot, float br, float brMul, uint8_t loc) {
+    if (g_fpTick) o_EfAdd(s, p, v, t, m, rot, br, brMul, loc);
+}
+static void (*o_EfSparks)(void*, void*, void*, float, int, EfV3, uint8_t, float, float);
+static void h_EfSparks(void* fx, void* p, void* d, float f, int n, EfV3 v, uint8_t a, float b, float c) {
+    if (!g_efQuiet) o_EfSparks(fx, p, d, f, n, v, a, b, c);
+}
+static void h_EfSparksSome(void* fx, void* p, void* d, float f, int n, EfV3 v, uint8_t a, float b, float c) {
+    if (EfSome()) o_EfSparks(fx, p, d, f, n, v, a, b, c);
+}
+static void (*o_EfBlood)(void*, void*, void*, int, float);
+static void h_EfBlood(void* fx, void* p, void* d, int n, float b) { if (!g_efQuiet) o_EfBlood(fx, p, d, n, b); }
+
+// --- fungsi yang isinya hanya efek
+#define EF_ONLY(id, params, args) \
+    static void (*o_##id) params; \
+    static void h_##id params { \
+        if (!g_fpTick) return; \
+        EfKeep e_ = EfIn(g_fp[V_TS30].f); \
+        o_##id args; \
+        EfOut(e_); \
+    }
+EF_ONLY(EfExhaust, (void* v), (v))
+EF_ONLY(EfCarRain, (void* v), (v))
+EF_ONLY(EfSplash, (void* b, void* ph, EfV3 p, EfV3 q, EfV3 n, uint8_t ped), (b, ph, p, q, n, ped))
+EF_ONLY(EfSwim, (void* t, void* ped), (t, ped))
+EF_ONLY(EfRain, (void), ())
+EF_ONLY(EfRainSnd, (void* a, void* p), (a, p))
+EF_ONLY(EfBurn, (void* o), (o))
+EF_ONLY(EfStreamCars, (void), ())
+EF_ONLY(EfStreamAlways, (const float* p), (p))
+EF_ONLY(EfStreamZone, (const float* p), (p))
+// Kapal: gaya dorong air yang dipakai sudah dikali lama frame, jadi di FPS tinggi terlalu kecil dan cipratannya hilang.
+static void (*o_EfBoat)(void*, float);
+static void h_EfBoat(void* v, float force) {
+    if (!g_fpTick) return;
+    const float k = g_fp[V_K].f;
+    EfKeep e = EfIn(g_fp[V_TS30].f);
+    o_EfBoat(v, k > 0.9f ? force : force / k);
+    EfOut(e);
+}
+static uint8_t* g_efHarvest; // CStreaming::m_bStreamHarvesterModelsThisFrame
+static void (*o_EfHarvest)(void*);
+static void h_EfHarvest(void* v) {
+    if (!g_fpTick) { *g_efHarvest = 1; return; }
+    EfKeep e = EfIn(g_fp[V_TS30].f);
+    o_EfHarvest(v);
+    EfOut(e);
+}
+
+// --- fungsi yang juga mengurus hal lain (bekas ban, kotoran, pose ped)
+static uint32_t (*o_EfWheel)(void*, int, uint32_t, float, float, void*, void*, float, int, uint32_t, void*, uint32_t);
+static uint32_t h_EfWheel(void* v, int st, uint32_t dmg, float sus, float spd, void* cp, void* pos, float out, int idx, uint32_t skid,
+                          void* blood, uint32_t opt) {
+    const bool was = g_efQuiet;
+    EfKeep e = EfIn(g_fpTick ? g_fp[V_TS30].f : 0); // 0: kotoran bodi hanya bertambah di frame g_fpTick
+    g_efQuiet = !g_fpTick;
+    uint32_t r = o_EfWheel(v, st, dmg, sus, spd, cp, pos, out, idx, skid, blood, opt);
+    g_efQuiet = was;
+    EfOut(e);
+    return r;
+}
+static void (*o_EfPed)(char*); // disambung lewat hook J1 (awal fungsinya sudah dipakai)
+static void h_EfPed(char* ped) {
+    const bool was = g_efQuiet;
+    EfKeep e = EfIn(*g_timeStep);
+    g_efQuiet = !g_fpTick;
+    o_EfPed(ped);
+    g_efQuiet = was;
+    EfOut(e);
+}
+
+// --- ledakan: semburan bahan bakar
+static void* (*o_EfFuel)(void*, char*, void*, void*, uint8_t);
+static void* h_EfFuel(void* m, char* name, void* pos, void* mat, uint8_t b) { return EfSome() ? o_EfFuel(m, name, pos, mat, b) : NULL; }
+
+// --- kedipan: angka acak baru 30 kali per detik, di antaranya dipakai angka yang sama
+static int EfHold(int* keep, int* have, int i) {
+    if (g_fpTick || i >= *have) { keep[i] = rand(); if (i >= *have) *have = i + 1; }
+    return keep[i];
+}
+static int EfFlare(void) {
+    static int keep[16], have, n;
+    static uint32_t frame;
+    if (frame != *g_frameCounter) { frame = *g_frameCounter; n = 0; }
+    return EfHold(keep, &have, n++ & 15);
+}
+static int EfSunGlare(void) { static int keep[1], have; return EfHold(keep, &have, 0); }
+
+// --- bumper & kap longgar: tiap frame ikut terdorong oleh (kecepatan putar x titik berat). Sebanding jumlah frame, jadi dikali k.
+static EfV3 (*o_EfSpeed)(char*, EfV3);
+static EfV3 h_EfSpeed(char* v, EfV3 off) {
+    EfV3 r = o_EfSpeed(v, off);
+    const float k = g_fp[V_K].f;
+    if (k > 0.9f) return r;
+    const EfV3 zero = {0, 0, 0}, m = o_EfSpeed(v, zero);
+    const float *a = (const float*)(v + 0x68), *b = (const float*)(v + 0x80); // gerak & gerak akibat gesekan
+    r.x -= (1 - k) * (m.x - a[0] - b[0]);
+    r.y -= (1 - k) * (m.y - a[1] - b[1]);
+    r.z -= (1 - k) * (m.z - a[2] - b[2]);
+    return r;
+}
+
+#define EF_SUB1 {0x18000011, 0x4B110108}, {V_TICK, -1} // ldr w17, V_TICK ; sub w8, w8, w17
+#define EF_CAM(rn) {0x18000011, 0x4B11000A | ((rn) << 5)}, {V_TICK, -1} // sub w10, wRn, w17
+static const FpSite kEfSites[] = {
+    {0x6715C8, 0x39400108, 1, {0x18000008}, {V_FCT}},
+    {0x6FF4B4, 0xBD400100, 1, {0x1C000000}, {V_TS30}},
+    {0x598D64, 0x51000508, 2, EF_SUB1},
+    {0x598D6C, 0x394002C8, 1, {0x18000008}, {V_FCT}},
+    {0x673B9C, 0x51000508, 2, EF_SUB1}, {0x675978, 0x51000508, 2, EF_SUB1}, {0x6787C0, 0x51000508, 2, EF_SUB1},
+    {0x682648, 0x51000508, 2, EF_SUB1}, {0x684D58, 0x51000508, 2, EF_SUB1}, {0x685894, 0x51000508, 2, EF_SUB1},
+    {0x67E4D4, 0x51000508, 2, EF_SUB1}, {0x688154, 0x51000508, 2, EF_SUB1},
+    {0x401564, 0xBD400120, 1, {0x1C000000}, {V_TS30}},
+    {0x420BB8, 0xBD400120, 1, {0x1C000000}, {V_TS30}},
+    {0x420C94, 0xBD400120, 1, {0x1C000000}, {V_TS30}},
+    {0x400074, 0xBD4BB180, 1, {0x1C000000}, {V_50K}},
+    {0x4033A0, 0xBD007120, 3, {0x1C000001, 0x1E212800, 0xBD007120}, {V_GRAV, -1, -1}},
+    {0x4B1C58, 0x1100050A, 2, {0x18000011, 0x0B11010A}, {V_TICK, -1}},
+    {0x4ADCD0, 0x5100052A, 2, EF_CAM(9)}, {0x4AE1B8, 0x5100052A, 2, EF_CAM(9)}, {0x4AE70C, 0x5100052A, 2, EF_CAM(9)},
+    {0x4AEBC0, 0x5100052A, 2, EF_CAM(9)}, {0x4AEF44, 0x5100052A, 2, EF_CAM(9)}, {0x4ACAAC, 0x5100050A, 2, EF_CAM(8)},
+};
+static const struct { const char* name; int from, n; } kEfGroups[] = {
+    {"HF35 heli & pesawat terbakar: asap", 0, 1},
+    {"HF36 roket: panjang jejak", 1, 1},
+    {"HF40 ceceran darah", 2, 2},
+    {"HF41 lama klakson AI", 4, 8},
+    {"HF42 putaran benda & mobil dari misi, bola biliar", 12, 4},
+    {"HF43 parasut turun terlalu pelan", 16, 1},
+    {"HF44 kamera idle & sinematik cepat menyerah", 17, 7},
+};
+
+static void InstallHighFx(void* h) {
+    if (!o_FpTimer) return; // tanpa HF0 nilainya tidak pernah diperbarui
+    if (!g_frameCounter) g_frameCounter = (uint32_t*)Sym(h, "_ZN6CTimer14m_FrameCounterE");
+    if (!g_frameCounter) { g_skip++; return; }
+    enum { ADD = 0x229450, RAND = 0x229460, SPARKS = 0x22AE50, FXSYS = 0x22FDB0, SPEED = 0x224DE0 };
+    if (!HookSlot("HF26 partikel per frame: jalur partikel", 0x845AD8, 0x43F3C0, (void*)h_EfAdd, (void**)&o_EfAdd) ||
+        !HookSlot("HF26 partikel per frame: jalur percikan", 0x8467D8, 0x434614, (void*)h_EfSparks, (void**)&o_EfSparks) ||
+        !HookSlot("HF26 partikel per frame: jalur darah", 0x83DD68, 0x433F8C, (void*)h_EfBlood, (void**)&o_EfBlood)) return;
+
+    HookSlot("HF27 asap knalpot", 0x840B08, 0x6AEA5C, (void*)h_EfExhaust, (void**)&o_EfExhaust);
+    HookSlot("HF28 roda: asap ban, debu, pasir, percikan", 0x83F488, 0x6AEF8C, (void*)h_EfWheel, (void**)&o_EfWheel);
+    HookSlot("HF29 cipratan kapal", 0x83F9A8, 0x6AD608, (void*)h_EfBoat, (void**)&o_EfBoat);
+    {
+        static const uint32_t splash[4] = {0xD104C3FF, 0x6D0B3BEF, 0x6D0C33ED, 0x6D0D2BEB};
+        static const uint32_t swim[4] = {0xD10303FF, 0xFD0023EA, 0x6D0523E9, 0xA9066FFC};
+        static const uint32_t rain[4] = {0xD10603FF, 0x6D0E3BEF, 0x6D0F33ED, 0x6D102BEB};
+        static const uint32_t snd[4] = {0xFC1D0FE8, 0xA9014FF4, 0xA9027BFD, 0x910083FD};
+        static const uint32_t burn[4] = {0xD10343FF, 0x6D063BEF, 0x6D0733ED, 0x6D082BEB};
+        HookHead("HF30 cipratan saat masuk & menyeberang air", 0x6922AC, splash, (void*)h_EfSplash, (void**)&o_EfSplash);
+        HookHead("HF30 cipratan renang", 0x65816C, swim, (void*)h_EfSwim, (void**)&o_EfSwim);
+        HookHead("HF31 hujan & badai pasir", 0x6F1D1C, rain, (void*)h_EfRain, (void**)&o_EfRain);
+        HookHead("HF31 suara hujan di mobil", 0x48BC1C, snd, (void*)h_EfRainSnd, (void**)&o_EfRainSnd);
+        HookHead("HF33 asap benda terbakar", 0x53DC2C, burn, (void*)h_EfBurn, (void**)&o_EfBurn);
+    }
+    HookSlot("HF31 percikan hujan di mobil", 0x8482C0, 0x6AE78C, (void*)h_EfCarRain, (void**)&o_EfCarRain);
+    if (o_PedAfterTest) { o_EfPed = o_PedAfterTest; o_PedAfterTest = h_EfPed; LOGI("OK HF32 percikan hujan & tetesan air di CJ"); g_ok++; } // lewat hook J1
+    else { LOGW("LEWATI HF32 percikan di CJ: hook J1 tidak terpasang"); g_skip++; }
+
+    {
+        // asap api pesawat (2), asap sayap rusak, pesawat semprot & akrobat, roda melayang, ekor partikel, pemadam (2), meriam air (6)
+        static const uint32_t some[] = {0x6995BC, 0x6995E8, 0x69A4E4, 0x69BD7C, 0x67A5B8, 0x43794C, 0x4D5130, 0x4D5168,
+                                        0x6EFA14, 0x6EFA3C, 0x6F0068, 0x6F0090, 0x6F00D8, 0x6F0104};
+        static const uint32_t fric[] = {0x4E1D40}, rocket[] = {0x6FF608}, fuel[] = {0x6FE1D4, 0x6FE260, 0x6FE2EC};
+        // api menjalar ke kendaraan, ke tanah, api bergabung; gas air mata; heli terbakar meledak; ledakan susulan heli; api sesudah ledakan
+        static const uint32_t chance[] = {0x4D3E3C, 0x4D4040, 0x4D4124, 0x6FF414, 0x671780, 0x6FDE74, 0x6FDF00};
+        static const uint32_t flare[] = {0x6C61B0}, glare[] = {0x6F1408}, speed[] = {0x691140, 0x6919AC};
+        EfBL("HF34 asap pesawat, meriam air, dan ekor partikel", some, 14, ADD, (void*)h_EfAddSome, NULL);
+        EfBL("HF34 percikan gesekan bodi", fric, 1, SPARKS, (void*)h_EfSparksSome, NULL);
+        if (FpSame(0x6FF4B4, 0xBD400100)) EfBL("HF36 roket: jumlah asap", rocket, 1, ADD, (void*)h_EfAddTick, NULL);
+        EfBL("HF37 ledakan mobil: semburan bahan bakar", fuel, 3, FXSYS, (void*)h_EfFuel, (void**)&o_EfFuel);
+        EfBL("HF38 api, gas air mata, dan ledakan susulan menjalar", chance, 7, RAND, (void*)EfRand, NULL);
+        EfBL("HF39 kedipan lens flare", flare, 1, RAND, (void*)EfFlare, NULL);
+        EfBL("HF39 kedipan silau matahari", glare, 1, RAND, (void*)EfSunGlare, NULL);
+        EfBL("HF45 bumper & kap longgar", speed, 2, SPEED, (void*)h_EfSpeed, (void**)&o_EfSpeed);
+    }
+    for (size_t i = 0; i < sizeof kEfGroups / sizeof *kEfGroups; i++)
+        FpGroup(kEfGroups[i].name, kEfSites + kEfGroups[i].from, kEfGroups[i].n);
+
+    g_efHarvest = (uint8_t*)Sym(h, "_ZN10CStreaming33m_bStreamHarvesterModelsThisFrameE");
+    if (g_efHarvest) PatchBL("HF46 mesin panen", 0x6762D4, 0x94000661, (void*)h_EfHarvest, (void**)&o_EfHarvest);
+    else g_skip++;
+    PatchBL("HF47 model kendaraan berganti", 0x392754, 0x940001A8, (void*)h_EfStreamCars, (void**)&o_EfStreamCars);
+    PatchBL("HF47 model kendaraan berganti: cek jumlah", 0x39273C, 0x94000170, (void*)h_EfStreamAlways, (void**)&o_EfStreamAlways);
+    PatchBL("HF47 model ped & geng berganti", 0x392760, 0x94000461, (void*)h_EfStreamZone, (void**)&o_EfStreamZone);
 }
 
 static void* Sym(void* h, const char* s) {
@@ -7147,6 +7399,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallGyro(h);
     InstallIdle(h);
     InstallHighFps(h);
+    InstallHighFx(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7156,5 +7409,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 51, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 52, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

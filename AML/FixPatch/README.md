@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.51
+# FixPatch (mod AML) v1.52
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.51 lengkap: `selesai: 365 fix terpasang, 0 dilewati`, atau 374 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `357 fix terpasang, 1 dilewati` (366 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.52 lengkap: `selesai: 397 fix terpasang, 0 dilewati`, atau 406 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `389 fix terpasang, 1 dilewati` (398 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -586,4 +586,34 @@ Tidak diikuti dari JPatch:
 - `FixHighFPSOpcode034D/E` & `FixHighFPSWaterCannons`: diganti cara lain (parameter yang digeser JPatch bukan langkahnya).
 - `FixHighFPSTimer`: hanya berlaku di atas 5.000 FPS.
 
-Belum: efek & partikel per frame (asap knalpot, asap ban, hujan, percikan), klakson AI, bagian bergerak kendaraan (garpu forklift, bak Dumper).
+Efek, partikel, dan klakson AI ada di batch 49.
+
+## Batch 49 (v1.52, FPS tinggi bagian 2: efek, partikel, api, streaming)
+
+Asap, debu, percikan, dan hujan dibuat sekali per frame, jadi di 120 FPS jumlahnya 4x lipat. Selain kelihatan terlalu tebal, tempat partikel cepat penuh dan FPS turun. Sekarang jumlah per detiknya tetap seperti di 30 FPS. **Di 30 FPS jumlahnya tidak berubah.**
+
+| | Masalah di atas 30 FPS | Asal |
+|---|---|---|
+| HF27 | Asap knalpot makin tebal | sa_modern |
+| HF28 | Asap ban, debu, pasir, lumpur, rumput, percikan pelek makin tebal | sa_modern |
+| HF29 | Cipratan kapal & Skimmer menipis lalu hilang | sa_modern |
+| HF30 | Cipratan saat berenang & menyeberang air makin tebal | sa_modern |
+| HF31 | Hujan & badai pasir makin tebal, suara hujan di mobil memenuhi saluran suara | sa_modern |
+| HF32 | Percikan hujan, tetesan air, dan semburan darah di ped makin tebal | sa_modern |
+| HF33 | Asap benda terbakar makin tebal | sa_modern |
+| HF34 | Asap pesawat (rusak, terbakar, semprot, akrobat), roda melayang, meriam air, ekor partikel, percikan gesekan bodi | sa_modern, meriam air sendiri |
+| HF35 | Asap heli & pesawat yang terbakar | sa_modern |
+| HF36 | Jejak asap roket | sa_modern |
+| HF37 | Semburan bahan bakar saat mobil meledak | sa_modern |
+| HF38 | Api menjalar, gas air mata, dan ledakan susulan terjadi lebih sering | sendiri |
+| HF39 | Lens flare & silau matahari berkedip terlalu cepat | sa_modern |
+| HF40 | Ceceran darah ped terluka terlalu rapat & berhenti lebih cepat | sendiri |
+| HF41 | Klakson AI lebih pendek | sendiri |
+| HF42 | Putaran bola biliar, benda, dan mobil yang diatur misi | sa_modern |
+| HF43 | Parasut turun terlalu pelan | sa_modern |
+| HF44 | Kamera idle & kamera sinematik cepat berpindah karena terhalang sebentar | sa_modern |
+| HF45 | Bumper & kap longgar berayun berlebihan | sa_modern |
+| HF46 | Mesin panen: hitungan potongan & darah | sendiri |
+| HF47 | Model ped & mobil di jalan berganti terlalu sering (banyak baca penyimpanan) | sa_modern |
+
+Belum/tidak diambil: bagian bergerak kendaraan (forklift, Dumper) hanya lebih lambat 4% di 60-120 FPS, motor diam bergoyang baru muncul di atas 200 FPS, rak bola biliar sudah berbeda sejak 30 FPS.
