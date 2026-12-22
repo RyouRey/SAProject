@@ -25,8 +25,10 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <time.h>
 
-#define FIXPATCH_VERSION "1.37"
+#define FIXPATCH_VERSION "1.38"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -4114,6 +4116,129 @@ static void h_GroundGetValue(void* self, float cur, float mult, float dt, float 
     if (d[4] < lim && d[4] > -lim) d[4] = 0.0f;
 }
 
+
+// --- B5 SaveCameraPhotos: foto dari kamera di game disimpan sebagai JPEG ke galeri (Pictures/GTA San Andreas,
+// cadangan Android/media/<paket>/Photos). Sama seperti JPatch: saat CWeapon::ms_bTakePhoto menyala, layar dibaca
+// sesudah CPostEffects::MobileRender (tanpa kilatan foto), lalu di thread lain dibalik, dikompres dengan
+// JPegCompressScreen milik game (RsGrabScreen di thread itu mengembalikan gambar tadi), lalu ditulis ke file.
+static uint8_t* g_takePhoto;
+static bool g_photoBusy;
+static void (*o_MobileRender)(void);
+static void* (*o_GrabScreen)(void*);
+static void (*g_FlushAltRT)(void);
+static int (*g_ScrW)(void), (*g_ScrH)(void);
+static void** g_rtSelected;
+static void* (*g_ImgCreate)(int, int, int);
+static void* (*g_ImgAlloc)(void*);
+static void (*g_ImgDestroy)(void*);
+static void (*g_ReadPixels)(int, int, int, int, unsigned, unsigned, void*);
+static void (*g_JpegCompress)(void*, void*);
+static __thread void* t_grabImg;
+static void* h_GrabScreen(void* cam) {
+    void* i = t_grabImg;
+    if (i) { t_grabImg = NULL; return i; }
+    return o_GrabScreen(cam);
+}
+typedef struct {
+    uint8_t* next; size_t free;
+    void (*init)(void*); int (*empty)(void*); void (*term)(void*);
+    uint8_t* buf; size_t cap, len;
+} FpJDest;
+static FpJDest* JDest(void* ci) { return *(FpJDest**)((uint8_t*)ci + 0x28); }
+static void JInit(void* ci) {
+    FpJDest* d = JDest(ci);
+    d->cap = 1 << 20; d->buf = (uint8_t*)malloc(d->cap); d->len = 0;
+    d->next = d->buf; d->free = d->buf ? d->cap : 0;
+}
+static int JEmpty(void* ci) {
+    FpJDest* d = JDest(ci);
+    uint8_t* nb = (uint8_t*)realloc(d->buf, d->cap * 2);
+    if (!nb) { d->next = d->buf; d->free = d->cap; d->len = 0; return 1; }  // buang, hasil jadi kosong
+    d->len = d->cap; d->buf = nb; d->cap *= 2;
+    d->next = nb + d->len; d->free = d->cap - d->len;
+    return 1;
+}
+static void JTerm(void* ci) { FpJDest* d = JDest(ci); d->len = d->cap - d->free; }
+static bool SavePhoto(const char* dir, const char* name, const uint8_t* p, size_t n, char* out, size_t on) {
+    char tmp[400];
+    snprintf(tmp, sizeof tmp, "%s", dir);
+    for (char* s = tmp + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(tmp, 0777); *s = '/'; }
+    mkdir(tmp, 0777);
+    snprintf(out, on, "%s/%s", dir, name);
+    FILE* f = fopen(out, "wb");
+    if (!f) return false;
+    bool ok = fwrite(p, 1, n, f) == n;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) unlink(out);
+    return ok;
+}
+static void* PhotoThread(void* arg) {
+    uint8_t* img = (uint8_t*)arg;
+    int h = *(int*)(img + 8), st = *(int*)(img + 0x10);
+    uint8_t* px = *(uint8_t**)(img + 0x18);
+    uint8_t* row = (uint8_t*)malloc(st);
+    if (row) {
+        for (int y = 0; y < h / 2; y++) {
+            uint8_t *a = px + (size_t)y * st, *b = px + (size_t)(h - 1 - y) * st;
+            memcpy(row, a, st); memcpy(a, b, st); memcpy(b, row, st);
+        }
+        free(row);
+    }
+    FpJDest d = {0};
+    d.init = JInit; d.empty = JEmpty; d.term = JTerm;
+    t_grabImg = img;
+    g_JpegCompress(NULL, &d);   // gambar dihapus sendiri oleh JPegCompressScreen
+    t_grabImg = NULL;
+    if (d.buf && d.len) {
+        char name[64], path[480], pkg[128] = {0}, alt[300];
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        strftime(name, sizeof name, "GTASA_%Y%m%d_%H%M%S.jpg", &tm);
+        int user = (int)(getuid() / 100000);
+        char pics[200];
+        snprintf(pics, sizeof pics, "/storage/emulated/%d/Pictures/GTA San Andreas", user);
+        if (SavePhoto(pics, name, d.buf, d.len, path, sizeof path)) LOGI("B5 foto disimpan: %s", path);
+        else {
+            FILE* f = fopen("/proc/self/cmdline", "r");
+            if (f) { fread(pkg, 1, sizeof pkg - 1, f); fclose(f); }
+            char* c = strchr(pkg, ':');
+            if (c) *c = 0;
+            snprintf(alt, sizeof alt, "/storage/emulated/%d/Android/media/%s/Photos", user, pkg);
+            if (SavePhoto(alt, name, d.buf, d.len, path, sizeof path)) LOGI("B5 foto disimpan: %s", path);
+            else LOGW("B5 foto gagal disimpan (errno %d)", errno);
+        }
+    } else LOGW("B5 foto gagal dikompres");
+    free(d.buf);
+    return NULL;
+}
+static void h_MobileRender(void) {
+    if (!*g_takePhoto || g_photoBusy) { g_photoBusy = *g_takePhoto != 0; o_MobileRender(); return; }
+    g_photoBusy = true;
+    *g_takePhoto = 0;
+    o_MobileRender();
+    *g_takePhoto = 1;
+    g_FlushAltRT();
+    int w = g_ScrW(), h = g_ScrH();
+    if (g_rtSelected && *g_rtSelected) {
+        uint8_t* rt = *(uint8_t**)*g_rtSelected;
+        if (rt) { w = *(int*)(rt + 8); h = *(int*)(rt + 0xC); }
+    }
+    if ((unsigned)(w - 1) >= 8192u || (unsigned)(h - 1) >= 8192u) return;
+    uint8_t* img = (uint8_t*)g_ImgCreate(w, h, 32);
+    if (!img) return;
+    g_ImgAlloc(img);
+    void* px = *(void**)(img + 0x18);
+    if (!px || *(int*)(img + 0x10) != w * 4) { g_ImgDestroy(img); return; }
+    g_ReadPixels(0, 0, w, h, 0x1908 /*GL_RGBA*/, 0x1401 /*GL_UNSIGNED_BYTE*/, px);
+    pthread_t t;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&t, &at, PhotoThread, img) != 0) { g_ImgDestroy(img); LOGW("B5 thread foto gagal dibuat"); }
+    pthread_attr_destroy(&at);
+}
+
 static void InstallJPatchBatch13(void* h) {
     {   // B1
         bool ok = PatchBL("B1 blur baling-baling heli (diam 1)", 0x6954E8, 0x97EE44AE, (void*)fp_rb_static, (void**)&o_AtomicAlpha);
@@ -4154,6 +4279,22 @@ static void InstallJPatchBatch13(void* h) {
         g_fxTimeStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
         if (g_ProcVertLine && g_FxGetVal && g_V3dLen && g_fxTimeStep)
             HookSlot("B4 partikel memantul dari tanah", 0x82C6C0, 0x43B5AC, (void*)h_GroundGetValue, (void**)&o_GroundGetValue);
+        else g_skip++;
+    }
+    {   // B5
+        g_takePhoto = (uint8_t*)Sym(h, "_ZN7CWeapon13ms_bTakePhotoE");
+        g_FlushAltRT = (void (*)(void))Sym(h, "_Z24emu_FlushAltRenderTargetv");
+        g_ScrW = (int (*)(void))Sym(h, "_Z17OS_ScreenGetWidthv");
+        g_ScrH = (int (*)(void))Sym(h, "_Z18OS_ScreenGetHeightv");
+        g_rtSelected = (void**)Sym(h, "_ZN14RQRenderTarget8selectedE");
+        g_ImgCreate = (void* (*)(int, int, int))Sym(h, "_Z13RwImageCreateiii");
+        g_ImgAlloc = (void* (*)(void*))Sym(h, "_Z21RwImageAllocatePixelsP7RwImage");
+        g_ImgDestroy = (void (*)(void*))Sym(h, "_Z14RwImageDestroyP7RwImage");
+        g_ReadPixels = (void (*)(int, int, int, int, unsigned, unsigned, void*))Sym(h, "_Z16emu_glReadPixelsiiiijjPv");
+        g_JpegCompress = (void (*)(void*, void*))Sym(h, "_Z18JPegCompressScreenP8RwCameraR20jpeg_destination_mgr");
+        if (g_takePhoto && g_FlushAltRT && g_ScrW && g_ScrH && g_ImgCreate && g_ImgAlloc && g_ImgDestroy && g_ReadPixels && g_JpegCompress &&
+            HookSlot("B5 simpan foto kamera: gambar", 0x847968, 0x5D55C8, (void*)h_GrabScreen, (void**)&o_GrabScreen))
+            HookSlot("B5 simpan foto kamera", 0x842CF0, 0x6DA2B8, (void*)h_MobileRender, (void**)&o_MobileRender);
         else g_skip++;
     }
 }
@@ -4729,5 +4870,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 37, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 38, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

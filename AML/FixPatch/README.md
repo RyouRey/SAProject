@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.37
+# FixPatch (mod AML) v1.38
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.37 lengkap: `selesai: 259 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `251 fix terpasang, 1 dilewati` (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.38 lengkap: `selesai: 261 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `253 fix terpasang, 1 dilewati` (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -384,3 +384,4 @@ Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
 | B2 | serpihan objek pecah tidak terang sendiri di malam hari (`FixBreakableGibsNightColours`) | hook awal `BreakObject_c::Init`: warna material dikali rasio malam/siang (atau cahaya objek) sesuai `m_fDNBalanceParam`, lalu dikembalikan |
 | B3 | penanda rumah misi pencurian muncul (`FixBurglaryHouseMarkers`) | `EnableBurglaryHouses` & `AddOne` di-hook: pintu "VGHSS1 " / "LAHSS1" yang tidak tersambung disambung ke "VGHSS1" / "LAHSS6" |
 | B4 | partikel memantul dari tanah (`ParticlesJumpOffGround`) | `FxInfoGroundCollide_c::GetValue` (vtable) ditulis ulang: syarat pantul mobile tidak pernah terpenuhi |
+| B5 | foto kamera di game tersimpan (`SaveCameraPhotos`, v1.38) | `MobileRender` & `RsGrabScreen` (GOT) di-hook: layar dibaca tanpa kilatan, dikompres `JPegCompressScreen` milik game di thread lain, disimpan ke `Pictures/GTA San Andreas/GTASA_tanggal_jam.jpg` (cadangan `Android/media/<paket>/Photos`). Lokasi file tercatat di FixPatch.log |
