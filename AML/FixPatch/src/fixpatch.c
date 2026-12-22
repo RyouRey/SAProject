@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.21"
+#define FIXPATCH_VERSION "1.22"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1908,6 +1908,30 @@ static void h_RenderWeaponPedsForPC(void) {
     }
 }
 
+
+// S1: RLEDecompress tidak menulis melewati buffer tujuan (crash saat memuat texture RLE).
+static void h_RLEDecompress(uint8_t* dst, uint32_t dstSize, const uint8_t* src, uint32_t elem, uint32_t marker) {
+    if (!dst || !src || !elem) return;
+    uint8_t* end = dst + dstSize;
+    while (dst < end) {
+        if (src[0] == (uint8_t)marker) {
+            uint32_t n = src[1];
+            for (uint32_t i = 0; i < n && dst < end; i++) {
+                size_t c = (size_t)(end - dst) < elem ? (size_t)(end - dst) : elem;
+                memcpy(dst, src + 2, c);
+                dst += c;
+            }
+            src += elem + 2;
+        } else {
+            size_t c = (size_t)(end - dst) < elem ? (size_t)(end - dst) : elem;
+            memcpy(dst, src, c);
+            dst += c;
+            src += elem;
+        }
+    }
+}
+static void* o_RLEDecompress;
+
 // ---------------------------------------------------------------- pemasangan
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
@@ -2442,6 +2466,17 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         PatchWords("V22 bayangan senjata ped lain", w, 1);
     }
 
+    // --- Batch 23 (dari daftar JPatch: stabilitas & fitur)
+    HookSlot("S1 RLEDecompress tidak meluap (crash texture)", 0x840708, 0x283030, (void*)h_RLEDecompress, &o_RLEDecompress);
+    {   // F1 sprint di semua permukaan
+        static const Word w[] = {{0x501C74, 0x531C7100, 0x2A1F03E0}}; // ubfx w0 -> mov w0, wzr
+        PatchWords("F1 sprint di semua permukaan", w, 1);
+    }
+    {   // F2 tanpa layar "Please rate the game"
+        static const Word w[] = {{0x357B20, 0x370006E0, 0x14000037}}; // tbnz -> b (lewati nag)
+        PatchWords("F2 tanpa layar minta rating", w, 1);
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -2450,5 +2485,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 21, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 22, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
