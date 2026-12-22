@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.54
+# FixPatch (mod AML) v1.55
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.54 lengkap: `selesai: 409 fix terpasang, 0 dilewati`, atau 418 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `401 fix terpasang, 1 dilewati` (410 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.55 lengkap: `selesai: 411 fix terpasang, 0 dilewati`, atau 420 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `403 fix terpasang, 1 dilewati` (412 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -492,7 +492,7 @@ Nama fungsi yang disandikan di JPatch dibaca dengan menjalankan `OnModLoad`-nya 
 
 `HookSlot` tidak lagi mengunci halaman yang memuat `.data` (penting juga untuk HP dengan halaman 16 KB).
 
-Tidak dipasang: `RoadsignFontHQ` (tekstur font bawaan cuma 32x512, baru berguna kalau teksturnya diganti), `PCBoatsSteering` (mengubah rasa kemudi perahu), `AllowGangWarsWantedLvl` (bintang tetap naik saat gang war, jadi lebih sulit).
+Tidak dipasang: `RoadsignFontHQ` (tekstur font bawaan cuma 32x512, baru berguna kalau teksturnya diganti), `PCBoatsSteering` (menyusul di batch 52), `AllowGangWarsWantedLvl` (bintang tetap naik saat gang war, jadi lebih sulit).
 
 ## Batch 44 (v1.47, kaki ped mengikuti permukaan dari JPatch)
 
@@ -653,3 +653,12 @@ Diatur dari menu: Options > Game > **Traffic**. Di game asli Heavy sama persis d
 | PM4 | pilihan Very Heavy | setelan Traffic diberi nilai keempat |
 
 Kepadatan yang diatur misi, cutscene, dan zona sepi tetap berlaku. Jumlah di interior tidak berubah. Lima menit pertama main, log berisi `PM ... 1 menit` (jumlah nyata di jalan).
+
+## Batch 52 (v1.55, kemudi perahu ala PC)
+
+| | Bagian | Cara | Asal |
+|---|---|---|---|
+| PB1 | belok sedikit terasa halus, belok penuh tetap sama | sudut kemudi = posisi kemudi dikuadratkan (50% jadi 25%, 100% tetap 100%), seperti PC | JPatch (`PCBoatsSteering`) |
+| PB2 | rem & mundur perahu tidak pernah aktif di atas sekitar 61 FPS (kesalahan HF5 di v1.51-v1.54) | pedal tidak dilepas selama tombol ditekan lebih dari setengah | sa_modern |
+
+Berlaku untuk semua perahu yang dikemudikan pemain. Skimmer memakai kemudi pesawat, jadi tidak berubah.

@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.54"
+#define FIXPATCH_VERSION "1.55"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -7118,6 +7118,20 @@ static void InstallTraffic(void* h) {
     } else { LOGW("LEWATI PM4 pilihan Very Heavy: hook teks giroskop tidak terpasang"); g_skip++; }
 }
 
+// ================================================================ Batch 52 (v1.55): kemudi perahu ala PC dari JPatch (RusJJ)
+// PC: sudut kemudi = fSteer kuadrat (tandanya tetap), jadi belokan kecil halus dan belokan penuh sama. Di mobile lurus.
+// JPatch lewat GetNewSteeringAmt (kembalikan selisihnya), membuang penyimpanan fSteer, lalu membatasinya sesudah fungsi selesai.
+// Di sini cukup di titik penyimpanannya: fSteer disimpan apa adanya, sudutnya memakai kuadratnya.
+static const FpSite kBoatSteer[] = {{0x68DC08, 0xBD073260, 3, {0xBD073260, 0x1E20C002, 0x1E220800}, {-1, -1, -1}}};
+// Perbaikan HF5: pedal rem perahu di bawah 0,05 dilepas lagi oleh game. Langkah pertamanya 0,1 di 30 FPS, tapi di atas sekitar 61 FPS
+// lebih kecil dari 0,05, jadi rem & mundur tidak pernah aktif. Selama tombol ditekan lebih dari setengah, pedal tidak dilepas.
+static const FpSite kBoatBrake[] = {{0x68DB50, 0xBD4B9501, 7, {0x1C000003, 0x1F030043, 0x1E2C1001, 0x1E212060, 0xBD4B9501, 0x1E2703E3, 0x1E21AC61}, {V_D90, -1, -1, -1, -1, -1, -1}}};
+static void InstallBoat(void) {
+    FpGroup("PB1 kemudi perahu ala PC", kBoatSteer, 1);
+    if (FpSame(0x68DB08, 0xBD451521)) { LOGW("LEWATI PB2 rem perahu: HF5 tidak terpasang"); g_skip++; return; }
+    FpGroup("PB2 rem & mundur perahu di atas 61 FPS", kBoatBrake, 1);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7705,6 +7719,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallHighFx(h);
     InstallRender(h);
     InstallTraffic(h);
+    InstallBoat();
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7714,5 +7729,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 54, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 55, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
