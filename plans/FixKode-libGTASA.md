@@ -95,7 +95,7 @@ Urutan yang disarankan: **crash → frame-rate → gameplay/AI → sisanya**. Cr
 
 ## 7. Kredit & sumber
 
-credit: RusJJ (JPatch — daftar bug & fitur dipakai sebagai acuan; JPatch berlisensi proprietary freeware, jadi kodenya tidak disalin dan fix di FixPatch ditulis ulang sendiri dari libGTASA 2.10. Unduh JPatch hanya dari tautan resminya)
+credit: RusJJ (JPatch — batch 23 FixPatch v1.22 memakai titik patch dan mekanisme yang sama dengan JPatch, dibaca dari log AMLSpy dan disassembly libJPatch64.so; kode ditulis ulang, tidak disalin. JPatch berlisensi proprietary freeware; dipakai untuk keperluan pribadi dengan izin. Unduh JPatch hanya dari tautan resminya)
 
 Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML)
 

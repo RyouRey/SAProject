@@ -1,7 +1,7 @@
-# FixPatch (mod AML) v1.17
+# FixPatch (mod AML) v1.22
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
-Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
+Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
 `plans/FixKode-libGTASA.md`.
 
 ## Pasang
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.25 lengkap: `selesai: 98 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.22 lengkap: `selesai: 106 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -173,31 +173,25 @@ Dicek tapi tidak perlu di Android: crosshair kamera foto geng saat bawa sniper (
 | V21 | Senjata yang dipegang tidak terlihat lewat jendela mobil; cahaya ped pemegang senjata "bocor" ke objek lain | senjata digambar langsung bersama ped (di bawah cahayanya); lintasan akhir hanya menggambar kilatan moncong lalu melepas cahaya ped |
 | V22 | Hanya pemain yang bayangannya membawa senjata/jetpack | bayangan real-time semua ped ikut menggambar senjata & jetpack (tetap hanya di setelan bayangan High) |
 
-## Fix batch 23 (v1.22, dari daftar JPatch)
+## Fix batch 23 (v1.22, dari JPatch)
+Titik patch dan cara patch disamakan dengan JPatch karya RusJJ (dibaca dari log AMLSpy dan disassembly
+libJPatch64.so), kodenya ditulis ulang. Nama di kurung = key config JPatch. Jangan dipasang bersama JPatch
+untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
+
 | Kode | Masalah / fitur | Perbaikan |
 |---|---|---|
-| S1 | Crash saat memuat texture RLE (RLEDecompress menulis melewati buffer) | dekompresi dibatasi ukuran buffer tujuan |
-| F1 | CJ tidak bisa sprint di permukaan tertentu | sprint diizinkan di semua permukaan (fitur JPatch) |
-| F2 | Layar "Please rate the game" muncul | layar minta rating dilewati (fitur JPatch) |
-
-## Fix batch 24 (v1.23, dari daftar JPatch)
-| Kode | Masalah / fitur | Perbaikan |
-|---|---|---|
-| W1 | Masuk motor dari depan membuat CJ amblas ke motor | tinggi posisi CJ = tinggi jok dikurangi offset animasi (seperti saat berbaris) |
-| W2 | Tidak bisa jongkok/terbang jetpack saat HP antara 0 dan 1 | batas 1.0 diganti 0.0 (v1.25: disamakan dengan JPatch) |
-| W4 | Bayangan ped hilang di air | cek "di dalam air" dibuang sehingga bayangan real-time tetap dipakai (v1.25: disamakan dengan JPatch) |
-| W5 | Objek hilang di belakang kaca kendaraan | kaca kendaraan digambar tanpa menulis depth |
-| F3 | CJ tidak bisa lompat keluar mobil yang terlalu cepat | batas atas kecepatan lompat keluar dihapus (fitur JPatch) |
-| F4 | Lampu taksi tidak menyala | lampu taksi menyala (fitur JPatch) |
-| F5 | Kereta & kapal tanpa bayangan | kereta dan kapal memakai bayangan kendaraan (fitur JPatch) |
-
-Kredit dan sumber: lihat `plans/FixKode-libGTASA.md` bagian 7.
-
-## Fix batch 25 (v1.24, fitur)
-| Kode | Fitur | Cara kerja |
-|---|---|---|
-| F6 | Kamera jalan kaki ala PC | kamera tidak lagi berputar sendiri ke belakang CJ saat berjalan; arah kamera hanya berubah lewat geser layar (tombol kamera-ke-belakang tetap bekerja) |
-| F7 | Bayangan cahaya lampu statis ala PC | lampu 2dfx yang punya tekstur bayangan (tiang lampu, lampu jalan) menyinari tanah di bawahnya saat menyala; lampu berkedip dilewati |
+| S1 | Crash saat memuat tekstur RLE (`RLEDecompressCrashFix`) | buffer tekstur di `LoadFullTexture` dialokasikan 0x20 byte lebih besar, bukan dikurangi 4 |
+| F1 | Tidak bisa sprint di permukaan tertentu (`SprintOnAnySurface`) | `CantSprintOn` dialihkan ke fungsi yang selalu false |
+| F2 | Layar "rate the game" (`RemoveAskingToRate`) | pemanggilan `Menu_ShowNag` di opcode skrip dilompati |
+| W1 | CJ amblas saat naik motor dari depan (`BikeFrontEnteringFix`) | posisi z anim dikurangi, bukan ditambah |
+| W2 | Tidak bisa jongkok / pakai jetpack di HP 1 (`AllowCrouchWith1HP`, `AllowJetpackWith1HP`) | syarat `HP >= 1.0` menjadi `HP > 0` |
+| W4 | Bayangan ped hilang di air (`FixShadowInWater`) | cek `bIsInWater` dibuang |
+| W5 | Objek hilang di belakang kaca kendaraan (`FixVehicleAlphaDepth`) | mesh kendaraan transparan dari pipeline mobil digambar tanpa menulis z-buffer |
+| F3 | Harus menunggu kendaraan berhenti berputar untuk keluar (`ImmediatelyLeaveTheCar`) | `CanPedStepOutCar` tanpa syarat kecepatan putar |
+| F4 | Lampu taksi tidak pernah menyala (`TaxiLights`) | setelah render, lampu taksi/cabbie menyala bila mesin hidup, ada sopir, tanpa penumpang |
+| F5 | Kereta, kapal, heli, pesawat tidak punya / beda bayangan (`FixVehicleShadows`) | semua tipe lewat jalur bayangan mobil; kereta & kapal menyimpan bayangan di PreRender |
+| F6 | Kamera langsung kembali ke belakang CJ / kendaraan (`PCCamera`) | 1 detik setelah kamera digeser, kode auto-follow di FollowPed/FollowCar dimatikan, lalu dipasang lagi; stik tidak menarik kamera saat masuk kendaraan |
+| F7 | Lampu jalan/tiang tidak memberi bayangan cahaya di tanah (`BackPolesLightShadow`, `BuffDistForLightShadows`) | AddLight di `ProcessLightsForEntity` menerima flag nyala, lalu bayangan statis dari data 2dEffect disimpan (jarak 120); jarak bayangan lampu lalu lintas & api 40 menjadi 120 |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

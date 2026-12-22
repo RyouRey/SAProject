@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.25"
+#define FIXPATCH_VERSION "1.22"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1659,20 +1659,6 @@ __asm__(
     "1:\n"
     "  adrp x16, fp_wn_retgt\n"
     "  ldr x16, [x16, :lo12:fp_wn_retgt]\n"
-    "  br x16\n"
-    "\n"
-    ".p2align 2\n"
-    ".hidden fp_cam_stub\n"
-    ".globl fp_cam_stub\n"
-    "fp_cam_stub:\n"
-    // CCam::Process_FollowPed_SA, cabang tanpa paksa-ke-belakang: hitung fDiffMult seperti asli, lalu swing = 0.
-    "  fsqrt s2, s2\n"
-    "  fmul s1, s1, s2\n"
-    "  fmov s2, #1.0\n"
-    "  fminnm s13, s1, s2\n"
-    "  fmov s0, wzr\n"
-    "  adrp x16, fp_cam_ret\n"
-    "  ldr x16, [x16, :lo12:fp_cam_ret]\n"
     "  br x16\n");
 
 
@@ -1922,115 +1908,310 @@ static void h_RenderWeaponPedsForPC(void) {
     }
 }
 
+// ---------------------------------------------------------------- pemasangan
+// ================================================================ Batch 23: fix & fitur dari JPatch (RusJJ)
+// Titik patch dan cara patch disamakan dengan JPatch (dibaca dari log AMLSpy dan disassembly
+// libJPatch64.so); kodenya ditulis ulang di sini. Lihat plans/FixKode-libGTASA.md bagian kredit.
 
-// S1: RLEDecompress tidak menulis melewati buffer tujuan (crash saat memuat texture RLE).
-static void h_RLEDecompress(uint8_t* dst, uint32_t dstSize, const uint8_t* src, uint32_t elem, uint32_t marker) {
-    if (!dst || !src || !elem) return;
-    uint8_t* end = dst + dstSize;
-    while (dst < end) {
-        if (src[0] == (uint8_t)marker) {
-            uint32_t n = src[1];
-            for (uint32_t i = 0; i < n && dst < end; i++) {
-                size_t c = (size_t)(end - dst) < elem ? (size_t)(end - dst) : elem;
-                memcpy(dst, src + 2, c);
-                dst += c;
+// --- trampolin di dekat libGTASA (dipakai untuk mengganti satu instruksi BL dan hook di awal fungsi)
+static uint8_t* g_tr;
+static size_t g_trUsed;
+#define TR_SIZE 0x4000
+static void* TrampAlloc(size_t n) {
+    if (!g_tr) {
+        for (int k = 1; k <= 64 && !g_tr; k++) {
+            uintptr_t hint[2] = {g_base - (uintptr_t)k * 0x200000, g_base + 0x1000000 + (uintptr_t)k * 0x200000};
+            for (int j = 0; j < 2 && !g_tr; j++) {
+                void* p = mmap((void*)hint[j], TR_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (p == MAP_FAILED) continue;
+                intptr_t d = (intptr_t)p - (intptr_t)(g_base + 0x700000);
+                if (d > -0x7000000 && d < 0x7000000) g_tr = (uint8_t*)p;
+                else munmap(p, TR_SIZE);
             }
-            src += elem + 2;
-        } else {
-            size_t c = (size_t)(end - dst) < elem ? (size_t)(end - dst) : elem;
-            memcpy(dst, src, c);
-            dst += c;
-            src += elem;
         }
+        if (!g_tr) return NULL;
     }
-}
-static void* o_RLEDecompress;
-
-
-// W5: kaca kendaraan (alpha atomics) digambar tanpa menulis depth, objek di belakangnya tidak hilang.
-static void (*o_RenderAlphaAtomics)(void);
-static void h_RenderAlphaAtomics(void) {
-    void* zw = (void*)1;
-    int ok = g_RsGet(8, &zw); // rwRENDERSTATEZWRITEENABLE
-    g_RsSet(8, (void*)0);
-    o_RenderAlphaAtomics();
-    g_RsSet(8, ok ? zw : (void*)1);
+    n = (n + 15) & ~(size_t)15;
+    if (g_trUsed + n > TR_SIZE) return NULL;
+    void* r = g_tr + g_trUsed;
+    g_trUsed += n;
+    return r;
 }
 
-// F5: kereta dan kapal punya bayangan seperti mobil.
-static void (*g_StoreVehShadow)(void*, int);
+// ldr x16, #8 ; br x16 ; .quad tujuan
+static uint32_t* TrampJump(uint32_t* t, uintptr_t to) {
+    t[0] = 0x58000050u;
+    t[1] = 0xD61F0200u;
+    t[2] = (uint32_t)to;
+    t[3] = (uint32_t)((uint64_t)to >> 32);
+    return t + 4;
+}
+
+// Ganti satu instruksi BL (cara HookBL AML). *orig = tujuan BL asli.
+static bool PatchBL(const char* name, uint32_t off, uint32_t expect, void* to, void** orig) {
+    if ((expect & 0xFC000000u) != 0x94000000u) { LOGW("LEWATI %s: bukan BL", name); g_skip++; return false; }
+    int32_t imm = (int32_t)(expect << 6) >> 6;
+    uintptr_t at = g_base + off;
+    uint32_t* t = (uint32_t*)TrampAlloc(16);
+    if (!t) { LOGW("LEWATI %s: trampolin tidak tersedia", name); g_skip++; return false; }
+    TrampJump(t, (uintptr_t)to);
+    FlushCode((uintptr_t)t, 16);
+    intptr_t d = (intptr_t)(uintptr_t)t - (intptr_t)at;
+    if (d < -0x8000000 || d >= 0x8000000) { LOGW("LEWATI %s: trampolin terlalu jauh", name); g_skip++; return false; }
+    *orig = (void*)(at + (intptr_t)imm * 4);
+    Word w[1] = {{off, expect, 0x94000000u | ((uint32_t)(d >> 2) & 0x03FFFFFFu)}};
+    return PatchWords(name, w, 1);
+}
+
+// Hook di awal fungsi (cara Hook AML): 4 instruksi asli disalin ke trampolin, lalu lompat ke fungsi+16.
+// 4 instruksi itu tidak boleh relatif PC (dicek lewat 'old').
+static bool HookHead(const char* name, uint32_t off, const uint32_t old[4], void* to, void** orig) {
+    uint32_t* t = (uint32_t*)TrampAlloc(32);
+    if (!t) { LOGW("LEWATI %s: trampolin tidak tersedia", name); g_skip++; return false; }
+    for (int i = 0; i < 4; i++) t[i] = old[i];
+    TrampJump(t + 4, g_base + off + 16);
+    FlushCode((uintptr_t)t, 32);
+    *orig = t;
+    return PatchJump(name, off, old, to);
+}
+
+// Tulis satu kata kode tanpa pengecekan (untuk kode yang dinyalakan/dimatikan saat main).
+static void SetCodeWord(uint32_t off, uint32_t v) {
+    uintptr_t a = g_base + off;
+    if (*(volatile uint32_t*)a == v) return;
+    if (!MakeWritable(a, 4)) return;
+    *(volatile uint32_t*)a = v;
+    MakeCode(a, 4);
+    FlushCode(a, 4);
+}
+
+// --- F1 SprintOnAnySurface: SurfaceInfos_c::CantSprintOn selalu false (Redirect di JPatch)
+static bool fp_CantSprintOn(void* self, uint32_t surface) { (void)self; (void)surface; return false; }
+
+// --- W5 FixVehicleAlphaDepth: mesh kendaraan transparan (dari CCustomCarEnvMapPipeline::CustomPipeRenderCB)
+// digambar tanpa menulis z, supaya objek di belakang kaca tidak hilang.
+static void (*o_DrawStored)(void*);
+static uintptr_t g_dsCaller;
+static void h_DrawStored(void* inst) {
+    uintptr_t ra = (uintptr_t)__builtin_return_address(0) & ~(uintptr_t)1;
+    uint8_t* mat = inst ? *(uint8_t**)((char*)inst + 0x48) : NULL;
+    if (ra != g_dsCaller || !mat || mat[0xB] == 0xFF) { o_DrawStored(inst); return; }
+    uintptr_t z = 0;
+    g_RsGet(8, &z); // rwRENDERSTATEZWRITEENABLE
+    if ((uint32_t)z) g_RsSet(8, (void*)0);
+    o_DrawStored(inst);
+    if ((uint32_t)z) g_RsSet(8, (void*)1);
+}
+
+// --- F3 ImmediatelyLeaveTheCar: CVehicle::CanPedStepOutCar tanpa syarat kendaraan berhenti berputar
+static bool fp_CanPedStepOutCar(char* veh, bool ignoreSpeedUpright) {
+    float upZ = (*(float**)(veh + 0x18))[10]; // matriks->at.z
+    if (upZ > 0.1f || upZ < -0.1f) {
+        if (*(int*)(veh + 0x734) == 5) return true; // kapal
+        if (ignoreSpeedUpright) return true;
+    }
+    const float* v = (const float*)(veh + 0x68); // m_vecMoveSpeed
+    if (fabsf(v[2]) > 0.05f) return false;
+    if (sqrtf(v[0] * v[0] + v[1] * v[1]) >= 0.01f) return false;
+    return true;
+}
+
+// --- F4 TaxiLights: lampu taksi menyala hanya bila mesin hidup, ada sopir, tanpa penumpang
+static void (*o_AutoRender)(void*);
+static void (*g_SetTaxiLight)(void*, bool);
+static void h_AutoRender(char* a) {
+    o_AutoRender(a);
+    uint16_t mi = *(uint16_t*)(a + 0x32);
+    if (mi != 420 && mi != 438) return; // TAXI, CABBIE
+    bool on = (a[0x568] & 0x10) && *(void**)(a + 0x5A0) && !a[0x5E8] && *(float*)(a + 0x634) > 0.0f;
+    g_SetTaxiLight(a, on);
+}
+
+// --- F5 FixVehicleShadows: kereta & kapal menyimpan bayangan mobil
 static void (*o_TrainPreRender)(void*);
 static void (*o_BoatPreRender)(void*);
+static void (*g_StoreVehShadow)(void*, int);
 static void h_TrainPreRender(void* v) { o_TrainPreRender(v); g_StoreVehShadow(v, 0); }
 static void h_BoatPreRender(void* v) { o_BoatPreRender(v); g_StoreVehShadow(v, 0); }
 
+// --- F6 PCCamera: kamera tidak langsung kembali ke belakang selama 1 detik setelah digeser.
+// Saat ada input kamera, beberapa instruksi di Process_FollowPed_SA / Process_FollowCar_SA diganti
+// (sama dengan JPatch); setelah jeda habis instruksi asli dipasang lagi.
+typedef struct { uint32_t off, orig, mod; } Toggle;
+static const Toggle kCamPed[] = {
+    {0x4A2C1C, 0x1E20296C, 0x1E20410C}, {0x4A352C, 0xBD405FED, 0xBD40030D}, {0x4A3548, 0x1E2A8921, 0x1E2C1000},
+    {0x4A354C, 0x1E216800, 0x1E200960}, {0x4A34C4, 0xBD408A60, 0xBD408A61}, {0x4A34C8, 0xBD4093E1, 0xBD4093E0},
+};
+static const Toggle kCamCar[] = {
+    {0x4A063C, 0x1E212949, 0x1E204249}, {0x4A12F4, 0x1E212960, 0x1F020400}, {0x4A0D80, 0x540000ED, 0x14000007},
+    {0x4A11B0, 0xBD4093E3, 0xBD408663}, {0x4A1208, 0x1F012161, 0x1E204101},
+};
+#define NTOG(t) ((int)(sizeof(t) / sizeof((t)[0])))
+static uint32_t g_camDelayPed = 1000, g_camDelayCar = 1000, g_camTPed, g_camTCar;
+static bool g_camStPed, g_camStCar;
+static void** g_widgets;
+static float* g_mouseDelta;
+static uint32_t* g_timeMs;
+static void (*o_CamProcess)(void*);
+static void CamApply(const Toggle* t, int n, bool orig) {
+    for (int i = 0; i < n; i++) SetCodeWord(t[i].off, orig ? t[i].orig : t[i].mod);
+}
+static void h_CamProcess(void* cam) {
+    uint32_t now = *g_timeMs;
+    if (g_camTPed > now + 30000) g_camTPed = 0;
+    if (g_camTCar > now + 30000) g_camTCar = 0;
+    bool input = false;
+    void* w = g_widgets[175]; // widget kamera layar sentuh
+    if (w) {
+        float v[2] = {0.0f, 0.0f};
+        bool (*get)(void*, float*) = (*(bool (***)(void*, float*))w)[20];
+        if (get(w, v) && (v[0] != 0.0f || v[1] != 0.0f)) input = true;
+    }
+    if (!input && (g_mouseDelta[0] != 0.0f || g_mouseDelta[1] != 0.0f)) input = true;
+    if (input) { g_camTPed = now + g_camDelayPed; g_camTCar = now + g_camDelayCar; }
+    bool st = g_camDelayPed && g_camTPed < now;
+    if (st != g_camStPed) { g_camStPed = st; CamApply(kCamPed, NTOG(kCamPed), st); }
+    st = g_camDelayCar && g_camTCar < now;
+    if (st != g_camStCar) { g_camStCar = st; CamApply(kCamCar, NTOG(kCamCar), st); }
+    o_CamProcess(cam);
+}
 
-// F6: kamera jalan kaki tidak otomatis berputar ke belakang CJ (seperti kamera mouse di PC);
-// tombol "kamera ke belakang" tetap bekerja.
-uintptr_t fp_cam_ret;
-void fp_cam_stub(void);
+// --- F7 BackPolesLightShadow + BuffDistForLightShadows: lampu jalan/tiang kembali memberi
+// bayangan cahaya di tanah (seperti PC). AddLight di ProcessLightsForEntity menerima flag lampu
+// menyala lewat argumen ke-4 (mov w3, w26), lalu bayangan statis disimpan dari data 2dEffect.
+typedef struct { float x, y, z; } V3f;
+static void* g_plEnt;
+static int g_plIdx;
+static char* g_plFx;
+static void (*o_PL)(void*);
+static void h_PL(void* e) { g_plEnt = e; g_plFx = NULL; o_PL(e); }
+static char* (*o_Get2dFx)(void*, int);
+static char* h_Get2dFx(void* mi, int i) {
+    char* r = o_Get2dFx(mi, i);
+    g_plIdx = i;
+    g_plFx = r;
+    return r;
+}
+typedef void (*AddLight_t)(uint8_t, V3f, V3f, float, float, float, float, uint8_t, bool, void*);
+static AddLight_t o_AddLightA, o_AddLightB;
+static float g_lightShDist = 40.0f;
+static float* g_spriteBright;
+static bool (*g_StoreStaticShadowFx)(uint64_t, uint8_t, void*, V3f*, float, float, float, float, int16_t, uint8_t, uint8_t,
+                                      uint8_t, float, float, float, bool, float);
+static void LightShadow(V3f pos, uintptr_t on) {
+    char* fx = g_plFx;
+    if (!fx) return;
+    float size = *(float*)(fx + 0x20);
+    if (size == 0.0f) return;
+    uint8_t zd = (uint8_t)fx[0x2A];
+    float zDist = zd ? (float)zd : 15.0f;
+    void* tex = *(void**)(fx + 0x38);
+    uint64_t id = (uint64_t)(uintptr_t)g_plEnt + (int64_t)g_plIdx;
+    if (!(on & 1)) {
+        g_StoreStaticShadowFx(id, 2, tex, &pos, size, 0.0f, 0.0f, -size, 0, 0, 0, 0, zDist, 1.0f, g_lightShDist, false, 0.0f);
+    } else {
+        float k = (float)(uint8_t)fx[0x29] * 0.125f * *g_spriteBright * (1.0f / 256.0f);
+        g_StoreStaticShadowFx(id, 2, tex, &pos, size, 0.0f, 0.0f, -size, 128, (uint8_t)(int)(k * (uint8_t)fx[0x10]),
+                              (uint8_t)(int)(k * (uint8_t)fx[0x11]), (uint8_t)(int)(k * (uint8_t)fx[0x12]), zDist, 1.0f,
+                              g_lightShDist, false, 0.0f);
+    }
+}
+static void h_AddLightA(uint8_t type, V3f pos, V3f dir, float rad, float r, float g, float b, uint8_t fog, bool extra, void* on) {
+    o_AddLightA(type, pos, dir, rad, r, g, b, fog, extra, NULL);
+    LightShadow(pos, (uintptr_t)on);
+}
+static void h_AddLightB(uint8_t type, V3f pos, V3f dir, float rad, float r, float g, float b, uint8_t fog, bool extra, void* on) {
+    o_AddLightB(type, pos, dir, rad, r, g, b, fog, extra, NULL);
+    LightShadow(pos, (uintptr_t)on);
+}
 
-// F7: bayangan cahaya lampu statis (tiang lampu, lampu jalan) dari 2dfx, seperti di PC.
-static void (*o_ProcessLights)(void*);
-static char* (*g_Get2dEffect)(void*, int);
-static float (*g_DayNight)(void);
-static bool (*g_StoreStaticShadow)(uint64_t, uint8_t, void*, float*, float, float, float, float, int16_t,
-                                   uint8_t, uint8_t, uint8_t, float, float, float, bool, float);
-static float* g_wetRoads;
-static float* g_rain;
-static void h_ProcessLights(void* ent) {
-    o_ProcessLights(ent);
-    char* e = (char*)ent;
-    if ((*(uint64_t*)(e + 0x28) & 0x280) != 0x80) return; // tidak terlihat / rusak
-    if ((e[0x5A] & 7) == 2) return;                        // kendaraan dilewati
-    float* m = *(float**)(e + 0x18);
-    if (m && m[10] < 0.96f) return;                        // objek miring
-    char* mi = (char*)g_modelInfo[*(int16_t*)(e + 0x32)];
-    if (!mi) return;
-    int n = (uint8_t)mi[0x27];
-    float tf = g_DayNight();
-    float c = 1.0f, sn = 0.0f;
-    const float* pos = (const float*)(e + 0x8);
-    if (!m) { float hd = *(const float*)(e + 0x14); c = cosf(hd); sn = sinf(hd); }
-    for (int i = 0; i < n; i++) {
-        char* fx = g_Get2dEffect(mi, i);
-        if (!fx || (uint8_t)fx[0xC] != 0) continue;        // ET_LIGHT
-        float size = *(float*)(fx + 0x20);
-        void* tex = *(void**)(fx + 0x38);
-        if (size == 0.0f || !tex) continue;
-        uint16_t fl = *(uint16_t*)(fx + 0x24);
-        uint8_t flash = (uint8_t)fx[0x26];
-        float fade = 0.0f;
-        if ((fl & 0x20) && (fl & 0x40)) fade = 1.0f;
-        else if ((fl & 0x20) && tf < 1.0f) fade = 1.0f - tf;
-        else if ((fl & 0x40) && tf > 0.0f) fade = tf;
-        if (flash == 2 && g_wetRoads && *g_wetRoads > 0.5f) fade = 1.0f;
-        if (fade <= 0.0f) continue;
-        float mult;
-        if (flash == 0) mult = 1.0f;                        // FL_CONSTANT
-        else if (flash == 10 && g_rain && *g_rain > 0.0001f) mult = *g_rain; // FL_ON_WHEN_RAINING
-        else continue;                                       // lampu berkedip: tanpa bayangan
-        mult *= fade;
-        const float* p = (const float*)fx;
-        float w[3];
-        if (m) {
-            w[0] = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
-            w[1] = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
-            w[2] = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
-        } else {
-            w[0] = c * p[0] - sn * p[1] + pos[0];
-            w[1] = sn * p[0] + c * p[1] + pos[1];
-            w[2] = p[2] + pos[2];
-        }
-        float a = (uint8_t)fx[0x29] * mult / 256.0f;
-        float depth = (uint8_t)fx[0x2A] ? (float)(uint8_t)fx[0x2A] : 15.0f;
-        g_StoreStaticShadow((uint64_t)(uintptr_t)e + i, 2, tex, w, size, 0.0f, 0.0f, -size, 128,
-                            (uint8_t)((uint8_t)fx[0x10] * a), (uint8_t)((uint8_t)fx[0x11] * a),
-                            (uint8_t)((uint8_t)fx[0x12] * a), depth, 1.0f, 40.0f, false, 0.0f);
+static void InstallJPatchBatch(void* h) {
+    // S1 RLEDecompressCrashFix: buffer tekstur dialokasikan lebih besar
+    {
+        static const Word w[] = {{0x2858CC, 0x51001114, 0x11008114}}; // sub w20, w8, #4 -> add w20, w8, #0x20
+        PatchWords("S1 crash memuat tekstur RLE", w, 1);
+    }
+    {   // F1
+        const uint32_t old[4] = {0x321E07E8, 0x9BA80028, 0xB8492108, 0x531C7100};
+        PatchJump("F1 sprint di semua permukaan", 0x501C68, old, (void*)fp_CantSprintOn);
+    }
+    {   // F2 RemoveAskingToRate: lewati Menu_ShowNag di opcode skrip
+        static const Word w[] = {{0x411ACC, 0x97F85AE5, 0x14000003}}; // bl strcmp -> b +12
+        PatchWords("F2 tanpa layar minta rating", w, 1);
+    }
+    {   // W1 BikeFrontEnteringFix
+        static const Word w[] = {{0x61AE04, 0x1E252847, 0x1E2238A7}};
+        PatchWords("W1 masuk motor dari depan tidak amblas", w, 1);
+    }
+    {   // W2 AllowCrouchWith1HP + AllowJetpackWith1HP: syarat HP >= 1 menjadi HP > 0
+        static const Word d[] = {{0x660DC8, 0x1E2E1001, 0x1E2703E1}, {0x660DD0, 0x5400022A, 0x5400022C}};
+        PatchWords("W2 jongkok di HP 1", d, 2);
+        static const Word j[] = {{0x64AD50, 0x1E2E1008, 0x1E2703E8}, {0x64AD58, 0x5400066A, 0x5400066C}};
+        PatchWords("W2 jetpack di HP 1", j, 2);
+    }
+    {   // W4 FixShadowInWater
+        static const Word w[] = {{0x59C5A8, 0x37000B88, 0xD503201F}};
+        PatchWords("W4 bayangan ped tidak hilang di air", w, 1);
+    }
+    g_RsGet = (int (*)(int, void*))Sym(h, "_Z16RwRenderStateGet13RwRenderStatePv");
+    g_RsSet = (int (*)(int, void*))Sym(h, "_Z16RwRenderStateSet13RwRenderStatePv");
+    g_dsCaller = g_base + 0x38D750;
+    if (g_RsGet && g_RsSet) HookSlot("W5 objek tidak hilang di belakang kaca kendaraan", 0x849DF8, 0x2CD634, (void*)h_DrawStored, (void**)&o_DrawStored);
+    else g_skip++;
+    {   // F3
+        const uint32_t old[4] = {0xF9400C08, 0xF0000349, 0xBD451521, 0xBD402900};
+        PatchJump("F3 langsung keluar kendaraan", 0x6A8D78, old, (void*)fp_CanPedStepOutCar);
+    }
+    {   // F4
+        g_SetTaxiLight = (void (*)(void*, bool))Sym(h, "_ZN11CAutomobile12SetTaxiLightEb");
+        const uint32_t old[4] = {0xD10243FF, 0x6D0423E9, 0xA9055FF8, 0xA90657F6};
+        if (g_SetTaxiLight) HookHead("F4 lampu taksi menyala saat kosong", 0x67C21C, old, (void*)h_AutoRender, (void**)&o_AutoRender);
+        else g_skip++;
+    }
+    {   // F5: semua tipe kendaraan lewat jalur bayangan mobil + kereta & kapal menyimpan bayangan
+        static const Word w[] = {
+            {0x6DDEFC, 0x54000163, 0xD503201F}, {0x6DDF04, 0x54000120, 0xD503201F},
+            {0x6DDF14, 0x54000641, 0x14000032}, {0x6DE028, 0x34FFF968, 0xD503201F},
+        };
+        PatchWords("F5 bayangan kendaraan seragam", w, 4);
+        g_StoreVehShadow = (void (*)(void*, int))Sym(h, "_ZN8CShadows21StoreShadowForVehicleEP8CVehicle12VEH_SHD_TYPE");
+        if (g_StoreVehShadow) {
+            HookSlot("F5 bayangan kereta", 0x83D0E8, 0x6A017C, (void*)h_TrainPreRender, (void**)&o_TrainPreRender);
+            HookSlot("F5 bayangan kapal", 0x83C330, 0x68CFEC, (void*)h_BoatPreRender, (void**)&o_BoatPreRender);
+        } else g_skip += 2;
+    }
+    {   // F6
+        g_widgets = (void**)Sym(h, "_ZN15CTouchInterface10m_pWidgetsE");
+        g_mouseDelta = (float*)Sym(h, "_ZN4CPad13vecMouseDeltaE");
+        g_timeMs = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+        bool ok = g_widgets && g_mouseDelta && g_timeMs;
+        for (int i = 0; ok && i < NTOG(kCamPed); i++) ok = *(uint32_t*)(g_base + kCamPed[i].off) == kCamPed[i].orig;
+        for (int i = 0; ok && i < NTOG(kCamCar); i++) ok = *(uint32_t*)(g_base + kCamCar[i].off) == kCamCar[i].orig;
+        static const Word w[] = {{0x5FDD3C, 0xBD000280, 0xD503201F}, {0x5FDD60, 0xBD000260, 0xD503201F}};
+        const uint32_t old[4] = {0xD101C3FF, 0xFD0013EA, 0x6D02A3E9, 0xF9001FF7};
+        if (!ok) { LOGW("LEWATI F6 kamera ala PC: kode kamera sudah diubah mod lain"); g_skip++; }
+        else if (HookHead("F6 kamera ala PC (jeda sebelum kembali ke belakang)", 0x49EEBC, old, (void*)h_CamProcess, (void**)&o_CamProcess))
+            PatchWords("F6 kamera saat masuk kendaraan tidak ditarik stik", w, 2);
+    }
+    {   // F7
+        g_spriteBright = (float*)Sym(h, "_ZN10CTimeCycle16m_CurrentColoursE");
+        if (g_spriteBright) g_spriteBright = (float*)((char*)g_spriteBright + 0x44); // m_fSpriteBrightness
+        g_StoreStaticShadowFx = (bool (*)(uint64_t, uint8_t, void*, V3f*, float, float, float, float, int16_t, uint8_t,
+                                          uint8_t, uint8_t, float, float, float, bool, float))
+            Sym(h, "_ZN8CShadows17StoreStaticShadowEyhP9RwTextureP7CVectorffffshhhfffbf");
+        static const Word dist[] = {{0x4331A4, 0xBD40B506, 0xBD419506}, {0x4D3904, 0xBD40B508, 0xBD419508}}; // 40 -> 120
+        if (PatchWords("F7 jarak bayangan cahaya lampu lalu lintas & api", dist, 2)) g_lightShDist = 120.0f;
+        static const Word arg[] = {{0x6C84EC, 0xAA1F03E3, 0x2A1A03E3}, {0x6C8560, 0xAA1F03E3, 0x2A1A03E3}}; // mov x3, xzr -> mov w3, w26
+        if (g_spriteBright && g_StoreStaticShadowFx &&
+            HookSlot("F7 bayangan cahaya lampu tiang: entitas", 0x849858, 0x6C7904, (void*)h_PL, (void**)&o_PL) &&
+            PatchBL("F7 bayangan cahaya lampu tiang: 2dEffect", 0x6C7AC0, 0x97ED8D64, (void*)h_Get2dFx, (void**)&o_Get2dFx) &&
+            PatchBL("F7 bayangan cahaya lampu tiang: lampu mati", 0x6C84F8, 0x97ED6D62, (void*)h_AddLightA, (void**)&o_AddLightA) &&
+            PatchBL("F7 bayangan cahaya lampu tiang: lampu nyala", 0x6C8564, 0x97ED6D47, (void*)h_AddLightB, (void**)&o_AddLightB))
+            PatchWords("F7 bayangan cahaya lampu tiang: flag nyala", arg, 2);
+        else g_skip++;
     }
 }
 
-// ---------------------------------------------------------------- pemasangan
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -2564,70 +2745,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         PatchWords("V22 bayangan senjata ped lain", w, 1);
     }
 
-    // --- Batch 23 (dari daftar JPatch: stabilitas & fitur)
-    HookSlot("S1 RLEDecompress tidak meluap (crash texture)", 0x840708, 0x283030, (void*)h_RLEDecompress, &o_RLEDecompress);
-    {   // F1 sprint di semua permukaan
-        static const Word w[] = {{0x501C74, 0x531C7100, 0x2A1F03E0}}; // ubfx w0 -> mov w0, wzr
-        PatchWords("F1 sprint di semua permukaan", w, 1);
-    }
-    {   // F2 tanpa layar "Please rate the game"
-        static const Word w[] = {{0x357B20, 0x370006E0, 0x14000037}}; // tbnz -> b (lewati nag)
-        PatchWords("F2 tanpa layar minta rating", w, 1);
-    }
-
-    // --- Batch 24 (dari daftar JPatch, urutan pilihan)
-    {   // W1 masuk motor dari depan
-        static const Word w[] = {{0x61AE04, 0x1E252847, 0x1E2238A7}}; // z = seat.z + anim.z -> seat.z - anim.z
-        PatchWords("W1 masuk motor dari depan tidak amblas", w, 1);
-    }
-    {   // W2 jongkok & jetpack di HP 0-1 (batas 1.0 diganti 0.0, sama dengan JPatch)
-        static const Word w[] = {
-            {0x660DC8, 0x1E2E1001, 0x1E2703E1}, // duck: fmov s1, #1.0 -> fmov s1, wzr (h >= 0)
-            {0x64AD50, 0x1E2E1008, 0x1E2703E8}, // jetpack: fmov s8, #1.0 -> fmov s8, wzr
-        };
-        PatchWords("W2 jongkok & jetpack tetap bisa di HP 0-1", w, 2);
-    }
-    {   // W4 bayangan ped di air: cek bIsInWater dibuang (sama dengan JPatch)
-        static const Word w[] = {{0x59C5A8, 0x37000B88, 0xD503201F}}; // tbnz bIsInWater -> nop
-        PatchWords("W4 bayangan ped tidak hilang di air", w, 1);
-    }
-    if (g_RsGet && g_RsSet) HookSlot("W5 objek tidak hilang di belakang kaca kendaraan", 0x841B68, 0x6FC1A8, (void*)h_RenderAlphaAtomics, (void**)&o_RenderAlphaAtomics);
-    else g_skip++;
-    {   // F3 keluar kendaraan di kecepatan tinggi
-        static const Word w[] = {{0x6A903C, 0x5400006C, 0xD503201F}}; // hapus batas atas kecepatan lompat
-        PatchWords("F3 lompat keluar mobil di kecepatan tinggi", w, 1);
-    }
-    {   // F4 lampu taksi menyala
-        uint8_t* all = (uint8_t*)(g_base + 0xCA1E18); // CAutomobile::m_sAllTaxiLights
-        *all = 1;
-        LOGI("OK F4 lampu taksi menyala");
-        g_ok++;
-    }
-    {   // F5 bayangan kereta & kapal
-        g_StoreVehShadow = (void (*)(void*, int))Sym(h, "_ZN8CShadows21StoreShadowForVehicleEP8CVehicle12VEH_SHD_TYPE");
-        if (g_StoreVehShadow) {
-            HookSlot("F5 bayangan kereta", 0x83D0E8, 0x6A017C, (void*)h_TrainPreRender, (void**)&o_TrainPreRender);
-            HookSlot("F5 bayangan kapal", 0x83C330, 0x68CFEC, (void*)h_BoatPreRender, (void**)&o_BoatPreRender);
-        } else g_skip++;
-    }
-
-    {   // F6 kamera ala PC
-        fp_cam_ret = g_base + 0x4A2C04;
-        const uint32_t old[4] = {0x1E21C042, 0x1E220821, 0x1E2E1002, 0x1E22782D};
-        PatchJump("F6 kamera tidak otomatis ke belakang CJ", 0x4A2BF4, old, (void*)fp_cam_stub);
-    }
-    {   // F7 bayangan lampu statis
-        g_Get2dEffect = (char* (*)(void*, int))Sym(h, "_ZN14CBaseModelInfo11Get2dEffectEi");
-        g_DayNight = (float (*)(void))Sym(h, "_Z18GetDayNightBalancev");
-        g_StoreStaticShadow = (bool (*)(uint64_t, uint8_t, void*, float*, float, float, float, float, int16_t, uint8_t, uint8_t, uint8_t, float, float, float, bool, float))
-            Sym(h, "_ZN8CShadows17StoreStaticShadowEyhP9RwTextureP7CVectorffffshhhfffbf");
-        g_wetRoads = (float*)Sym(h, "_ZN8CWeather8WetRoadsE");
-        g_rain = (float*)Sym(h, "_ZN8CWeather4RainE");
-        if (!g_modelInfo) g_modelInfo = (void**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
-        if (g_Get2dEffect && g_DayNight && g_StoreStaticShadow && g_modelInfo)
-            HookSlot("F7 bayangan cahaya lampu statis", 0x849858, 0x6C7904, (void*)h_ProcessLights, (void**)&o_ProcessLights);
-        else g_skip++;
-    }
+    // --- Batch 23 (v1.22): dari JPatch
+    InstallJPatchBatch(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -2637,5 +2756,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 25, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 22, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
