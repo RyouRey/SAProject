@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.29
+# FixPatch (mod AML) v1.30
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.29 lengkap: `selesai: 157 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.30 lengkap: `selesai: 165 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -254,6 +254,19 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | G15 | Jalan sambil membidik senapan tidak stabil (`FixAimingWalkRifle`) | gerak bidik diproses dengan langkah waktu tetap 30 fps |
 
 `FixShutDoorAtHighSpeed` tidak dipasang: di 30 fps hasilnya sama dengan bawaan game.
+
+## Fix batch 30 (v1.30, misi & skrip dari JPatch)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| M1 | Game crash saat skrip memeriksa lokasi ped yang sudah tidak ada (`FixScriptNullPedLocate`) | parameter dibaca dulu; bila ped tidak ada, hasil kondisi = salah dan perintah dilewati |
+| M2 | Ped dengan HP 0 tidak dianggap mati oleh skrip (`FixIsCharDead0HP`) | HP 0 = mati, kecuali sedang memegang parasut |
+| M3 | Disk simpan di rumah Madd Dogg berada di tempat yang salah (`MaddDoggMansionSaveFix`) | pickup dipindah ke posisi yang bisa dijangkau |
+| M5 | Senapan di stadion SF tertanam (`FixSFStadiumRiflePickup`) | posisi y pickup digeser |
+| M6 | Motor di sekolah mengemudi muncul tumpang tindih (`FixDrivingSchoolBikesSpawn`) | posisi tiga generator motor dirapikan |
+| M7 | Latihan gym terkunci "sudah latihan hari ini" karena tanggal (`FixGymWorkoutDate`) | skrip gym memakai jumlah hari bermain, bukan tanggal |
+| M8 | Misi Sweet (SWEET5) dan Wu Zi (WUZI1) bisa macet (`SP_FixMissionSoftlocks`) | bytecode misi diperbaiki saat skrip dimulai (hanya bila isinya cocok persis) |
+
+Tidak dipasang: `FixStarBribeInSFBuilding` (versi JPatch memindah bintang ke x=+2120, sepertinya salah tanda), `MichelleDatingFix` (membaca parameter skrip yang tidak dikumpulkan), `SCMFixes` (isinya beberapa fitur skrip lain yang belum jelas).
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

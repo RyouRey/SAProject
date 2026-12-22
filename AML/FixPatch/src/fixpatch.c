@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.29"
+#define FIXPATCH_VERSION "1.30"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3064,6 +3064,147 @@ static void InstallJPatchBatch7(void* h) {
     else g_skip++;
 }
 
+// ================================================================ Batch 30: misi & skrip dari JPatch (RusJJ)
+static int* g_scriptParams;
+// --- M1 FixScriptNullPedLocate: perintah LOCATE_CHAR_* dengan ped yang sudah tidak ada tidak crash
+static void (*o_LocateChar)(char*, int);
+static void (*g_CollectParams)(char*, int16_t);
+static void* (*g_GetPed)(int);
+static void (*g_UpdateCompareFlag)(char*, uint8_t);
+static void h_LocateChar(char* s, int cmd) {
+    void* ip = *(void**)(s + 0x20);
+    g_CollectParams(s, (unsigned)(cmd - 0xFE) < 6 ? 8 : 6);
+    if (g_GetPed(g_scriptParams[0])) {
+        *(void**)(s + 0x20) = ip; // ped ada: jalankan perintah asli dari awal
+        o_LocateChar(s, cmd);
+        return;
+    }
+    LOGW("skrip %.8s: LOCATE_CHAR ped %d tidak ada", s + 0x10, g_scriptParams[0]);
+    g_UpdateCompareFlag(s, 0);
+}
+
+// --- M2 FixIsCharDead0HP: ped dengan HP 0 dianggap mati (kecuali memegang parasut)
+static bool (*o_IsPedDead)(void*, char*);
+static bool h_IsPedDead(void* s, char* ped) {
+    if (*(float*)(ped + 0x6AC) > 0.0f || *(int*)(ped + *(int8_t*)(ped + 0x8DC) * 32 + 0x730) == 46) return o_IsPedDead(s, ped);
+    return true;
+}
+
+static float FB(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+// --- M3 MaddDoggMansionSaveFix, M5 FixSFStadiumRiflePickup: posisi pickup
+typedef int (*GenPickup_t)(float, float, float, uint32_t, uint8_t, uint32_t, uint32_t, bool, char*);
+static GenPickup_t o_GenPickup;
+static int h_GenPickup(float x, float y, float z, uint32_t mi, uint8_t type, uint32_t ammo, uint32_t money, bool b, char* msg) {
+    uint16_t m = (uint16_t)mi;
+    if (m == 1277 && z == FB(0x44886C7B) && y == FB(0xC4416AE1) && x == FB(0x449DE19A)) { // disk simpan rumah Madd Dogg
+        x = FB(0x44A16666); y = FB(0xC4478000); z = FB(0x44882C7B);
+    } else if (m == 357 && y == FB(0xC3F40000) && x == FB(0xC502E000)) { // senapan stadion SF
+        y = FB(0xC3F5199A);
+    }
+    return o_GenPickup(x, y, z, mi, type, ammo, money, b, msg);
+}
+
+// --- M6 FixDrivingSchoolBikesSpawn: motor di sekolah mengemudi tidak tumpang tindih
+typedef void* (*CarGen_t)(float, float, float, float, int, int16_t, int16_t, uint8_t, uint8_t, uint8_t, uint16_t, uint16_t, uint8_t, bool);
+static CarGen_t o_CarGen;
+static void* h_CarGen(float x, float y, float z, float a, int mi, int16_t c1, int16_t c2, uint8_t f, uint8_t al, uint8_t dl,
+                      uint16_t mn, uint16_t mx, uint8_t ipl, bool own) {
+    if ((int)x == 1174 && z == FB(0x4121ECC0) && (mi == 463 || mi == 521 || mi == 522)) {
+        if (y == FB(0x44AA9AA0)) { x = FB(0x4492F852); }
+        else if (y == FB(0x44AACF54)) { x = FB(0x4492FFF8); y = FB(0x44AB0CCD); }
+        else if (y == FB(0x44AB0B7D)) { x = FB(0x4492FEF2); y = FB(0x44AB8000); }
+    }
+    return o_CarGen(x, y, z, a, mi, c1, c2, f, al, dl, mn, mx, ipl, own);
+}
+
+// --- M7 FixGymWorkoutDate: skrip gym memakai jumlah hari bermain, bukan tanggal (latihan tidak terkunci)
+static uint8_t* g_clockDays;
+static uint8_t* g_clockMonths;
+static int* g_statInt;
+uintptr_t fp_gym_ret;
+void fp_gym_stub(void);
+void fp_gym(char* s);
+void fp_gym(char* s) {
+    const char* n = s + 0x10;
+    if (!strncasecmp(n, "gymbike", 8) || !strncasecmp(n, "gymbenc", 8) || !strncasecmp(n, "gymtrea", 8) || !strncasecmp(n, "gymdumb", 8)) {
+        g_scriptParams[0] = g_statInt[14];
+        g_scriptParams[1] = -1;
+    } else {
+        g_scriptParams[0] = *g_clockDays;
+        g_scriptParams[1] = *g_clockMonths;
+    }
+}
+__asm__(
+    ".text\n"
+    ".hidden fp_gym_stub\n"
+    ".globl fp_gym_stub\n"
+    "fp_gym_stub:\n"
+    "  mov x0, x19\n"
+    "  bl fp_gym\n"
+    "  mov w1, #2\n"
+    "  adrp x16, fp_gym_ret\n"
+    "  ldr x16, [x16, :lo12:fp_gym_ret]\n"
+    "  br x16\n");
+
+// --- M8 SP_FixMissionSoftlocks: perbaikan bytecode misi Sweet (SWEET5) dan Wu Zi (WUZI1) saat dimulai
+static void* (*o_StartScriptA)(uint8_t*);
+static void* (*o_StartScriptB)(uint8_t*);
+static void FixMissionCode(uint8_t* ip) {
+    static const uint8_t kSweet[10] = {0xA4, 0x03, 0x09, 'S', 'W', 'E', 'E', 'T', '5', 0};
+    uint8_t* p = ip + 0x95F;
+    if (!memcmp(ip, kSweet, 10)) {
+        uint64_t q0, q1, r0, r1;
+        memcpy(&q0, p, 8); memcpy(&q1, p + 6, 8);
+        memcpy(&r0, p + 0xAA, 8); memcpy(&r1, p + 0xB0, 8);
+        if (q0 == 0x4D03040168030039ull && q1 == 0xFFFFF64901004D03ull && r0 == 0x4D07040168030039ull && r1 == 0xFFFFF58801004D07ull) {
+            p[0] = 0x29;
+            p[0xAA] = 0x29;
+        }
+    } else {
+        uint64_t h0; memcpy(&h0, ip, 8);
+        if (h0 == 0x31495A55570903A4ull && ip[8] == 0) {
+            uint8_t* q = p + 0x3C8;
+            uint64_t a, b, c;
+            memcpy(&a, q, 8); memcpy(&b, q + 8, 8); memcpy(&c, q + 0xE, 8);
+            if (a == 0xF7030039000400D6ull && b == 0xF29001004D020400ull && c == 0x010400D6FFFFF290ull) {
+                static const uint8_t fix[22] = {0x00, 0x00, 0x00, 0x00, 0xD6, 0x00, 0x04, 0x03, 0x39, 0x00, 0x03, 0x33,
+                                                0x00, 0x04, 0x0B, 0x39, 0x00, 0x03, 0xF7, 0x00, 0x04, 0x02};
+                memcpy(q, fix, 22);
+            }
+        }
+    }
+}
+static void* h_StartScriptA(uint8_t* ip) { FixMissionCode(ip); return o_StartScriptA(ip); }
+static void* h_StartScriptB(uint8_t* ip) { FixMissionCode(ip); return o_StartScriptB(ip); }
+
+static void InstallJPatchBatch8(void* h) {
+    g_scriptParams = (int*)Sym(h, "ScriptParams");
+    {   // M1
+        g_CollectParams = (void (*)(char*, int16_t))Sym(h, "_ZN14CRunningScript17CollectParametersEs");
+        g_GetPed = (void* (*)(int))Sym(h, "_ZN6CPools6GetPedEi");
+        g_UpdateCompareFlag = (void (*)(char*, uint8_t))Sym(h, "_ZN14CRunningScript17UpdateCompareFlagEh");
+        const uint32_t old[4] = {0xD10283FF, 0x6D023BEF, 0x6D0333ED, 0x6D042BEB};
+        if (g_scriptParams && g_CollectParams && g_GetPed && g_UpdateCompareFlag)
+            HookHead("M1 LOCATE_CHAR dengan ped kosong", 0x4164DC, old, (void*)h_LocateChar, (void**)&o_LocateChar);
+        else g_skip++;
+    }
+    HookSlot("M2 ped HP 0 dianggap mati", 0x841900, 0x3F418C, (void*)h_IsPedDead, (void**)&o_IsPedDead);
+    HookSlot("M3/M5 posisi pickup (disk simpan Madd Dogg, senapan stadion SF)", 0x848278, 0x3E6488, (void*)h_GenPickup, (void**)&o_GenPickup);
+    HookSlot("M6 motor sekolah mengemudi", 0x8444E8, 0x6905FC, (void*)h_CarGen, (void**)&o_CarGen);
+    {   // M7
+        g_clockDays = (uint8_t*)Sym(h, "_ZN6CClock17ms_nGameClockDaysE");
+        g_clockMonths = (uint8_t*)Sym(h, "_ZN6CClock19ms_nGameClockMonthsE");
+        g_statInt = (int*)Sym(h, "_ZN6CStats12StatTypesIntE");
+        fp_gym_ret = g_base + 0x403768;
+        const uint32_t old[4] = {0xB0002268, 0xD0002269, 0xF9473508, 0xF945B929};
+        if (g_scriptParams && g_clockDays && g_clockMonths && g_statInt)
+            PatchJump("M7 tanggal latihan gym", 0x401E84, old, (void*)fp_gym_stub);
+        else g_skip++;
+    }
+    PatchBL("M8 misi macet: LoadMissionScript", 0x41A688, 0x97F8530A, (void*)h_StartScriptA, (void**)&o_StartScriptA);
+    PatchBL("M8 misi macet: START_MISSION", 0x41AD88, 0x97F8514A, (void*)h_StartScriptB, (void**)&o_StartScriptB);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -3611,6 +3752,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch6(h);
     // --- Batch 29 (v1.29): gameplay lanjutan dari JPatch
     InstallJPatchBatch7(h);
+    // --- Batch 30 (v1.30): misi & skrip dari JPatch
+    InstallJPatchBatch8(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -3620,5 +3763,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 29, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 30, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
