@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.52"
+#define FIXPATCH_VERSION "1.53"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6424,7 +6424,8 @@ static void FpUpdate(float ts, float full) {
     }
 }
 static void (*o_FpTimer)(void);
-static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); }
+static void (*g_rqFrame)(void); // batch 50
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); }
 
 // Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
 static bool FpPatchOne(const FpSite* s) {
@@ -6813,6 +6814,235 @@ static void InstallHighFx(void* h) {
     PatchBL("HF47 model kendaraan berganti", 0x392754, 0x940001A8, (void*)h_EfStreamCars, (void**)&o_EfStreamCars);
     PatchBL("HF47 model kendaraan berganti: cek jumlah", 0x39273C, 0x94000170, (void*)h_EfStreamAlways, (void**)&o_EfStreamAlways);
     PatchBL("HF47 model ped & geng berganti", 0x392760, 0x94000461, (void*)h_EfStreamZone, (void**)&o_EfStreamZone);
+}
+
+// ================================================================ Batch 50 (v1.53): shader & memori render
+// Thread game menulis perintah gambar ke antrean (RenderQueue), thread gambar menjalankannya. RM1-RM3 dari JPatch (RusJJ):
+// OptimizeRenderTargetMemory, OptimizeShaderLookup, OptimizeSkinMatrixUploads. RM4 dan RM5 menyangkut antreannya sendiri.
+enum { RQ_MULTI = 0x3E8, RQ_MUTEXON = 0x3E9, RQ_MUTEX = 0x3F0, RQ_START = 0x3F8, RQ_END = 0x400, RQ_RENDER = 0x408,
+       RQ_FLUSH = 0x410, RQ_FINISH = 0x411, RQ_MAIN = 0x418, RQ_WORK = 0x420 };
+#define RQ_PTR(q, o) (*(char**)((q) + (o)))
+static char** g_rq;          // renderQueue
+static _Atomic bool g_rqFast;  // cara baru dipakai (dimatikan sebentar saat uji)
+static _Atomic bool g_rqMine;  // thread gambar menjalankan h_RqThread
+static _Atomic uint32_t g_rqCmds;
+static uint32_t g_rqFlushes, g_rqBones;
+static uint64_t g_rqWait;    // ns thread game menunggu thread gambar
+static clockid_t g_rqClock;
+static bool g_rqReady;
+
+static uint64_t RqNow(clockid_t c) { struct timespec t; return clock_gettime(c, &t) ? 0 : (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
+
+// --- RM1: tiap target render dibuatkan renderbuffer warna yang langsung diganti tekstur, jadi memorinya tidak pernah terpakai
+static void (*o_RqStorage)(uint32_t, uint32_t, int, int);
+static void h_RqStorage(uint32_t target, uint32_t fmt, int w, int h) {
+    static int n;
+    static float total;
+    (void)target;
+    const float mb = (float)w * (float)h * (fmt == 0x8058 ? 4 : 2) / 1048576.0f;
+    total += mb;
+    if (n++ < 16) LOGI("RM1 target render %dx%d: hemat %.1f MB (jumlah %.1f MB)", w, h, (double)mb, (double)total);
+}
+
+// --- RM3: data tulang yang sama dikirim ulang untuk tiap bahan ped, karena tanda "berubah" tidak pernah dihapus
+static bool* g_skinDirty;
+static int* g_skinNum;
+static const float* g_skinMap;
+static void (*o_RqBones)(void*, int, const float*);
+static void h_RqBones(void* shader, int n, const float* v) {
+    o_RqBones(shader, n, v);
+    g_rqBones++;
+    if (v == g_skinMap && n == *g_skinNum * 3 && atomic_load_explicit(&g_rqFast, memory_order_relaxed)) *g_skinDirty = false;
+}
+
+// --- RM4: mutex dikunci & dibuka 2x untuk tiap perintah (ribuan per frame). Penulis & pembacanya masing-masing cuma satu thread,
+//     jadi cukup penunjuk antrean yang dibaca dengan urutan yang benar (acquire/release), dan diambil sekaligus banyak.
+static void (*g_RqMake)(void);
+static void (*g_RqUnmake)(void);
+static void (*g_RqSetValue)(void*);
+static void (*g_RqSleep)(int);
+static void (*g_RqLock)(void*);
+static void (*g_RqUnlock)(void*);
+static void (*g_RqSemWait)(void*);
+static void (*g_RqSemPost)(void*);
+static void (*g_RqSafeV)(void);
+static void (*g_RqSafeI)(void);
+static volatile int* g_rqPaused;
+static volatile bool* g_rqKill;
+static void **g_rqSemFlush, **g_rqSemFinish;
+
+static inline char* RqTail(char* q) { return atomic_load_explicit((_Atomic(char*)*)(q + RQ_MAIN), memory_order_acquire); }
+static inline bool RqFlag(char* q, int o) { return atomic_load_explicit((_Atomic bool*)(q + o), memory_order_acquire); }
+static bool RqDrain(char* q) {
+    void (**cmd)(char**) = (void (**)(char**))q;
+    uint32_t n = 0;
+    char* p = RQ_PTR(q, RQ_RENDER);
+    if (atomic_load_explicit(&g_rqFast, memory_order_relaxed)) {
+        for (char* end; p < (end = RqTail(q));) {
+            do { uint16_t c = *(uint16_t*)p; p += 4; cmd[c](&p); n++; } while (p < end);
+            RQ_PTR(q, RQ_RENDER) = p;
+        }
+    } else for (;;) { // cara asli
+        g_RqLock(RQ_PTR(q, RQ_MUTEX));
+        const bool more = p < RqTail(q);
+        g_RqUnlock(RQ_PTR(q, RQ_MUTEX));
+        if (!more) break;
+        uint16_t c = *(uint16_t*)p; p += 4; cmd[c](&p); n++;
+        RQ_PTR(q, RQ_RENDER) = p;
+    }
+    if (n) atomic_fetch_add_explicit(&g_rqCmds, n, memory_order_relaxed);
+    return n != 0;
+}
+static uint32_t (*o_RqThread)(void*);
+static uint32_t h_RqThread(void* arg) {
+    (void)arg;
+    g_RqMake();
+    g_RqSetValue(*g_rq);
+    if (!pthread_getcpuclockid(pthread_self(), &g_rqClock)) atomic_store(&g_rqMine, true);
+    while (!*g_rqKill) {
+        if (*g_rqPaused) {
+            g_RqUnmake();
+            while (*g_rqPaused) g_RqSleep(10000);
+            g_RqMake();
+        }
+        char* q = *g_rq;
+        const bool did = RqDrain(q);
+        if (RqFlag(q, RQ_FLUSH)) {
+            RqDrain(q);
+            g_RqSafeI();
+            g_RqSafeV();
+            RQ_PTR(q, RQ_MAIN) = RQ_PTR(q, RQ_WORK) = RQ_PTR(q, RQ_RENDER) = RQ_PTR(q, RQ_START); // thread game sedang menunggu
+            atomic_store_explicit((_Atomic bool*)(q + RQ_FLUSH), false, memory_order_release);
+            g_RqSemPost(*g_rqSemFlush);
+        }
+        if (RqFlag(q, RQ_FINISH)) {
+            RqDrain(q);
+            atomic_store_explicit((_Atomic bool*)(q + RQ_FINISH), false, memory_order_release);
+            g_RqSemPost(*g_rqSemFinish);
+        }
+        if (!did) g_RqSleep(30);
+    }
+    g_RqUnmake();
+    return 0;
+}
+static void RqAsk(char* q, int flag, void* sem) {
+    const uint64_t t = RqNow(CLOCK_MONOTONIC);
+    atomic_store_explicit((_Atomic bool*)(q + flag), true, memory_order_seq_cst); // semua perintah sebelumnya sudah terlihat
+    g_RqSemWait(sem);
+    g_rqWait += RqNow(CLOCK_MONOTONIC) - t;
+}
+static void (*o_RqFlush)(char*);
+static void h_RqFlush(char* q) {
+    if (!q[RQ_MULTI]) { o_RqFlush(q); return; }
+    g_rqFlushes++;
+    RqAsk(q, RQ_FLUSH, *g_rqSemFlush);
+}
+static void (*o_RqFinish)(char*);
+static void h_RqFinish(char* q) { if (q[RQ_MULTI]) RqAsk(q, RQ_FINISH, *g_rqSemFinish); }
+
+// Dipanggil di thread game, di antara dua frame. on = cara baru (tanpa mutex, antrean penuh 4 MB, tulang sekali kirim).
+static void RqMode(bool on) {
+    char* q = *g_rq;
+    static ptrdiff_t full;
+    if (!full) full = RQ_PTR(q, RQ_END) - RQ_PTR(q, RQ_START);
+    RQ_PTR(q, RQ_END) = RQ_PTR(q, RQ_START) + (on || full < 0x100000 ? full : 0x100000);
+    q[RQ_MUTEXON] = !on;
+    atomic_store(&g_rqFast, on);
+}
+// Uji otomatis: cara lama & baru bergantian 24 x 120 frame saat main, hasilnya ditulis ke log. Kalau tidak lebih ringan, kembali ke cara lama.
+enum { RQ_WINDOWS = 24, RQ_FRAMES = 120, RQ_SKIP = 10, RQ_WARM = 600 };
+static int RqCmp(const void* a, const void* b) { float x = *(const float*)a, y = *(const float*)b; return (x > y) - (x < y); }
+static void RqTest(void) {
+    enum { M_GAME, M_DRAW, M_WAIT, M_FLUSH, M_CMD, M_BONE, M_N };
+    static float res[2][M_N][RQ_WINDOWS / 2];
+    static uint64_t last[M_N];
+    static double sum[M_N];
+    static int warm, win, frame;
+    static bool have, done;
+    if (done || !g_rqReady) return;
+    const float ts = *g_timeStep;
+    if (!(ts > 0.05f && ts < 6)) { have = false; return; } // menu, jeda, atau baru memuat
+    if (warm < RQ_WARM) { warm++; return; }
+    if (!win && !frame && !have) RqMode(false);
+    const uint64_t now[M_N] = {RqNow(CLOCK_THREAD_CPUTIME_ID), RqNow(g_rqClock), g_rqWait, g_rqFlushes, atomic_load(&g_rqCmds), g_rqBones};
+    if (have && ++frame > RQ_SKIP) for (int i = 0; i < M_N; i++) sum[i] += i == M_CMD || i == M_FLUSH || i == M_BONE ? (double)(uint32_t)(now[i] - last[i]) : (double)(now[i] - last[i]);
+    memcpy(last, now, sizeof last);
+    have = true;
+    if (frame < RQ_SKIP + RQ_FRAMES) return;
+    for (int i = 0; i < M_N; i++) { res[win & 1][i][win / 2] = (float)(sum[i] / RQ_FRAMES); sum[i] = 0; }
+    frame = 0;
+    if (++win < RQ_WINDOWS) { RqMode(win & 1); return; }
+    done = true;
+    float m[2][M_N];
+    for (int k = 0; k < 2; k++) for (int i = 0; i < M_N; i++) {
+        if (i == M_FLUSH) { float t = 0; for (int j = 0; j < RQ_WINDOWS / 2; j++) t += res[k][i][j]; m[k][i] = t / (RQ_WINDOWS / 2); continue; }
+        qsort(res[k][i], RQ_WINDOWS / 2, sizeof(float), RqCmp);
+        m[k][i] = (res[k][i][RQ_WINDOWS / 4 - 1] + res[k][i][RQ_WINDOWS / 4]) / 2;
+    }
+    const float a = m[0][M_GAME] + m[0][M_DRAW], b = m[1][M_GAME] + m[1][M_DRAW];
+    for (int k = 0; k < 2; k++)
+        LOGI("UJI render, cara %s: CPU game %.2f ms, CPU gambar %.2f ms, menunggu %.2f ms per frame | perintah %.0f, kirim tulang %.0f per frame, antrean penuh %.2f per frame",
+             k ? "baru" : "lama", (double)(m[k][M_GAME] * 1e-6f), (double)(m[k][M_DRAW] * 1e-6f), (double)(m[k][M_WAIT] * 1e-6f),
+             (double)m[k][M_CMD], (double)m[k][M_BONE], (double)m[k][M_FLUSH]);
+    const bool keep = b <= a * 1.02f;
+    RqMode(keep);
+    LOGI("UJI render: CPU game + gambar %.2f -> %.2f ms (%+.1f%%), %s", (double)(a * 1e-6f), (double)(b * 1e-6f),
+         a > 0 ? (double)((b - a) * 100 / a) : 0.0, keep ? "cara baru dipakai" : "kembali ke cara lama");
+}
+static void RqFrame(void) {
+    if (!g_rqReady) {
+        if (!atomic_load(&g_rqMine) || !*g_rq) return;
+        g_rqReady = true;
+        RqMode(true);
+    }
+    RqTest();
+}
+
+static void InstallRender(void* h) {
+    PatchBL("RM1 target render: memori warna yang tidak terpakai", 0x266524, 0x97FF17EF, (void*)h_RqStorage, (void**)&o_RqStorage);
+    { static const Word w[] = {{0x266550, 0x97FEDC38, 0xD503201F}}; PatchWords("RM1 target render: pasang", w, 1); }
+
+    // RM2: 256 laci dipilih dari 8 bit bawah saja, jadi shader menumpuk di sedikit laci. Sekarang semua bit ikut menentukan.
+    static const FpSite hash[] = {
+        {0x2530D4, 0x12001E78, 3, {0x4A534278, 0x4A582318, 0x12001F18}, {-1, -1, -1}},
+        {0x254114, 0x92401E9A, 3, {0x4A54429A, 0x4A5A235A, 0x12001F5A}, {-1, -1, -1}},
+    };
+    FpGroup("RM2 pencarian shader", hash, 2);
+    { static const Word w[] = {{0x266FC8, 0x320C03F5, 0x320A03F5}, {0x266FCC, 0x320D03F6, 0x320B03F6}};
+      PatchWords("RM5 antrean gambar 4 MB (dari 1 MB)", w, 2); }
+
+    g_rq = (char**)Sym(h, "renderQueue");
+    g_skinDirty = (bool*)Sym(h, "skin_dirty");
+    g_skinNum = (int*)Sym(h, "skin_num");
+    g_skinMap = (const float*)Sym(h, "skin_map");
+    static const uint32_t bones[4] = {0xF81C0FF7, 0xA90157F6, 0xA9024FF4, 0xA9037BFD};
+    if (g_skinDirty && g_skinNum && g_skinMap) HookHead("RM3 data tulang dikirim sekali", 0x2623F0, bones, (void*)h_RqBones, (void**)&o_RqBones);
+    else g_skip++;
+
+    g_RqMake = (void (*)(void))Sym(h, "_Z20OS_ThreadMakeCurrentv");
+    g_RqUnmake = (void (*)(void))Sym(h, "_Z22OS_ThreadUnmakeCurrentv");
+    g_RqSetValue = (void (*)(void*))Sym(h, "_Z17OS_ThreadSetValuePv");
+    g_RqSleep = (void (*)(int))Sym(h, "_Z14OS_ThreadSleepi");
+    g_RqLock = (void (*)(void*))Sym(h, "_Z14OS_MutexObtainPv");
+    g_RqUnlock = (void (*)(void*))Sym(h, "_Z15OS_MutexReleasePv");
+    g_RqSemWait = (void (*)(void*))Sym(h, "_Z16OS_SemaphoreWaitPv");
+    g_RqSemPost = (void (*)(void*))Sym(h, "_Z16OS_SemaphorePostPv");
+    g_RqSafeV = (void (*)(void))Sym(h, "_ZN14RQVertexBuffer7SetSafeEv");
+    g_RqSafeI = (void (*)(void))Sym(h, "_ZN13RQIndexBuffer7SetSafeEv");
+    g_rqPaused = (volatile int*)Sym(h, "IsAndroidPaused");
+    g_rqKill = (volatile bool*)Sym(h, "KillGraphicsThread");
+    g_rqSemFlush = (void**)Sym(h, "GraphicsFlushSemaphore");
+    g_rqSemFinish = (void**)Sym(h, "GraphicsFinishSemaphore");
+    if (!(o_FpTimer && g_rq && g_RqMake && g_RqUnmake && g_RqSetValue && g_RqSleep && g_RqLock && g_RqUnlock && g_RqSemWait && g_RqSemPost &&
+          g_RqSafeV && g_RqSafeI && g_rqPaused && g_rqKill && g_rqSemFlush && g_rqSemFinish)) {
+        LOGW("LEWATI RM4 antrean gambar tanpa kunci: simbol tidak lengkap"); g_skip++; return;
+    }
+    static const uint32_t flush[4] = {0xF81E0FF3, 0xA9017BFD, 0x910043FD, 0xAA0003F3};
+    static const uint32_t thr[4] = {0xF81B0FF9, 0xA9015FF8, 0xA90257F6, 0xA9034FF4};
+    if (HookHead("RM4 antrean gambar tanpa kunci: antrean penuh", 0x267878, flush, (void*)h_RqFlush, (void**)&o_RqFlush) &&
+        HookSlot("RM4 antrean gambar tanpa kunci: akhir frame", 0x8465B8, 0x267944, (void*)h_RqFinish, (void**)&o_RqFinish) &&
+        HookHead("RM4 antrean gambar tanpa kunci: thread gambar", 0x267968, thr, (void*)h_RqThread, (void**)&o_RqThread))
+        g_rqFrame = RqFrame; // baru dinyalakan kalau thread gambarnya memang h_RqThread
 }
 
 static void* Sym(void* h, const char* s) {
@@ -7400,6 +7630,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallIdle(h);
     InstallHighFps(h);
     InstallHighFx(h);
+    InstallRender(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7409,5 +7640,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 52, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 53, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

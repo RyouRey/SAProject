@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.52
+# FixPatch (mod AML) v1.53
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.52 lengkap: `selesai: 397 fix terpasang, 0 dilewati`, atau 406 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `389 fix terpasang, 1 dilewati` (398 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.53 lengkap: `selesai: 405 fix terpasang, 0 dilewati`, atau 414 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `397 fix terpasang, 1 dilewati` (406 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -513,7 +513,7 @@ Bidikan tetap lewat usap layar. Joystick kiri tidak lagi bisa dipakai untuk meng
 Sisa JPatch yang tidak dikerjakan:
 - `LowerThreadsSleeping`: jeda 30 us menjadi 8 us, CPU lebih sibuk tanpa hasil yang terasa.
 - `OptimiseTextureSearching`: hanya mempercepat hitungan nama tekstur saat loading.
-- `OptimizeShaderLookup`, `OptimizeSkinMatrixUploads`, `OptimizeRenderTargetMemory`, versi NEON: menyentuh jalur shader & memori render, hasilnya belum pernah diukur.
+- `OptimizeShaderLookup`, `OptimizeSkinMatrixUploads`, `OptimizeRenderTargetMemory`: ada di batch 50. Versi NEON belum, hasilnya belum pernah diukur.
 - Khusus perangkat/APK: `FixHuaweiCrash`, `FixXclipseCrash`, `RemoveSocialClub`.
 
 ## Batch 46 (v1.49, bidik dengan giroskop dari JPatch)
@@ -617,3 +617,17 @@ Asap, debu, percikan, dan hujan dibuat sekali per frame, jadi di 120 FPS jumlahn
 | HF47 | Model ped & mobil di jalan berganti terlalu sering (banyak baca penyimpanan) | sa_modern |
 
 Belum/tidak diambil: bagian bergerak kendaraan (forklift, Dumper) hanya lebih lambat 4% di 60-120 FPS, motor diam bergoyang baru muncul di atas 200 FPS, rak bola biliar sudah berbeda sejak 30 FPS.
+
+## Batch 50 (v1.53, shader & memori render)
+
+Tidak mengubah gambar. Yang dikurangi hanya memori dan kerja CPU di jalur gambar.
+
+| | Masalah | Cara | Asal |
+|---|---|---|---|
+| RM1 | Tiap target render (layar, bayangan, pantulan) punya buffer warna yang tidak pernah dipakai | buffer itu tidak dibuat; ukuran yang dihemat ditulis di log | JPatch (`OptimizeRenderTargetMemory`) |
+| RM2 | Shader menumpuk di sedikit laci, jadi pencariannya panjang | laci dipilih dari semua bit | JPatch (`OptimizeShaderLookup`) |
+| RM3 | Data tulang ped dikirim ulang untuk tiap bahan | dikirim sekali selama tidak berubah | JPatch (`OptimizeSkinMatrixUploads`) |
+| RM4 | Antrean perintah gambar mengunci & membuka mutex 2x untuk tiap perintah | antrean satu penulis satu pembaca tanpa kunci, diambil sekaligus banyak | sendiri |
+| RM5 | Antrean 1 MB cepat penuh, thread game berhenti menunggu | 4 MB | JPatch (`IncreasedRenderBuffer`), ukuran sendiri |
+
+Uji otomatis: setelah sekitar 600 frame main, cara lama dan baru (RM3-RM5) bergantian 24 x 130 frame, lalu log berisi baris `UJI render` (waktu CPU thread game & thread gambar, waktu tunggu, jumlah perintah). Kalau cara baru lebih berat dari 2%, FixPatch kembali ke cara lama sendiri.
