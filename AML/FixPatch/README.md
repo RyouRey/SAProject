@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.49
+# FixPatch (mod AML) v1.50
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.49 lengkap: `selesai: 332 fix terpasang, 0 dilewati`, atau 341 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `324 fix terpasang, 1 dilewati` (333 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.50 lengkap: `selesai: 337 fix terpasang, 0 dilewati`, atau 346 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `329 fix terpasang, 1 dilewati` (338 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -528,3 +528,17 @@ Sisa JPatch yang tidak dikerjakan:
 - Tidak ikut campur saat tangan kosong atau sedang mengunci target. Bidikan lewat usap layar tetap jalan bersamaan.
 - Sensor hanya menyala saat membidik dan mati 1 detik sesudahnya.
 - HP tanpa giroskop: barisnya tidak ditampilkan.
+
+## Batch 47 (v1.50, fitur JPatch yang terlewat)
+
+| | Fitur / masalah | Cara |
+|---|---|---|
+| Y2 | Kamera idle (`IdleCamera`): 90 detik CJ berdiri diam tanpa sentuhan, kamera menyorot CJ, ped, dan kejadian di sekitar | `CIdleCam::Run` dijalankan setelah kamera belakang CJ dihitung. HUD & tombol layar disembunyikan selama itu |
+| Y3 | Zoom orang pertama lemah di layar lebar (`Fix1stPersonZoomFOV`) | tambahan FOV layar lebar ikut mengecil saat di-zoom. Contoh rasio 20:9: zoom sniper penuh dari 37 derajat menjadi 20 |
+| Y4 | Nozzle Hydra manual (`HydraManualNozzles`) | tombol tangan (widget 66) membalik arah semburan, penuh dalam 4 detik |
+| Y5 | Rangka awal ped/objek ber-skin terisi data salah (`SP_StreamingMemoryBug`) | `RunUVAnim` dimatikan selama `CClumpModelInfo::CreateInstance`. Efek samping Q1 sejak v1.46 |
+
+- Y2 beda dari JPatch: sentuhan layar menghentikannya. Di mobile waktu sentuhan terakhir tidak pernah dicatat, jadi versi JPatch hanya berhenti kalau CJ bergerak. Hitungannya juga tidak jalan saat kontrol pemain dimatikan skrip.
+- Y4 beda dari JPatch: nozzle tetap otomatis (gas & rem) sampai tombolnya diketuk pertama kali.
+
+Opsi JPatch lain yang tidak dipasang: `PlaneRotorBlur` & `NoVehicleFOVEffect` & `PCStyledMoney` & `AlwaysDrawWantedStars` (bawaan JPatch juga mati), `MorePeds` (lebih berat, bertumpuk dengan P1), `Allow44100HzAudio` (untuk mod suara), `BrokenLetterSizeInMenu`, `DynamicStreamingMem` & `IS_UnloadUnusedModels` (bagian LimitAdjustment).

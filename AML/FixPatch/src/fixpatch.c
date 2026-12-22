@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.49"
+#define FIXPATCH_VERSION "1.50"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2939,6 +2939,23 @@ static bool h_IsReleased(int map) {
     if (map == 0x66 && g_lgPress) return true; // tombol roda pendarat
     return o_IsReleased(map);
 }
+// --- Y4 HydraManualNozzles: tombol (widget 66) membalik arah semburan Hydra. Sebelum tombolnya pernah diketuk,
+// nozzle tetap diatur gas & rem seperti bawaan game (di JPatch langsung manual).
+static const int16_t* g_nozLimit;
+static char* g_nozPlane;
+static int g_nozDir; // 0 = otomatis, 1 = ke bawah (melayang), -1 = ke belakang (maju)
+static bool g_nozPrev;
+static void NozzleCtrl(char* plane, uint16_t before, bool touched) {
+    const int lim = *g_nozLimit;
+    if (g_nozPlane != plane) { g_nozPlane = plane; g_nozDir = 0; g_nozPrev = touched; }
+    if (touched && !g_nozPrev) g_nozDir = g_nozDir ? -g_nozDir : before * 2 >= lim ? -1 : 1;
+    g_nozPrev = touched;
+    if (!g_nozDir) return;
+    float a = (float)before + (float)g_nozDir * 25.0f * *g_timeStep;
+    a = a < 0 ? 0 : a > (float)lim ? (float)lim : a;
+    *(uint16_t*)(plane + 0xA8A) = before;
+    *(uint16_t*)(plane + 0xA88) = (uint16_t)a;
+}
 static void h_PlaneCtrl(char* plane, uint8_t pad) {
     if (g_GetInputType() == 0) {
         float* fh = *(float**)(plane + 0x4B0);
@@ -2958,6 +2975,12 @@ static void h_PlaneCtrl(char* plane, uint8_t pad) {
             g_lgPress = t && !g_lgPrev;
             g_lgPrev = t;
         }
+    }
+    if (*(uint16_t*)(plane + 0x32) == 520 && g_nozLimit && g_GetInputType() == 0) {
+        const uint16_t before = *(uint16_t*)(plane + 0xA88);
+        o_PlaneCtrl(plane, pad);
+        NozzleCtrl(plane, before, g_IsTouched(66, NULL, 1));
+        return;
     }
     o_PlaneCtrl(plane, pad);
     g_lgPress = false;
@@ -3887,10 +3910,17 @@ __asm__(
     "  ldr x16, [x16, :lo12:fp_sds_ret]\n"
     "  br x16\n");
 static void (*o_SetFOV)(float, bool);
+// --- Y3 Fix1stPersonZoomFOV: di layar lebar SetFOV menambah 24,75 x (rasio - 4/3) derajat. Tambahan itu sekarang
+// ikut mengecil saat di-zoom (bidik orang pertama), jadi zoom sniper & kamera sekuat aslinya.
+static const float* g_zoomAspect;
+static bool (*g_zoomIs1st)(void*);
+static void* g_zoomCam;
+static float ZoomFov(float fov, float aspect) { return fov - 24.75f * (aspect - 1.3333334f) * (1.0f - fov / 70.0f); }
 static void h_SetFOV(float fov, bool b) {
     if (fov < 1.0f) fp_sds_scale = 70.0f;
     else if (fov > 170.0f) fp_sds_scale = FB(0x3ED2D2D3);
     else fp_sds_scale = 70.0f / fov;
+    if (g_zoomAspect && g_zoomIs1st(g_zoomCam)) fov = ZoomFov(fov, *g_zoomAspect);
     o_SetFOV(fov, b);
 }
 // --- Z2 FixColorPicker: pemilih warna (kotak 8x8) membaca posisi sentuh dengan benar
@@ -6161,6 +6191,94 @@ static void InstallGyro(void* h) {
     PatchBL("Y1 giroskop: bidik orang ketiga", 0x49F7D0, 0x940018CD, (void*)h_GyCam3, (void**)&o_GyCam3);
 }
 
+// ---------------------------------------------------------------- Batch 47 (v1.50): kamera idle, zoom, nozzle Hydra, rangka ped
+// --- Y2 IdleCamera: CIdleCam masih utuh di mobile, tapi IsItTimeForIdleCam selalu false. Dijalankan sendiri setelah
+// kamera belakang CJ selesai dihitung. Hitungan diamnya (idleTickerFrames, ms) masih diisi game: CJ berdiri diam, tanpa
+// kamera skrip. Sentuhan layar tidak pernah tercatat di sana, jadi dicek langsung (JPatch tidak).
+static char* g_idle;      // gIdleCam
+static char* g_idleEv;    // g_InterestingEvents
+static int* g_idleCiney;  // gbCineyCamProcessedOnFrame: HUD & radar disembunyikan game kalau sama dengan frame ini
+static const bool* g_idleTouch; // CTouchInterface::m_bTouchDown[4]
+static char* (*g_idlePad)(int);
+static void (*g_idleReset)(void*, bool);
+static void (*g_idleSetTarget)(void*, void*);
+static void (*g_idleRun)(void*);
+static const uint32_t* g_idleMs;
+static void (*o_IdleFollow)(char*, const float*, float, float, float, bool);
+static bool g_idleOn;
+static void h_IdleFollow(char* cam, const float* target, float a, float b, float c, bool d) {
+    o_IdleFollow(cam, target, a, b, c, d);
+    int* ticker = (int*)(g_idle + 0x98);
+    const char* pad = g_idlePad(0);
+    if (g_idleTouch[0] || g_idleTouch[1] || g_idleTouch[2] || g_idleTouch[3] || (pad && *(const uint16_t*)(pad + 0x110))) *ticker = 0;
+    void* ped = g_FindPlayerPed(-1);
+    if (*ticker < 90000 || !ped) { g_idleOn = false; return; }
+    const int frame = (int)*g_gyFrameNo;
+    g_idleEv[0x14C] |= 1; // kejadian menarik di sekitar mulai dicatat
+    *(char**)(g_idle + 0xA0) = cam;
+    if (!g_idleOn) {
+        g_idleOn = true;
+        g_idleReset(g_idle, false);
+        *(float*)(g_idle + 0x30) = (float)*g_idleMs;
+        g_idleSetTarget(g_idle, ped);
+        g_idle[0x7C] = 1;
+    }
+    *(int*)(g_idle + 0x34) = frame;
+    g_idleRun(g_idle);
+    *g_idleCiney = frame;
+}
+static void (*o_IdleDrawAll)(bool);
+static void h_IdleDrawAll(bool afterFade) { // tombol layar ikut disembunyikan
+    if (*g_idleCiney != (int)*g_gyFrameNo) o_IdleDrawAll(afterFade);
+}
+
+// --- Y5 SP_StreamingMemoryBug: RunUVAnim (dinyalakan terus oleh Q1) membuat rangka awal ped/objek ber-skin diisi
+// alamat data, bukan pose. Dimatikan selama modelnya dibuat.
+static bool* g_uvRun;
+static void* (*o_ClumpCreate)(void*);
+static void* h_ClumpCreate(void* mi) {
+    bool old = *g_uvRun;
+    *g_uvRun = false;
+    void* r = o_ClumpCreate(mi);
+    *g_uvRun = old;
+    return r;
+}
+
+static void InstallIdle(void* h) {
+    if (!g_FindPlayerPed) g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    if (!g_gyFrameNo) g_gyFrameNo = (const unsigned*)Sym(h, "_ZN6CTimer14m_FrameCounterE");
+    g_idle = (char*)Sym(h, "gIdleCam");
+    g_idleEv = (char*)Sym(h, "g_InterestingEvents");
+    g_idleCiney = (int*)Sym(h, "gbCineyCamProcessedOnFrame");
+    g_idleTouch = (const bool*)Sym(h, "_ZN15CTouchInterface12m_bTouchDownE");
+    g_idlePad = (char* (*)(int))Sym(h, "_ZN4CPad6GetPadEi");
+    g_idleReset = (void (*)(void*, bool))Sym(h, "_ZN8CIdleCam5ResetEb");
+    g_idleSetTarget = (void (*)(void*, void*))Sym(h, "_ZN8CIdleCam9SetTargetEP7CEntity");
+    g_idleRun = (void (*)(void*))Sym(h, "_ZN8CIdleCam3RunEv");
+    g_idleMs = (const uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    if (g_FindPlayerPed && g_gyFrameNo && g_idle && g_idleEv && g_idleCiney && g_idleTouch && g_idlePad && g_idleReset &&
+        g_idleSetTarget && g_idleRun && g_idleMs) {
+        if (PatchBL("Y2 kamera idle", 0x49F7F0, 0x94000AB2, (void*)h_IdleFollow, (void**)&o_IdleFollow))
+            HookSlot("Y2 kamera idle: tombol layar", 0x83D9A0, 0x36FB00, (void*)h_IdleDrawAll, (void**)&o_IdleDrawAll);
+    } else g_skip++;
+
+    const float* asp = (const float*)Sym(h, "_ZN5CDraw15ms_fAspectRatioE");
+    g_zoomIs1st = (bool (*)(void*))Sym(h, "_ZN7CCamera24Using1stPersonWeaponModeEv");
+    g_zoomCam = Sym(h, "TheCamera");
+    if (asp && g_zoomIs1st && g_zoomCam && o_SetFOV) { g_zoomAspect = asp; LOGI("OK Y3 zoom orang pertama di layar lebar"); g_ok++; } // lewat hook Z1
+    else { LOGW("LEWATI Y3 zoom orang pertama: hook Z1 tidak terpasang"); g_skip++; }
+
+    const int16_t* lim = (const int16_t*)Sym(h, "_ZN6CPlane27HARRIER_NOZZLE_ROTATE_LIMITE");
+    if (!g_timeStep) g_timeStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+    if (lim && g_timeStep && o_PlaneCtrl) { g_nozLimit = lim; LOGI("OK Y4 nozzle Hydra manual"); g_ok++; } // lewat hook G9
+    else { LOGW("LEWATI Y4 nozzle Hydra manual: hook G9 tidak terpasang"); g_skip++; }
+
+    static const uint32_t old[4] = {0xF81D0FF5, 0xA9014FF4, 0xA9027BFD, 0x910083FD};
+    g_uvRun = (bool*)Sym(h, "RunUVAnim");
+    if (g_uvRun) HookHead("Y5 rangka awal ped", 0x45BAF0, old, (void*)h_ClumpCreate, (void**)&o_ClumpCreate);
+    else g_skip++;
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -6743,6 +6861,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     // --- Batch 45 (v1.48): jalan sambil membidik orang pertama dari JPatch
     InstallAimWalk(h);
     InstallGyro(h);
+    InstallIdle(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -6752,5 +6871,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 49, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 50, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
