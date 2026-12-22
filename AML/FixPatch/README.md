@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.50
+# FixPatch (mod AML) v1.51
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.50 lengkap: `selesai: 337 fix terpasang, 0 dilewati`, atau 346 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `329 fix terpasang, 1 dilewati` (338 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.51 lengkap: `selesai: 365 fix terpasang, 0 dilewati`, atau 374 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `357 fix terpasang, 1 dilewati` (366 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -542,3 +542,48 @@ Sisa JPatch yang tidak dikerjakan:
 - Y4 beda dari JPatch: nozzle tetap otomatis (gas & rem) sampai tombolnya diketuk pertama kali.
 
 Opsi JPatch lain yang tidak dipasang: `PlaneRotorBlur` & `NoVehicleFOVEffect` & `PCStyledMoney` & `AlwaysDrawWantedStars` (bawaan JPatch juga mati), `MorePeds` (lebih berat, bertumpuk dengan P1), `Allow44100HzAudio` (untuk mod suara), `BrokenLetterSizeInMenu`, `DynamicStreamingMem` & `IS_UnloadUnusedModels` (bagian LimitAdjustment).
+
+## Batch 48 (v1.51, FPS tinggi 60/90/120: fisika, bidikan, dan pengatur waktu)
+
+Banyak hal di game dihitung sekali per frame, jadi berubah kalau FPS naik. Konstantanya diganti nilai yang dihitung ulang tiap frame menurut lama frame. **Di 30 FPS hasilnya sama persis dengan sebelumnya.** FPS-nya dinaikkan lewat `fps_limit` di `LimitAdjustment.ini` (biarkan `exact_clock=1`).
+
+Sumber titik: JPatch (RusJJ) dan sa_modern (Almamu, GPLv3). Setiap titik dicek lagi ke kode mesin versi Android.
+
+| | Masalah di atas 30 FPS | Asal |
+|---|---|---|
+| HF1 | Mobil & motor mengerem sendiri saat gas dilepas | sa_modern |
+| HF2 | Mobil sulit berputar di udara | JPatch |
+| HF3 | Setir belakang & putaran burnout berlebihan | JPatch |
+| HF4 | Roda yang bebas berhenti terlalu cepat | JPatch |
+| HF5 | Rem & mesin perahu terlalu responsif | JPatch |
+| HF6 | Baling-baling heli siap terbang terlalu cepat | JPatch |
+| HF7 | Kendaraan mengerem berlebihan saat CJ mau keluar | JPatch |
+| HF8 | Pintu mobil tidak menutup sendiri, bodi berayun berlebihan | sa_modern |
+| HF9 | Mobil terbakar meledak lebih cepat | JPatch |
+| HF10 | Benda sulit mengapung, mobil langsung tenggelam | sa_modern |
+| HF11 | Suara mesin naik-turun terlalu cepat | JPatch |
+| HF12 | Kamera mabuk berputar terlalu cepat | JPatch |
+| HF13 | Kamera tertinggal di belakang CJ yang bergerak cepat | sa_modern |
+| HF14 | Awan bergerak terlalu cepat | JPatch |
+| HF15 | Roda depan mobil AI hampir lurus saat belok | sa_modern |
+| HF16 | Luka karena kehabisan napas tidak sesuai | JPatch |
+| HF17 | Ketukan tombol lari/renang/kayuh kurang berpengaruh | sa_modern |
+| HF18 | 82 pengatur waktu lambat 4% di 60 & 120 FPS (hitung mundur misi, gang war, rekor stunt, pesan layar, dll.) | sa_modern, JPatch |
+| HF19 | Naik ke permukaan saat berenang | JPatch |
+| HF20 | Pecahan kaca berputar terlalu cepat | JPatch |
+| HF21 | Semburan meriam air memendek | sendiri |
+| HF22 | Pintu, gerbang, lift, dan objek putar milik misi bergerak terlalu cepat | sa_modern |
+| HF23 | Lampu sorot misi bergerak terlalu cepat | JPatch |
+| HF24 | CJ mendorong mobil terlalu kuat | JPatch |
+| HF25 | Pilox, pemadam, penyembur api boros peluru & terlalu kuat | sa_modern |
+
+G15 (jalan sambil membidik) disesuaikan: langkah 30 FPS hanya dipakai untuk awal gerak, sesudahnya waktu asli.
+
+Tidak diikuti dari JPatch:
+- `FixWaterPhysics` (kecepatan renang): versi Android sudah membagi gerak dengan lama frame, jadi renang sudah benar.
+- `FixCruisingVehiclesSpeed`, `FixVehiclesSpeedHighFPS` (heli AI): kecepatannya sudah berbasis waktu.
+- `FixPhysicalPushForce` untuk tabrakan antar kendaraan: membuat tabrakan berat sebelah, jadi hanya bagian CJ/ped yang dipakai.
+- `FixHighFPSOpcode034D/E` & `FixHighFPSWaterCannons`: diganti cara lain (parameter yang digeser JPatch bukan langkahnya).
+- `FixHighFPSTimer`: hanya berlaku di atas 5.000 FPS.
+
+Belum: efek & partikel per frame (asap knalpot, asap ban, hujan, percikan), klakson AI, bagian bergerak kendaraan (garpu forklift, bak Dumper).

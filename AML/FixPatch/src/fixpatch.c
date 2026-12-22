@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.50"
+#define FIXPATCH_VERSION "1.51"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3082,7 +3082,9 @@ static void h_FireInstantHit(void* w, void* a, void* b, void* c, void* d, void* 
 static void (*o_ControlGunMove)(void*, void*);
 static void h_ControlGunMove(void* t, void* v) {
     float old = *g_timeStep;
-    *g_timeStep = 1.6666666f;
+    const float* cmd = (const float*)((char*)t + 0x1C);
+    // di bawah 0,1 SetMoveAnim menghapus perintahnya, jadi langkah pertama harus sebesar langkah 30 fps. Sesudahnya waktu asli.
+    if (old < 1.6666666f && fabsf(cmd[0]) < 0.1f && fabsf(cmd[1]) < 0.1f) *g_timeStep = 1.6666666f;
     o_ControlGunMove(t, v);
     *g_timeStep = old;
 }
@@ -6279,6 +6281,288 @@ static void InstallIdle(void* h) {
     else g_skip++;
 }
 
+// ================================================================ Batch 48 (v1.51): FPS tinggi (60/90/120)
+// Game ini ditulis untuk 30 FPS: banyak hal dihitung sekali per frame, jadi berubah kalau FPS naik. Titiknya dari JPatch
+// (RusJJ) dan sa_modern (Almamu, GPLv3). Caranya: konstanta "per frame" di kode game diganti nilai yang dihitung ulang
+// tiap frame untuk lama frame saat itu (k = lama frame / frame 30 FPS). Di 30 FPS k = 1, jadi hasilnya sama persis.
+enum { V_K, V_N2, V_P5, V_C4K, V_D99, V_D98, V_D97, V_D95, V_D92, V_D90, V_N1090, V_P1090, V_TURN, V_P3E3, V_P1E3, V_N1E3, V_P3E1,
+       V_P09, V_N07, V_N25, V_TS, V_N10K, V_TAP, V_DROWN, V_MS, V_MSFULL, V_COUNT };
+typedef union { float f; uint32_t u; } FpVal;
+typedef struct { uint32_t off, expect; int n; uint32_t code[7]; int8_t var[7]; } FpSite;
+static const FpSite kFpSites[] = {
+    {0x4E21B0, 0xBD44CD01, 1, {0x1C000001}, {V_D99}},
+    {0x67D124, 0xBD494520, 1, {0x1C000000}, {V_D90}},
+    {0x67D13C, 0xBD494523, 1, {0x1C000003}, {V_D90}},
+    {0x67D134, 0xBD438D22, 1, {0x1C000002}, {V_N1090}},
+    {0x677338, 0xBD455900, 1, {0x1C000000}, {V_TURN}},
+    {0x684344, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
+    {0x684A24, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
+    {0x677B3C, 0xBD4C6521, 1, {0x1C000001}, {V_D95}},
+    {0x677BE0, 0xBD4C6541, 1, {0x1C000001}, {V_D95}},
+    {0x68AB48, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
+    {0x68BBAC, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
+    {0x68BFB8, 0xBD4C6502, 1, {0x1C000002}, {V_D95}},
+    {0x69AAA4, 0xBD4C6508, 1, {0x1C000008}, {V_D95}},
+    {0x684354, 0x1E222800, 2, {0x1C000001, 0x1F010800}, {V_K, -1}},
+    {0x68DB08, 0xBD451521, 1, {0x1C000001}, {V_P1090}},
+    {0x68E168, 0xBD4C6521, 1, {0x1C000001}, {V_D95}},
+    {0x694AF8, 0xBD4C1D01, 1, {0x1C000001}, {V_P3E3}},
+    {0x694B50, 0xBD41E101, 1, {0x1C000001}, {V_P1E3}},
+    {0x6A8F30, 0xBD494503, 1, {0x1C000003}, {V_D90}},
+    {0x6A8FC0, 0xBD494503, 1, {0x1C000003}, {V_D90}},
+    {0x6A9050, 0xBD494503, 1, {0x1C000003}, {V_D90}},
+    {0x6A8FC8, 0x528CCCC8, 1, {0x18000008}, {V_D90}},
+    {0x6A8FCC, 0x72A7ECC8, 0, {0}, {0}},
+    {0x6A9054, 0x528CCCC8, 1, {0x18000008}, {V_D90}},
+    {0x6A9058, 0x72A7ECC8, 0, {0}, {0}},
+    {0x6912DC, 0xBD41E102, 1, {0x1C000002}, {V_P1E3}},
+    {0x691318, 0xBD48BD00, 1, {0x1C000000}, {V_D98}},
+    {0x691380, 0xBD4D5104, 1, {0x1C000004}, {V_D92}},
+    {0x691444, 0xBD4C2100, 1, {0x1C000000}, {V_D97}},
+    {0x69147C, 0x1E212801, 2, {0x1C000002, 0x1F020401}, {V_K, -1}},
+    {0x671260, 0x1E301001, 1, {0x1C000001}, {V_N2}},
+    {0x691EAC, 0x1E221002, 1, {0x1C000002}, {V_C4K}},
+    {0x6740B8, 0xBD43A923, 1, {0x1C000003}, {V_N1E3}},
+    {0x48B39C, 0xBD431522, 1, {0x1C000002}, {V_P09}},
+    {0x48B3C4, 0xBD431522, 1, {0x1C000002}, {V_P09}},
+    {0x48B3EC, 0xBD431522, 1, {0x1C000002}, {V_P09}},
+    {0x48B4E8, 0xBD431522, 1, {0x1C000002}, {V_P09}},
+    {0x48B510, 0xBD431522, 1, {0x1C000002}, {V_P09}},
+    {0x48B400, 0xBD455522, 1, {0x1C000002}, {V_N07}},
+    {0x48B468, 0xBD455522, 1, {0x1C000002}, {V_N07}},
+    {0x48B494, 0xBD455522, 1, {0x1C000002}, {V_N07}},
+    {0x48B524, 0xBD455522, 1, {0x1C000002}, {V_N07}},
+    {0x48B5E0, 0xBD455522, 1, {0x1C000002}, {V_N07}},
+    {0x48E140, 0x1E3A1000, 1, {0x1C000000}, {V_N25}},
+    {0x48DD38, 0x1E282841, 2, {0x1C000001, 0x1E212841}, {V_K, -1}},
+    {0x4BB900, 0x1E229001, 1, {0x1C000001}, {V_P5}},
+    {0x49FBFC, 0x1E296910, 1, {0x1C000010}, {V_TS}},
+    {0x6C2A8C, 0xBD41E101, 1, {0x1C000001}, {V_P1E3}},
+    {0x6C2AB4, 0xBD490124, 1, {0x1C000004}, {V_P3E1}},
+    {0x3B1768, 0x1E349000, 1, {0x1C000000}, {V_N10K}},
+    {0x5C3070, 0x1E380003, 7, {0x1C000001, 0x1E212800, 0x1E380003, 0x1E220061, 0x1E213801, 0x10000002, 0xBD000041}, {V_DROWN, -1, -1, -1, -1, V_DROWN, -1}},
+    {0x5C8760, 0xBD400120, 4, {0xBD400120, 0xBD400523, 0x1C000002, 0x1F020060}, {-1, -1, V_TAP, -1}},
+    {0x6580A4, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
+    {0x658110, 0xBD4C6501, 1, {0x1C000001}, {V_D95}},
+    {0x658148, 0xBD4C6500, 1, {0x1C000000}, {V_D95}},
+};
+static const struct { const char* name; int from, n; } kFpGroups[] = {
+    {"HF2 kendaraan: hambatan putar di udara", 0, 1},
+    {"HF3 kendaraan: setir & putaran bantu", 1, 4},
+    {"HF4 kendaraan: putaran roda", 5, 9},
+    {"HF5 perahu: rem & mesin", 14, 2},
+    {"HF6 heli: putaran baling-baling", 16, 2},
+    {"HF7 keluar dari kendaraan yang masih jalan", 18, 7},
+    {"HF8 pintu, kap, dan bodi berayun", 25, 5},
+    {"HF9 mobil terbakar", 30, 1},
+    {"HF10 air: daya apung & mobil tenggelam", 31, 2},
+    {"HF11 suara mesin", 33, 12},
+    {"HF12 kamera mabuk", 45, 1},
+    {"HF13 kamera tertinggal di belakang CJ", 46, 1},
+    {"HF14 awan", 47, 2},
+    {"HF15 roda depan mobil AI saat belok", 49, 1},
+    {"HF16 kehabisan napas", 50, 1},
+    {"HF17 ketukan lari & renang", 51, 1},
+    {"HF19 naik ke permukaan saat berenang", 52, 3},
+};
+static const uint32_t kMsSites[] = {
+    0x3A82F0, 0x3D18E8, 0x3D1A18, 0x3D1B30, 0x3DAD34, 0x3DB0E0, 0x3F0BA4, 0x430784, 0x430950, 0x4A0EF8,
+    0x4A11F0, 0x4A12C8, 0x4A3464, 0x4A3790, 0x4A3E80, 0x4A6A30, 0x4B1990, 0x4B1A28, 0x4DB9B4, 0x4DC050,
+    0x4DC1A8, 0x4ED7BC, 0x4ED98C, 0x4EDCEC, 0x4EE1D8, 0x4EE24C, 0x4EE4D0, 0x4EE938, 0x4EECF4, 0x4FE8F4,
+    0x4FEA6C, 0x4FEE2C, 0x4FF0D4, 0x51D83C, 0x51D908, 0x51DAEC, 0x51DB34, 0x51DCEC, 0x51DD4C, 0x51DDB0,
+    0x51DE44, 0x51E88C, 0x51EC44, 0x51F1B8, 0x51F298, 0x51F584, 0x51FD14, 0x51FD60, 0x51FDE8, 0x598A74,
+    0x598AC0, 0x5C2ABC, 0x5D9F88, 0x5DD454, 0x5DD6B4, 0x5E07E0, 0x5E232C, 0x5E87AC, 0x5E8A50, 0x5ECF34,
+    0x604F28, 0x643A68, 0x644304, 0x64436C, 0x6458C4, 0x6483A4, 0x655134, 0x65653C, 0x660F90, 0x671340,
+    0x671494, 0x675300, 0x684E58, 0x68E35C, 0x69951C, 0x699FB0, 0x6A90FC, 0x6AA8E8};
+static const uint32_t kMsFullSites[] = {0x3F3DAC, 0x4B2A08, 0x5C3DD4, 0x5C3F24};
+
+static volatile FpVal* g_fp; // di halaman trampolin, supaya kode game bisa membacanya langsung (ldr literal)
+static float* g_fpFull;      // CTimer::ms_fTimeStepNonClipped
+static float* g_fpWheel;     // mod_HandlingManager.m_fWheelFriction
+static float g_fpWheelBase, g_fpWheelSet;
+static double g_fpRest, g_fpRestFull;
+static float g_fpAcc;
+static bool g_fpTick = true; // benar pada frame yang memulai 1/30 detik baru
+
+static uint32_t FpWhole(double* rest, float step) { // milidetik utuh frame ini, pecahannya dibawa ke frame berikut
+    if (!(step > 0) || step > 1000) return 0;
+    *rest += (double)step * 20.0;
+    uint32_t n = (uint32_t)*rest;
+    *rest -= n;
+    return n;
+}
+static void FpUpdate(float ts, float full) {
+    volatile FpVal* v = g_fp;
+    v[V_MS].u = FpWhole(&g_fpRest, ts);
+    v[V_MSFULL].u = FpWhole(&g_fpRestFull, full);
+    if (!(ts >= 0.05f) || ts > 10) { g_fpTick = true; return; } // sedang pause: nilai terakhir dipakai
+    const float k = ts * 0.6f;
+    v[V_K].f = k; v[V_N2].f = -2 * k; v[V_P5].f = 5 * k; v[V_C4K].f = 4 / k;
+    v[V_D99].f = powf(0.99f, k); v[V_D98].f = powf(0.98f, k); v[V_D97].f = powf(0.97f, k);
+    v[V_D95].f = powf(0.95f, k); v[V_D92].f = powf(0.92f, k);
+    const float d90 = powf(0.9f, k);
+    v[V_D90].f = d90; v[V_P1090].f = 1 - d90; v[V_N1090].f = d90 - 1;
+    v[V_TURN].f = -0.002f * k; v[V_P3E3].f = 0.003f * k; v[V_P1E3].f = 0.001f * k; v[V_N1E3].f = -0.001f * k; v[V_P3E1].f = 0.3f * k;
+    v[V_P09].f = 0.09f * k; v[V_N07].f = -0.07f * k; v[V_N25].f = -0.25f * k;
+    v[V_TS].f = ts; v[V_N10K].f = -10 / k;
+    v[V_TAP].f = ts < 5.0f / 3 ? 5.0f / 3 - ts : 0;
+    // 30 kali per detik, dan setiap frame kalau FPS memang sekitar 30 atau kurang
+    g_fpAcc += k;
+    g_fpTick = k > 0.9f || g_fpAcc >= 0.999f;
+    if (g_fpTick) g_fpAcc = k > 0.9f ? 0 : fmodf(g_fpAcc, 1.0f) > 0.998f ? 0 : g_fpAcc - 1;
+    if (g_fpWheel) {
+        if (*g_fpWheel != g_fpWheelSet) g_fpWheelBase = *g_fpWheel; // game baru saja memuat handling.cfg
+        *g_fpWheel = g_fpWheelSet = g_fpWheelBase * k;
+    }
+}
+static void (*o_FpTimer)(void);
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); }
+
+// Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
+static bool FpPatchOne(const FpSite* s) {
+    uint32_t to;
+    if (!s->n) to = 0xD503201Fu;
+    else {
+        uint32_t* t = (uint32_t*)TrampAlloc((size_t)(s->n + 1) * 4);
+        if (!t) return false;
+        for (int i = 0; i < s->n; i++) {
+            uint32_t c = s->code[i];
+            if (s->var[i] >= 0) {
+                intptr_t d = (intptr_t)&g_fp[s->var[i]] - (intptr_t)&t[i];
+                c |= (c & 0x1F000000u) == 0x10000000u ? ((uint32_t)(d & 3) << 29) | (((uint32_t)(d >> 2) & 0x7FFFF) << 5)
+                                                      : ((uint32_t)(d >> 2) & 0x7FFFF) << 5;
+            }
+            t[i] = c;
+        }
+        intptr_t at = (intptr_t)(g_base + s->off), back = at + 4 - (intptr_t)&t[s->n], go = (intptr_t)t - at;
+        if (go < -0x8000000 || go >= 0x8000000) return false;
+        t[s->n] = 0x14000000u | ((uint32_t)(back >> 2) & 0x03FFFFFFu);
+        FlushCode((uintptr_t)t, (size_t)(s->n + 1) * 4);
+        to = 0x14000000u | ((uint32_t)(go >> 2) & 0x03FFFFFFu);
+    }
+    SetCodeWord(s->off, to);
+    return *(volatile uint32_t*)(g_base + s->off) == to;
+}
+static bool FpSame(uint32_t off, uint32_t expect) { return *(volatile uint32_t*)(g_base + off) == expect; }
+static void FpGroup(const char* name, const FpSite* s, int n) {
+    for (int i = 0; i < n; i++)
+        if (!FpSame(s[i].off, s[i].expect)) { LOGW("LEWATI %s: 0x%X sudah diubah mod lain", name, s[i].off); g_skip++; return; }
+    for (int i = 0; i < n; i++)
+        if (!FpPatchOne(&s[i])) { LOGW("GAGAL %s: 0x%X", name, s[i].off); g_skip++; return; }
+    LOGI("OK %s", name);
+    g_ok++;
+}
+static int FpMs(const uint32_t* off, int n, int var) { // fcvtzu wN, sM -> ldr wN, milidetik frame ini
+    int done = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t cur = *(volatile uint32_t*)(g_base + off[i]);
+        if ((cur & 0xFFFFFC00u) != 0x1E390000u) continue;
+        FpSite s = {off[i], cur, 1, {0x18000000u | (cur & 31)}, {(int8_t)var}};
+        done += FpPatchOne(&s);
+    }
+    return done;
+}
+
+// Meriam air: ekornya 32 titik, maju satu titik tiap frame. Sekarang maju 30 kali per detik.
+static void (*o_FpWater)(char*, int16_t);
+static void h_FpWater(char* w, int16_t id) {
+    int* last = (int*)(w + 8), keep = *last;
+    if (!g_fpTick) *last = *(int*)g_idleMs;
+    o_FpWater(w, id);
+    *last = keep;
+}
+// Pecahan kaca: putarannya per frame.
+static void (*o_FpGlass)(char*);
+static void h_FpGlass(char* g) {
+    float* spin = (float*)(g + 0x5C);
+    const float x = spin[0], y = spin[1], z = spin[2], k = g_fp[V_K].f;
+    spin[0] = x * k; spin[1] = y * k; spin[2] = z * k;
+    o_FpGlass(g);
+    spin[0] = x; spin[1] = y; spin[2] = z;
+}
+// Pintu, gerbang, lift, dan objek putar milik skrip: langkahnya per pemanggilan (JPatch menggeser parameter yang salah).
+static void (*o_FpRotate)(char*, int16_t);
+static void h_FpRotate(char* scr, int16_t n) { o_FpRotate(scr, n); ((float*)g_scriptParams)[2] *= g_fp[V_K].f; }
+static void (*o_FpSlide)(char*, int16_t);
+static void h_FpSlide(char* scr, int16_t n) {
+    o_FpSlide(scr, n);
+    for (int i = 4; i < 7; i++) ((float*)g_scriptParams)[i] *= g_fp[V_K].f;
+}
+// Lampu sorot misi: kecepatan geraknya per frame.
+static char* g_fpLights;
+static void (*o_FpLights)(void);
+static void h_FpLights(void) {
+    float keep[8];
+    for (int i = 0; i < 8; i++) {
+        float* v = (float*)(g_fpLights + i * 0x98 + 0x40);
+        keep[i] = *v;
+        *v *= g_fp[V_K].f;
+    }
+    o_FpLights();
+    for (int i = 0; i < 8; i++) *(float*)(g_fpLights + i * 0x98 + 0x40) = keep[i];
+}
+// CJ mendorong mobil & benda: dorongannya diberikan tiap frame.
+static void (*o_FpPush)(char*, float, float, float, float, float, float, bool);
+static void h_FpPush(char* e, float x, float y, float z, float px, float py, float pz, bool b) {
+    const float k = *(uint32_t*)(e + 0x64) & 0x80 ? 1 : g_fp[V_K].f;
+    o_FpPush(e, x * k, y * k, z * k, px, py, pz, b);
+}
+// Penyembur api, pilox, pemadam: satu peluru & satu tembakan tiap frame. Sekarang 30 per detik, semburannya tetap tiap frame.
+static bool g_fpNoShot;
+static bool (*o_FpFire)(int*, void*, void*, void*, void*, void*, void*);
+static bool h_FpFire(int* w, void* e, void* a, void* b, void* t, void* c, void* d) {
+    if (g_fpTick || (w[0] != 37 && w[0] != 41 && w[0] != 42) || w[2] <= 0) return o_FpFire(w, e, a, b, t, c, d);
+    const int clip = w[2], total = w[3];
+    w[2]++; w[3]++;
+    g_fpNoShot = true;
+    bool r = o_FpFire(w, e, a, b, t, c, d);
+    g_fpNoShot = false;
+    w[2] = clip; w[3] = total;
+    return r;
+}
+static void (*o_FpShot)(void*, int, float, float, float, float, float, float);
+static void h_FpShot(void* e, int type, float x, float y, float z, float a, float b, float c) {
+    if (!g_fpNoShot) o_FpShot(e, type, x, y, z, a, b, c);
+}
+
+static void InstallHighFps(void* h) {
+    if (!g_timeStep) g_timeStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+    if (!g_idleMs) g_idleMs = (const uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    if (!g_scriptParams) g_scriptParams = (int*)Sym(h, "ScriptParams");
+    g_fpFull = (float*)Sym(h, "_ZN6CTimer22ms_fTimeStepNonClippedE");
+    g_fpLights = (char*)Sym(h, "_ZN11CTheScripts22ScriptSearchLightArrayE");
+    float* hm = (float*)Sym(h, "mod_HandlingManager");
+    g_fp = (volatile FpVal*)TrampAlloc(V_COUNT * sizeof(FpVal));
+    if (!g_timeStep || !g_fpFull || !g_fp || !g_idleMs) { LOGW("LEWATI HF fps tinggi: simbol tidak lengkap"); g_skip++; return; }
+    for (int i = 0; i < V_COUNT; i++) g_fp[i].u = 0;
+    FpUpdate(5.0f / 3, 5.0f / 3); // 30 FPS sampai frame pertama
+    // tanpa hook ini nilainya tidak pernah diperbarui, jadi yang lain tidak dipasang
+    if (!HookSlot("HF0 fps tinggi: hitungan tiap frame", 0x842098, 0x5044B4, (void*)h_FpTimer, (void**)&o_FpTimer)) return;
+    if (hm) { g_fpWheel = hm + 1; g_fpWheelBase = g_fpWheelSet = *g_fpWheel; LOGI("OK HF1 mobil & motor tidak mengerem sendiri"); g_ok++; }
+    else g_skip++;
+    for (size_t i = 0; i < sizeof kFpGroups / sizeof *kFpGroups; i++)
+        FpGroup(kFpGroups[i].name, kFpSites + kFpGroups[i].from, kFpGroups[i].n);
+    const int all = (int)(sizeof kMsSites / 4 + sizeof kMsFullSites / 4);
+    const int done = FpMs(kMsSites, sizeof kMsSites / 4, V_MS) + FpMs(kMsFullSites, sizeof kMsFullSites / 4, V_MSFULL);
+    LOGI("OK HF18 pengatur waktu tepat: %d dari %d", done, all);
+    g_ok++;
+    {
+        static const uint32_t glass[4] = {0xD10143FF, 0xFD000BEA, 0x6D0223E9, 0xA9034FF4};
+        static const uint32_t water[4] = {0x6DBB23E9, 0xF9000BF7, 0xA90257F6, 0xA9034FF4};
+        HookHead("HF20 pecahan kaca", 0x6D036C, glass, (void*)h_FpGlass, (void**)&o_FpGlass);
+        HookHead("HF21 meriam air", 0x6EF534, water, (void*)h_FpWater, (void**)&o_FpWater);
+    }
+    if (g_scriptParams) {
+        PatchBL("HF22 objek putar milik skrip", 0x412960, 0x97F84678, (void*)h_FpRotate, (void**)&o_FpRotate);
+        PatchBL("HF22 pintu & gerbang milik skrip", 0x4129B8, 0x97F84662, (void*)h_FpSlide, (void**)&o_FpSlide);
+    } else g_skip++;
+    if (g_fpLights) HookSlot("HF23 lampu sorot misi", 0x83E5A0, 0x425B80, (void*)h_FpLights, (void**)&o_FpLights);
+    else g_skip++;
+    PatchBL("HF24 CJ mendorong mobil", 0x4E6634, 0x97FFEA33, (void*)h_FpPush, (void**)&o_FpPush);
+    if (HookSlot("HF25 pilox, pemadam, penyembur api: tembakan", 0x846360, 0x700294, (void*)h_FpShot, (void**)&o_FpShot))
+        HookSlot("HF25 pilox, pemadam, penyembur api: peluru", 0x845578, 0x700C64, (void*)h_FpFire, (void**)&o_FpFire);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -6862,6 +7146,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallAimWalk(h);
     InstallGyro(h);
     InstallIdle(h);
+    InstallHighFps(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -6871,5 +7156,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 50, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 51, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
