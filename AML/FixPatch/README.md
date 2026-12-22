@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.69
+# FixPatch (mod AML) v1.70
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.69 lengkap: `selesai: 455 fix terpasang, 0 dilewati`, atau 464 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `447 fix terpasang, 1 dilewati` (456 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.70 lengkap: `selesai: 459 fix terpasang, 0 dilewati`, atau 468 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `451 fix terpasang, 1 dilewati` (460 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -842,3 +842,15 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 - Keduanya punya baris menu: **Aim Assist** di Controls, **Earthquakes** di Display. Bawaannya nyala, tersimpan bersama setelan game (slot `MS_XBOXControlScheme` dan `MS_CinematicCam`, tidak dibaca siapa pun).
 - MG1: pistol sampai sniper. Jendela 3,4 derajat di luar badan, paling cepat 10 derajat per detik, hanya kalau tidak terhalang. Menyamping saja selama crosshair setinggi badan, jadi bidikan ke kepala tidak ditarik turun. Tidak berlaku untuk anggota geng CJ, orang mati, dan orang di kendaraan.
 - QK1: pertama setelah 10-25 menit main, berikutnya tiap 30-70 menit. Tidak pernah dimulai saat misi, dan tidak ada di dalam gedung atau saat cutscene. Untuk mencoba: Earthquakes Off, kembali main sebentar, lalu On; gempa datang 15 detik kemudian.
+
+## Batch 66 (v1.70, mode foto)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| PM1 | Saat waktu berhenti tanpa menu dunia tetap digambar, dan `MS_DebugCam` menghilangkan warna pause, tapi tidak ada cara masuknya | waktu berhenti, HUD & tombol hilang, kamera bebas |
+
+- **Masuk dan keluar**: tahan 4 jari di layar setengah detik tanpa digeser. Tombol kembali membuka menu pause dan mengakhiri mode foto.
+- **Setengah kiri layar**: geser dari titik sentuh untuk jalan (makin jauh makin cepat, paling cepat 8 m/detik), searah pandangan kamera.
+- **Setengah kanan**: usap untuk menengok. Dua jari: cubit untuk zoom (FOV 10-110), putar untuk memiringkan. Hampir lurus = diluruskan.
+- Kamera berhenti 0,4 m sebelum tembok, tanah, dan kendaraan, dan paling jauh 60 m dari CJ (dunia yang lebih jauh tidak dimuat selama waktu berhenti).
+- Tidak bisa saat cutscene, layar memudar, atau menu terbuka. Simpan fotonya dengan tangkapan layar HP.

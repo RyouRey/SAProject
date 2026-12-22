@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.69"
+#define FIXPATCH_VERSION "1.70"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6449,7 +6449,8 @@ static void (*g_rqFrame)(void); // batch 50
 static void (*g_scFrame)(void); // batch 57
 static void (*g_vbFrame)(void); // getar HP (batch 62)
 static void (*g_qkFrame)(void); // gempa (batch 65)
-static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_qkFrame) g_qkFrame(); if (g_vbFrame) g_vbFrame(); }
+static void (*g_phFrame)(void); // mode foto (batch 66)
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_phFrame) g_phFrame(); if (g_qkFrame) g_qkFrame(); if (g_vbFrame) g_vbFrame(); }
 
 // Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
 static bool FpPatchOne(const FpSite* s) {
@@ -8589,6 +8590,207 @@ static void InstallMagnetQuake(void* h) {
     } else { LOGW("LEWATI QK1 gempa"); g_skip++; }
 }
 
+// ================================================================ Batch 66: mode foto
+// PM1. Gamenya sudah disiapkan untuk ini: saat waktu berhenti tanpa menu, dunia tetap digambar dan kamera tetap diproses, dan
+// setelan MS_DebugCam menghilangkan warna pause. Yang tidak ada: cara masuknya, kamera bebas, dan HUD yang disembunyikan.
+// Masuk & keluar: tahan 4 jari setengah detik. Jari kiri = jalan, kanan = menengok, dua jari di kanan = zoom & miring.
+typedef struct { bool down; int x0, y0, x, y, px, py; int64_t at; bool left; } PhTouch;
+static PhTouch g_phT[10];
+static bool g_phOn, g_phSwallow;    // sedang memotret; sentuhan sisa ditelan sampai semua jari terangkat
+static void (*o_AndTouch)(int, int, int, int);
+static void (*o_PhCam)(void*);
+static void (*o_Draw2d)(void);
+static void (*o_BigText)(uint8_t);
+static void (*g_phFlush)(void);
+static void (*g_phCopy)(void*, bool);
+static void (*g_phDerive)(void*, bool, bool);
+static void (*g_phPause)(void);
+static void (*g_phResume)(void);
+static int (*g_phW)(void);
+static int (*g_phH)(void);
+static bool *g_phUser, *g_phCode;
+static uint8_t* g_phFade;
+static char* g_phMenu;
+static float g_phPos[3], g_phYaw, g_phPitch, g_phRoll, g_phFov, g_phFov0, g_phSide, g_phVel[2];
+static float g_phPinch, g_phTwist; // jarak & sudut dua jari frame lalu, -1 = belum ada
+static int g_phOldDebug;
+static bool PhMenu(void) { return *(int*)(g_phMenu + 0x24) || *(void**)(g_phMenu + 0x30); }
+
+static void PhEnter(void) {
+    const float* m = (const float*)(g_lzCam + 0x970); // kanan, depan, atas, posisi (tiap baris 4 float)
+    memcpy(g_phPos, m + 12, 12);
+    g_phYaw = atan2f(m[5], m[4]);
+    g_phPitch = asinf(fminf(fmaxf(m[6], -1), 1));
+    g_phRoll = 0;
+    g_phSide = m[0] * m[5] - m[1] * m[4] >= 0 ? 1 : -1; // baris pertama game menunjuk kanan atau kiri
+    g_phFov = g_phFov0 = *g_lzFov;
+    g_phVel[0] = g_phVel[1] = 0;
+    g_phPinch = -1;
+    g_phOldDebug = g_gySet[22].value;
+    g_gySet[22].value = 1;
+    g_phOn = g_phSwallow = true;
+    g_phPause();
+    for (int i = 0; i < 10; i++) if (g_phT[i].down) { // bagi game semua jari terangkat, jauh dari tombol
+        o_AndTouch(3, i, g_phW() / 2, g_phH() / 2);
+        o_AndTouch(4, i, g_phW() / 2, g_phH() / 2);
+    }
+    LOGI("PM1 mode foto");
+}
+static void PhLeave(bool resume) {
+    g_phOn = false;
+    g_gySet[22].value = g_phOldDebug;
+    *g_lzFov = g_phFov0;
+    if (resume) g_phResume();
+}
+
+static void h_AndTouch(int type, int id, int x, int y) {
+    if (id >= 0 && id < 10) {
+        PhTouch* t = &g_phT[id];
+        if (type == 2) *t = (PhTouch){true, x, y, x, y, x, y, VbNow(), x < g_phW() / 2};
+        else if (type == 3) { t->x = x; t->y = y; }
+        else if (type == 1 || type == 4) t->down = false;
+    }
+    if (g_phOn || g_phSwallow) {
+        if (g_phOn) return;
+        bool any = false;
+        for (int i = 0; i < 10; i++) any |= g_phT[i].down;
+        if (!any) g_phSwallow = false;
+        return;
+    }
+    o_AndTouch(type, id, x, y);
+}
+static bool PhGesture(void) { // tepat 4 jari, diam, setengah detik; sekali sampai ada jari terangkat
+    static bool done;
+    const int64_t now = VbNow();
+    const int slack = g_phH() / 14;
+    int n = 0;
+    bool still = true;
+    for (int i = 0; i < 10; i++) if (g_phT[i].down) {
+        const PhTouch* t = &g_phT[i];
+        n++;
+        if (abs(t->x - t->x0) > slack || abs(t->y - t->y0) > slack || now - t->at < 500) still = false;
+    }
+    if (n != 4) { if (n < 4) done = false; return false; }
+    if (!still || done) return false;
+    return done = true;
+}
+static void PhBasis(float fwd[3], float right[3], float up[3]) { // sumbu kamera dari sudutnya, sudah termasuk miring
+    const float cp = cosf(g_phPitch), sp = sinf(g_phPitch), cy = cosf(g_phYaw), sy = sinf(g_phYaw), cr = cosf(g_phRoll), sr = sinf(g_phRoll);
+    fwd[0] = cy * cp; fwd[1] = sy * cp; fwd[2] = sp;
+    const float r[3] = {sy, -cy, 0}, u[3] = {-cy * sp, -sy * sp, cp};
+    for (int k = 0; k < 3; k++) { right[k] = r[k] * cr + u[k] * sr; up[k] = u[k] * cr - r[k] * sr; }
+}
+static void PhMove(float dt) {
+    const float h = (float)g_phH();
+    PhTouch *l = NULL, *a = NULL, *b = NULL;
+    int n = 0;
+    for (int i = 0; i < 10; i++) if (g_phT[i].down) {
+        PhTouch* t = &g_phT[i];
+        n++;
+        if (t->left) { if (!l) l = t; } else if (!a) a = t; else if (!b) b = t;
+    }
+    if (n >= 4 || g_phSwallow) { // sedang menahan 4 jari, atau jari dari sebelum masuk belum diangkat
+        if (!n) g_phSwallow = false;
+        l = a = b = NULL;
+    }
+    const float zoom = g_phFov / 70;
+    if (a && b) {
+        const float dx = (float)(b->x - a->x), dy = (float)(b->y - a->y), len = fmaxf(sqrtf(dx * dx + dy * dy), 1), ang = atan2f(dy, dx);
+        if (g_phPinch > 0) {
+            g_phFov = fminf(fmaxf(g_phFov * powf(g_phPinch / len, 0.8f), 10), 110);
+            g_phRoll = fminf(fmaxf(g_phRoll + MgWrap(ang - g_phTwist), -1.57f), 1.57f);
+        }
+        g_phPinch = len; g_phTwist = ang;
+    } else {
+        if (g_phPinch > 0 && fabsf(g_phRoll) < 0.06f) g_phRoll = 0; // hampir lurus = lurus
+        g_phPinch = -1;
+        if (a) {
+            const float k = 2.2f / h * zoom;
+            g_phYaw = MgWrap(g_phYaw - (float)(a->x - a->px) * k);
+            g_phPitch = fminf(fmaxf(g_phPitch - (float)(a->y - a->py) * k, -1.5f), 1.5f);
+        }
+    }
+    for (int i = 0; i < 10; i++) { g_phT[i].px = g_phT[i].x; g_phT[i].py = g_phT[i].y; }
+
+    float want[2] = {0, 0};
+    if (l) {
+        float x = (float)(l->x - l->x0) / (h * 0.16f), y = (float)(l->y0 - l->y) / (h * 0.16f);
+        const float len = sqrtf(x * x + y * y), top = fminf(len, 1);
+        if (len > 0.08f) { want[0] = x / len * top * top * 8; want[1] = y / len * top * top * 8; }
+    }
+    for (int k = 0; k < 2; k++) g_phVel[k] += (want[k] - g_phVel[k]) * fminf(dt * 8, 1);
+    float f[3], r[3], u[3], next[3];
+    PhBasis(f, r, u);
+    const float step = sqrtf(g_phVel[0] * g_phVel[0] + g_phVel[1] * g_phVel[1]) * dt;
+    if (step < 0.0005f) return;
+    for (int k = 0; k < 3; k++) next[k] = g_phPos[k] + (r[k] * g_phVel[0] + f[k] * g_phVel[1]) * dt;
+    const char* ped = g_lzPed(-1);
+    const float* p = ped ? LzMat(ped) : NULL;
+    if (p) { // dunia yang jauh tidak dimuat selama waktu berhenti
+        const float d[3] = {next[0] - p[12], next[1] - p[13], next[2] - p[14]}, len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (len > 60) for (int k = 0; k < 3; k++) next[k] = p[12 + k] + d[k] * 60 / len;
+    }
+    // berhenti 0,4 m sebelum tembok, tanah, atau kendaraan
+    const float d[3] = {next[0] - g_phPos[0], next[1] - g_phPos[1], next[2] - g_phPos[2]}, len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(len > 1e-5f)) return;
+    const V3S from = {g_phPos[0], g_phPos[1], g_phPos[2]};
+    const V3S to = {next[0] + d[0] / len * 0.4f, next[1] + d[1] / len * 0.4f, next[2] + d[2] / len * 0.4f};
+    float hit[16];
+    void* who = NULL;
+    if (g_lzLos(&from, &to, hit, &who, true, true, false, true, false, false, false, false)) return;
+    memcpy(g_phPos, next, 12);
+}
+static void PhFrame(void) { // tiap frame, sebelum dunia diproses
+    if (g_phOn && (PhMenu() || !*g_phUser)) { PhLeave(false); return; } // tombol kembali / aplikasi ditinggal: menu pause mengambil alih
+    if (!PhGesture()) return;
+    if (g_phOn) { g_phSwallow = true; PhLeave(true); return; }
+    if (!PhMenu() && !*g_phUser && !*g_phCode && !*g_sbCut && !*g_phFade && g_lzPed(-1)) PhEnter();
+}
+static void h_PhCam(void* cam) {
+    static int64_t last;
+    if (!g_phOn) { o_PhCam(cam); return; }
+    const int64_t now = VbNow();
+    PhMove(fminf((float)(now - last) * 0.001f, 0.1f));
+    last = now;
+    float f[3], r[3], u[3], *m = (float*)((char*)cam + 0x970);
+    PhBasis(f, r, u);
+    for (int k = 0; k < 3; k++) { m[k] = r[k] * g_phSide; m[4 + k] = f[k]; m[8 + k] = u[k]; m[12 + k] = g_phPos[k]; }
+    *g_lzFov = g_phFov;
+    g_phDerive(cam, false, true);
+    g_phCopy(cam, false);
+}
+static void h_Draw2d(void) {
+    if (g_phOn) { // hanya memindahkan gambar ke layar; HUD, radar, tombol, teks tidak digambar
+        g_phFlush();
+        static const uint8_t state[][2] = {{6, 0}, {8, 0}, {12, 1}, {10, 5}, {11, 6}, {14, 0}, {20, 1}}; // sama dengan aslinya
+        for (int i = 0; i < 7; i++) g_grRsSet(state[i][0], (void*)(uintptr_t)state[i][1]);
+        return;
+    }
+    o_Draw2d();
+}
+static void h_BigText(uint8_t early) { if (!g_phOn) o_BigText(early); }
+
+static void InstallPhoto(void* h) {
+    g_phFlush = (void (*)(void))Sym(h, "_Z24emu_FlushAltRenderTargetv");
+    g_phCopy = (void (*)(void*, bool))Sym(h, "_ZN7CCamera23CopyCameraMatrixToRWCamEb");
+    g_phDerive = (void (*)(void*, bool, bool))Sym(h, "_ZN7CCamera22CalculateDerivedValuesEbb");
+    g_phPause = (void (*)(void))Sym(h, "_ZN6CTimer14StartUserPauseEv");
+    g_phResume = (void (*)(void))Sym(h, "_ZN6CTimer12EndUserPauseEv");
+    g_phW = (int (*)(void))Sym(h, "_Z17OS_ScreenGetWidthv");
+    g_phH = (int (*)(void))Sym(h, "_Z18OS_ScreenGetHeightv");
+    g_phUser = (bool*)Sym(h, "_ZN6CTimer11m_UserPauseE");
+    g_phCode = (bool*)Sym(h, "_ZN6CTimer11m_CodePauseE");
+    g_phFade = (uint8_t*)Sym(h, "_ZN5CDraw9FadeValueE");
+    g_phMenu = (char*)Sym(h, "gMobileMenu");
+    static const uint32_t head[4] = {0xD10283FF, 0xF90023FB, 0xA90567FA, 0xA9065FF8};
+    if (!(g_phFlush && g_phCopy && g_phDerive && g_phPause && g_phResume && g_phW && g_phH && g_phUser && g_phCode && g_phFade && g_phMenu &&
+          o_FpTimer && g_gySet && g_grRsSet && g_lzLos && g_lzPed && g_lzCam && g_lzFov && g_sbCut)) { LOGW("LEWATI PM1 mode foto"); g_skip++; return; }
+    if (PatchBL("PM1 mode foto: tanpa HUD", 0x4D9108, 0x97FFFE23, (void*)h_Draw2d, (void**)&o_Draw2d) &&
+        HookSlot("PM1 mode foto: tanpa teks", 0x83DA78, 0x66B678, (void*)h_BigText, (void**)&o_BigText) &&
+        HookSlot("PM1 mode foto: kamera", 0x8429D8, 0x4BAB78, (void*)h_PhCam, (void**)&o_PhCam) &&
+        HookHead("PM1 mode foto: sentuhan", 0x31EC0C, head, (void*)h_AndTouch, (void**)&o_AndTouch)) g_phFrame = PhFrame;
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -9190,6 +9392,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallGrass(h);
     InstallBlurLaser(h);
     InstallMagnetQuake(h);
+    InstallPhoto(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -9199,5 +9402,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 69, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 70, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
