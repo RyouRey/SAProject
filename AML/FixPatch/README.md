@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.41
+# FixPatch (mod AML) v1.42
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.41 lengkap: `selesai: 270 fix terpasang, 0 dilewati`, atau 279 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `262 fix terpasang, 1 dilewati` (271 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.42 lengkap: `selesai: 275 fix terpasang, 0 dilewati`, atau 284 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `267 fix terpasang, 1 dilewati` (276 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -418,3 +418,9 @@ Stasiun "Mixtape" muncul di antara Master Sounds/WCTR dan radio mati, juga di la
 | T1 | tanpa tersendat | awal `CAEStreamThread::Service`: lagu ditahan sampai 4 detik pertama selesai didekode |
 | T1 | urutan & lanjut | awal `QueueUpTracksForStation`, `ChooseAdvertIndex`, `TrackRadioStation`: acak tanpa mengulang sebelum semua lagu kebagian, tanpa iklan, dan lanjut dari posisi terakhir |
 | T1 | stasiun dibuka | `CheckForStationRetune`, `RetuneRadio`, `DisplayRadioStationName`, layar Audio (5 kata) tidak lagi melompati stasiun 12; nama & ikon lewat `CText::Get` dan `RadioSelection` |
+
+## Batch 39 (v1.42, sentuh 4 jari dari JPatch)
+
+| | Fitur | Cara |
+|---|---|---|
+| K1 | 4 jari sekaligus, dari 2 (`MultiTouch4`) | `multiTouchEvent` & `multiTouchEvent4` (native) membaca pointer ID semua jari dari `MotionEvent`, dikirim sebagai satu event ke antrean game, lalu diurai di `NVEventGetNextEvent` menjadi `AND_TouchEvent`. `Points[2]` diganti versi 4 entri lewat GOT, batas `OS_Pointer*` & `LIB_Pointer*` dinaikkan ke 4. Beda dengan JPatch: field Java `Use2Touches` tidak diubah |

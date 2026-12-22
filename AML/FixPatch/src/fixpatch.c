@@ -26,13 +26,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <jni.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaExtractor.h>
 #include <time.h>
 
-#define FIXPATCH_VERSION "1.41"
+#define FIXPATCH_VERSION "1.42"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -4971,6 +4972,137 @@ static void InstallMixtape(void* h) {
     }
 }
 
+// ================================================================ Batch 39: MultiTouch4 (dari JPatch, RusJJ)
+// Kontrol sentuh game sudah disiapkan untuk 4 jari (pointers, posisi, delta, widget per sentuhan), tapi event sentuh hanya
+// membawa 2 jari dan fungsi pembacanya dibatasi 2. Seperti JPatch: satu event berisi 4 posisi + mask jari, diurai saat
+// NVEventGetNextEvent, dan batas pembaca dinaikkan. Bedanya, jari dikenali dari pointer ID di objek MotionEvent (sudah ikut
+// dikirim Java ke native), jadi field Java Use2Touches tidak perlu diubah dan jari tidak tertukar saat jari lain diangkat.
+#define MT_EVENT 0x4D54          // tipe event sendiri di antrean NVEvent (24 byte)
+typedef struct { int32_t type, mask; int16_t xy[8]; } MtEvent;
+typedef struct { int id[4]; int mask; int16_t xy[8]; } MtSlots;
+static MtSlots mt_ui = {{-1, -1, -1, -1}, 0, {0}};   // thread UI Java
+// ids/x/y: semua jari di MotionEvent; lift: indeks jari yang baru diangkat (-1 tidak ada, -2 semua)
+static bool MtUpdate(MtSlots* s, const int* ids, const int* x, const int* y, int n, int lift) {
+    MtSlots o = *s;
+    int16_t cl[2];
+    for (int k = 0; k < 4; k++) {
+        bool alive = false;
+        for (int i = 0; i < n; i++) if (s->id[k] >= 0 && ids[i] == s->id[k]) {
+            cl[0] = (int16_t)(x[i] > 32767 ? 32767 : x[i] < -32768 ? -32768 : x[i]);
+            cl[1] = (int16_t)(y[i] > 32767 ? 32767 : y[i] < -32768 ? -32768 : y[i]);
+            s->xy[k * 2] = cl[0]; s->xy[k * 2 + 1] = cl[1];
+            alive = lift != -2 && i != lift;
+        }
+        if (!alive) { s->id[k] = -1; s->mask &= ~(1 << k); }
+    }
+    for (int i = 0; i < n && lift != -2; i++) {
+        bool known = i == lift;
+        for (int k = 0; k < 4; k++) if (s->id[k] == ids[i]) known = true;
+        for (int k = 0; k < 4 && !known; k++) if (s->id[k] < 0) {
+            s->id[k] = ids[i]; s->mask |= 1 << k; known = true;
+            s->xy[k * 2] = (int16_t)x[i]; s->xy[k * 2 + 1] = (int16_t)y[i];
+        }
+    }
+    return memcmp(&o, s, sizeof o) != 0;
+}
+static void (*g_AndTouch)(int, int, int, int);        // AND_TouchEvent(1 lepas / 2 tekan / 3 geser, jari, x, y)
+static void MtApply(const MtEvent* e) {               // thread game
+    static int mask;
+    static int16_t last[8];
+    for (int k = 0; k < 4; k++) {
+        bool was = mask >> k & 1, now = e->mask >> k & 1;
+        int x = e->xy[k * 2], y = e->xy[k * 2 + 1];
+        if (was && !now) g_AndTouch(1, k, x, y);
+        else if (now && !was) g_AndTouch(2, k, x, y);
+        else if (now && (x != last[k * 2] || y != last[k * 2 + 1])) g_AndTouch(3, k, x, y);
+        last[k * 2] = (int16_t)x; last[k * 2 + 1] = (int16_t)y;
+    }
+    mask = e->mask;
+}
+static int (*o_NextEvent)(int32_t*, int);
+static int h_NextEvent(int32_t* ev, int wait) {
+    int r;
+    while ((r = o_NextEvent(ev, wait)) != 0 && ev[0] == MT_EVENT) MtApply((const MtEvent*)ev);
+    return r;
+}
+static void (*g_InsertEvent)(void*);
+static jboolean (*o_MultiTouch)(JNIEnv*, jobject, jint, jint, jint, jint, jint, jint, jobject);
+static bool MtFromJava(JNIEnv* env, jobject me, int action) {
+    static jmethodID mCount, mId, mX, mY;
+    if (!me) return false;
+    if (!mCount) {
+        jclass c = (*env)->FindClass(env, "android/view/MotionEvent");
+        if (c) {
+            mId = (*env)->GetMethodID(env, c, "getPointerId", "(I)I");
+            mX = (*env)->GetMethodID(env, c, "getX", "(I)F");
+            mY = (*env)->GetMethodID(env, c, "getY", "(I)F");
+            jmethodID m = (*env)->GetMethodID(env, c, "getPointerCount", "()I");
+            (*env)->DeleteLocalRef(env, c);
+            if (mId && mX && mY) mCount = m;
+        }
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        if (!mCount) return false;
+    }
+    int ids[10], x[10], y[10], n = (*env)->CallIntMethod(env, me, mCount);
+    if (n > 10) n = 10;
+    for (int i = 0; i < n; i++) {
+        ids[i] = (*env)->CallIntMethod(env, me, mId, i);
+        x[i] = (int)(*env)->CallFloatMethod(env, me, mX, i);
+        y[i] = (int)(*env)->CallFloatMethod(env, me, mY, i);
+    }
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return true; }
+    int act = action & 0xFF;                          // 1 UP, 3 CANCEL, 6 POINTER_UP
+    int lift = act == 1 || act == 3 ? -2 : act == 6 ? (action >> 8 & 0xFF) : -1;
+    if (MtUpdate(&mt_ui, ids, x, y, n, lift)) {
+        MtEvent e = {MT_EVENT, mt_ui.mask, {0}};
+        memcpy(e.xy, mt_ui.xy, sizeof e.xy);
+        g_InsertEvent(&e);
+    }
+    return true;
+}
+static jboolean h_MultiTouch(JNIEnv* env, jobject self, jint action, jint count, jint x1, jint y1, jint x2, jint y2, jobject me) {
+    return MtFromJava(env, me, action) ? JNI_TRUE : o_MultiTouch(env, self, action, count, x1, y1, x2, y2, me);
+}
+static jboolean h_MultiTouch4(JNIEnv* env, jobject self, jint action, jint count, jint x1, jint y1, jint x2, jint y2,
+                              jint x3, jint y3, jint x4, jint y4, jobject me) {   // dipakai Java kalau Use2Touches = false
+    (void)self; (void)count; (void)x1; (void)y1; (void)x2; (void)y2; (void)x3; (void)y3; (void)x4; (void)y4;
+    MtFromJava(env, me, action);
+    return JNI_TRUE;
+}
+static uint8_t mt_points[4 * 0x1C];                   // AND_TouchPoint Points[2] -> [4]
+static void InstallMultiTouch(void* h) {
+    g_AndTouch = (void (*)(int, int, int, int))Sym(h, "_Z14AND_TouchEventiiii");
+    g_InsertEvent = (void (*)(void*))(g_base + 0x335044);   // NVEventInsertNewest (event di x0)
+    if (!g_AndTouch || *(uint32_t*)(g_base + 0x335044) != 0xA9BE4FF4 || *(uint32_t*)(g_base + 0x335058) != 0xAA0003F3) {
+        LOGW("LEWATI K1 sentuh 4 jari: antrean event berbeda"); g_skip++; return; }
+    memcpy(mt_points, (void*)(g_base + 0x8B4EBC), 2 * 0x1C);
+    memcpy(mt_points + 2 * 0x1C, mt_points + 0x1C, 0x1C);
+    memcpy(mt_points + 3 * 0x1C, mt_points + 0x1C, 0x1C);
+    static const Word w[] = {
+        {0x320844, 0x321F03E0, 0x52800080},   // OS_PointerGetNumber: 4
+        {0x320850, 0x7100081F, 0x7100101F},   // OS_PointerGetType: < 4
+        {0x326FEC, 0x7100041F, 0x71000C1F},   // LIB_PointerGetCoordinates: <= 3
+        {0x32706C, 0x7100041F, 0x71000C1F},   // LIB_PointerGetWheel
+        {0x3270AC, 0x7100041F, 0x71000C1F},   // LIB_PointerDoubleClicked
+        {0x327040, 0x7100051F, 0x71000D1F},   // LIB_PointerGetButton
+    };
+    const uint32_t oldN[4] = {0xD10103FF, 0xF9000BF5, 0xA9024FF4, 0xA9037BFD};
+    const uint32_t oldM[4] = {0xD101C3FF, 0xF90013F9, 0xA9035FF8, 0xA90457F6};
+    if (SetGotData("K1 sentuh 4 jari: data jari", 0x851D38, 0x8B4EBC, mt_points) &&
+        HookHead("K1 sentuh 4 jari: baca event", 0x31EB04, oldN, (void*)h_NextEvent, (void**)&o_NextEvent) &&
+        PatchWords("K1 sentuh 4 jari: batas pembaca", w, 6) &&
+        HookHead("K1 sentuh 4 jari", 0x32A6D4, oldM, (void*)h_MultiTouch, (void**)&o_MultiTouch)) {
+        uint32_t* t = (uint32_t*)TrampAlloc(16);
+        intptr_t d = t ? (intptr_t)(uintptr_t)t - (intptr_t)(g_base + 0x32AB10) : 0;
+        if (t && d >= -0x8000000 && d < 0x8000000) {
+            TrampJump(t, (uintptr_t)h_MultiTouch4);
+            FlushCode((uintptr_t)t, 16);
+            Word j[1] = {{0x32AB10, 0x320003E0, 0x14000000u | ((uint32_t)(d >> 2) & 0x03FFFFFFu)}};
+            PatchWords("K1 sentuh 4 jari: multiTouchEvent4", j, 1);
+        }
+    }
+}
+
 
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
@@ -5539,6 +5671,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch15();
     // --- Batch 38 (v1.41): Mixtape dari JPatch
     InstallMixtape(h);
+    // --- Batch 39 (v1.42): sentuh 4 jari dari JPatch
+    InstallMultiTouch(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -5548,5 +5682,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 41, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 42, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
