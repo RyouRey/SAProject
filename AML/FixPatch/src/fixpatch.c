@@ -19,13 +19,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <strings.h>
 #include <math.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.34"
+#define FIXPATCH_VERSION "1.35"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1598,7 +1599,7 @@ __asm__(
     ".hidden fp_hu_stub\n"
     ".globl fp_hu_stub\n"
     "fp_hu_stub:\n"
-    // CVehicleModelInfo::SetClump: fp_hunter(mi) lalu ReduceMaterialsInVehicle(mi) seperti asli.
+    // CVehicleModelInfo::SetClump: fp_hunter(mi), lalu ReduceMaterialsInVehicle(mi) dan FindEditableMaterialList(mi) seperti asli.
     "  mov x0, x19\n"
     "  bl fp_hunter\n"
     "  mov x0, x19\n"
@@ -1606,6 +1607,9 @@ __asm__(
     "  ldr x16, [x16, :lo12:fp_hu_reduce]\n"
     "  blr x16\n"
     "  mov x0, x19\n"
+    "  adrp x16, fp_hu_find\n"
+    "  ldr x16, [x16, :lo12:fp_hu_find]\n"
+    "  blr x16\n"
     "  adrp x16, fp_hu_ret\n"
     "  ldr x16, [x16, :lo12:fp_hu_ret]\n"
     "  br x16\n"
@@ -1669,7 +1673,7 @@ static int (*g_AnimBlockIndex)(const char*);
 static void* (*g_ClumpForAllAtomics)(void*, void* (*)(void*, void*), void*);
 static const char* (*g_FrameNodeName)(void*);
 static void (*g_ClearAtomicFlag)(void*, uint16_t);
-uintptr_t fp_hu_reduce, fp_hu_ret;
+uintptr_t fp_hu_reduce, fp_hu_find, fp_hu_ret;
 void fp_hu_stub(void);
 static void* fp_hu_atomic(void* atomic, void* data) {
     (void)data;
@@ -2558,13 +2562,17 @@ static void InstallJPatchBatch4(void* h) {
             {0x6DD7D4, 0x7100C17F, 0x7104017F}, {0x6E024C, 0xF100C25F, 0xF104025F}, {0x6E0260, 0xF100C29F, 0xF104029F},
             {0x6E1BB4, 0xF100C11F, 0xF104011F},
         };
-        if (g_polyBunches && g_shStored && g_shStatic && g_pbPool &&
+        bool same = true;
+        for (int i = 0; i < 19; i++) if (*(uint32_t*)(g_base + w[i].off) != w[i].expect) {
+            LOGW("LEWATI E2 batas 48 -> 256 bayangan: 0x%X berisi %08X, bukan %08X (batas bayangan sudah diubah mod lain, mis. LimitAdjustment)", w[i].off, *(uint32_t*)(g_base + w[i].off), w[i].expect);
+            same = false; break; }
+        if (same && g_polyBunches && g_shStored && g_shStatic && g_pbPool &&
             HookSlot("E2 bayangan statis: render", 0x846A00, 0x6DFC60, (void*)h_RenderStaticShadows, (void**)&o_RenderStaticShadows) &&
             HookSlot("E2 bayangan statis: init", 0x83EFC0, 0x6DD170, (void*)h_ShadowsInit, (void**)&o_ShadowsInit) &&
             PatchWords("E2 batas 48 -> 256 bayangan", w, 19)) {
             SetGotData("E2 array bayangan tersimpan 256", 0x84D7F8, 0xCEB228, g_shStored);
             SetGotData("E2 array bayangan statis 256", 0x8511F8, 0xCF5BA8, g_shStatic);
-        } else g_skip++;
+        } else { g_skip++; free(g_shStored); free(g_shStatic); free(g_pbPool); g_shStored = g_shStatic = g_pbPool = NULL; }
     }
 }
 
@@ -3209,9 +3217,13 @@ static void InstallJPatchBatch8(void* h) {
 typedef struct { uint32_t off; const char* expect; const char* value; } BytesPatch;
 static bool PatchBytes(const char* name, const BytesPatch* p, int n) {
     for (int i = 0; i < n; i++) if (memcmp((void*)(g_base + p[i].off), p[i].expect, strlen(p[i].value))) { LOGW("LEWATI %s: isi 0x%X berbeda", name, p[i].off); g_skip++; return false; }
-    for (int i = 0; i < n; i++) { uintptr_t a = g_base + p[i].off; size_t l = strlen(p[i].value);
-        if (!MakeWritable(a, l)) { LOGW("GAGAL %s", name); g_skip++; return false; }
-        memcpy((void*)a, p[i].value, l); mprotect((void*)(a & ~((uintptr_t)getpagesize() - 1)), ((a + l + getpagesize() - 1) & ~((uintptr_t)getpagesize() - 1)) - (a & ~((uintptr_t)getpagesize() - 1)), PROT_READ); }
+    // data rodata: cukup RW (tanpa EXEC). RWX pada halaman yang sudah pernah ditulis ditolak SELinux (execmod).
+    uintptr_t page = (uintptr_t)getpagesize(), lo = ~(uintptr_t)0, hi = 0;
+    for (int i = 0; i < n; i++) { uintptr_t a = g_base + p[i].off, e = a + strlen(p[i].value); if (a < lo) lo = a; if (e > hi) hi = e; }
+    lo &= ~(page - 1); hi = (hi + page - 1) & ~(page - 1);
+    if (mprotect((void*)lo, hi - lo, PROT_READ | PROT_WRITE) != 0) { LOGW("GAGAL %s: mprotect errno %d", name, errno); g_skip++; return false; }
+    for (int i = 0; i < n; i++) memcpy((void*)(g_base + p[i].off), p[i].value, strlen(p[i].value));
+    mprotect((void*)lo, hi - lo, PROT_READ);
     LOGI("OK %s", name); g_ok++; return true;
 }
 static void InstallJPatchBatch9(void) {
@@ -3469,27 +3481,7 @@ static bool h_IsPlayerOnMission(void) { return g_hgActive ? true : o_IsPlayerOnM
 // --- H14 FixWheelsRotationSpeed: putaran roda AI mengikuti langkah waktu
 static float (*o_WheelRot)(void*, int, void*, void*, float);
 static float fp_WheelRot(void* v, int st, void* a, void* b, float r) { return o_WheelRot(v, st, a, b, r) * *g_timeStep; }
-// --- H15 FixCollisionDamagePiece: bagian rusak diambil dari sisi tabrakan yang benar
-uintptr_t fp_dp_ret;
-void fp_dp_stub(void);
-__asm__(
-    ".text\n"
-    ".hidden fp_dp_stub\n"
-    ".globl fp_dp_stub\n"
-    "fp_dp_stub:\n"
-    "  fmov w8, s8\n"
-    "  tbz w8, #31, 1f\n"
-    "  ldrb w8, [x21, #0x24]\n"
-    "  b 2f\n"
-    "1:\n"
-    "  ldrb w8, [x21, #0x21]\n"
-    "2:\n"
-    "  ldr x0, [x19, #0x128]\n"
-    "  add x22, x19, #0x128\n"
-    "  str s0, [x19, #0x124]\n"
-    "  adrp x16, fp_dp_ret\n"
-    "  ldr x16, [x16, :lo12:fp_dp_ret]\n"
-    "  br x16\n");
+// --- H15 FixCollisionDamagePiece: sudah sama dengan G11 (batch lama), tidak dipasang lagi.
 // --- H16 BoatRadioAnimationFix: animasi ganti radio di kapal tidak menimpa animasi mengemudi kapal
 static void (*o_DrivingAnims)(void*, char*, bool);
 static void* (*g_GetAssocId)(void*, uint32_t);
@@ -3635,9 +3627,8 @@ static void InstallJPatchBatch10(void* h) {
         else g_skip++; }
     if (g_timeStep) PatchBL("H14 putaran roda AI", 0x67875C, 0x97EEBFF5, (void*)fp_WheelRot, (void**)&o_WheelRot);
     else g_skip++;
-    {   fp_dp_ret = g_base + 0x4E0CD4;
-        const uint32_t old[4] = {0x394086A8, 0xF9409660, 0x9104A276, 0xBD012660};
-        PatchJump("H15 bagian rusak dari sisi tabrakan benar", 0x4E0CC4, old, (void*)fp_dp_stub); }
+    // H15 FixCollisionDamagePiece: sama persis dengan G11 (0x4E0CC4) yang sudah terpasang, tidak dipasang dua kali.
+    LOGI("H15 bagian rusak dari sisi tabrakan benar: sudah dicakup G11");
     {   g_GetAssocId = (void* (*)(void*, uint32_t))Sym(h, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpj");
         const uint32_t old[4] = {0xFC1B0FE8, 0xF90007F9, 0xA9015FF8, 0xA90257F6};
         if (g_GetAssocId) HookHead("H16 animasi radio di kapal", 0x6AFACC, old, (void*)h_DrivingAnims, (void**)&o_DrivingAnims);
@@ -4402,7 +4393,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         g_FrameNodeName = (const char* (*)(void*))Sym(h, "_Z16GetFrameNodeNameP7RwFrame");
         g_ClearAtomicFlag = (void (*)(void*, uint16_t))Sym(h, "_ZN18CVisibilityPlugins15ClearAtomicFlagEP8RpAtomict");
         fp_hu_reduce = g_base + 0x45E994; // ReduceMaterialsInVehicle
-        fp_hu_ret = g_base + 0x45E230;    // mov x0, x19; bl FindEditableMaterialList
+        fp_hu_find = g_base + 0x45EAEC;   // FindEditableMaterialList (instruksi 0x45E230-0x45E234 ikut tertimpa)
+        fp_hu_ret = g_base + 0x45E238;    // sesudah jendela 16 byte
         const uint32_t old[4] = {0xAA1303E0, 0x940001DA, 0xAA1303E0, 0x9400022E};
         if (g_AnimBlockIndex && g_ClumpForAllAtomics && g_FrameNodeName && g_ClearAtomicFlag)
             PatchJump("V14 kabin Hunter tidak hilang lewat kaca pintu", 0x45E228, old, (void*)fp_hu_stub);
@@ -4518,5 +4510,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 34, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 35, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.34
+# FixPatch (mod AML) v1.35
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.34 lengkap: `selesai: 250 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.35 lengkap: `selesai: 249 fix terpasang, 0 dilewati`. Kalau LimitAdjustment sudah menaikkan batas bayangan, E2 dilewati (1 dilewati) dan itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -222,7 +222,7 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | Kode | Masalah / fitur | Perbaikan |
 |---|---|---|
 | E1 | Objek yang muncul/hilang tidak memudar halus, kadang terlalu transparan (`FixEntityFadeOut`) | alpha modulate disimpan bertingkat (32 level) dan dikembalikan saat selesai; material yang alpha-nya sama dengan nilai pudar tidak dikali dua kali; marker 3D tidak ikut memudar |
-| E2 | Bayangan statis & bayangan tersimpan cepat habis (`BuffStaticShadowsCount`) | array bayangan diganti versi 256 entri (dari 48) lewat GOT, batas di kode dinaikkan, PolyBunch ditambah 6144 |
+| E2 | Bayangan statis & bayangan tersimpan cepat habis (`BuffStaticShadowsCount`) | array bayangan diganti versi 256 entri (dari 48) lewat GOT, batas di kode dinaikkan, PolyBunch ditambah 6144. Dipasang semua atau tidak sama sekali: kalau batas sudah diubah mod lain (LimitAdjustment), E2 dilewati utuh |
 
 ## Fix batch 27 (v1.27, bayangan real-time dari JPatch)
 | Kode | Masalah / fitur | Perbaikan |
@@ -319,7 +319,7 @@ Tidak dipasang dari kelompok ini: fitur High FPS (tidak berpengaruh di 30 fps), 
 | H12 | mobil terkunci yang masih utuh tidak dihapus dari jalan (`Re3_DontRemoveLockedCars`) |
 | H13 | geng tetap bermusuhan saat misi (`MIX_HostileGangs`) |
 | H14 | putaran roda mobil AI mengikuti langkah waktu (`FixWheelsRotationSpeed`) |
-| H15 | bagian rusak diambil dari sisi tabrakan yang benar (`FixCollisionDamagePiece`) |
+| H15 | bagian rusak diambil dari sisi tabrakan yang benar (`FixCollisionDamagePiece`) — sejak v1.35 tidak dipasang lagi karena sama dengan G11 yang sudah ada |
 | H16 | animasi ganti radio di kapal tidak merusak animasi mengemudi kapal (`BoatRadioAnimationFix`) |
 | H17 | popup statistik tidak muncul saat cutscene/menu/pesan besar (`FixStatUpdatePopup`) |
 | H18 | arah naik/turun saat menyelam dibalik (`InverseSwimmingDivingControl`) |
@@ -360,3 +360,12 @@ Tidak dipasang: `RandomLicensePlates` (bertumpuk dengan V20), `FixPlanesGenerati
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
 `CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang sh build.sh`.
+
+## Perbaikan v1.35
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| V14 | crash SIGILL saat model kendaraan dimuat (`CVehicleModelInfo::SetClump`, libGTASA+0x45E234): stub kembali ke 0x45E230, di tengah lompatan 16 byte yang ditulis PatchJump | stub sekarang ikut menjalankan `FindEditableMaterialList` lalu kembali ke 0x45E238, sesudah jendela patch |
+| X15 | `GAGAL` saat menulis teks shader di rodata (izin RWX pada halaman yang sudah ditulis ditolak) | rodata dibuka RW saja, semua bagian ditulis sekali jalan |
+| E2 | kait render/init terpasang walau batas bayangan gagal diubah | batas dicek dulu, kalau beda semua bagian E2 dilewati |
+| H15 | dobel dengan G11 di 0x4E0CC4 | H15 dihapus, G11 tetap |
