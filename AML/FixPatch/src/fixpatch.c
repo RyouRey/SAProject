@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.22"
+#define FIXPATCH_VERSION "1.23"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2125,6 +2125,16 @@ static void h_AddLightB(uint8_t type, V3f pos, V3f dir, float rad, float r, floa
     LightShadow(pos, (uintptr_t)on);
 }
 
+// --- F8 NotForcedToCloseVehDoor: CJ batal menutup pintu kendaraan bila stik jalan digerakkan
+static bool (*o_GetTargetDoor)(void*, bool);
+static int16_t (*g_WalkLR)(void*);
+static int16_t (*g_WalkUD)(void*);
+static bool h_GetTargetDoor(void* pad, bool b) {
+    if (o_GetTargetDoor(pad, b)) return true;
+    if (g_WalkLR(pad)) return true;
+    return g_WalkUD(pad) != 0;
+}
+
 static void InstallJPatchBatch(void* h) {
     // S1 RLEDecompressCrashFix: buffer tekstur dialokasikan lebih besar
     {
@@ -2208,6 +2218,13 @@ static void InstallJPatchBatch(void* h) {
             PatchBL("F7 bayangan cahaya lampu tiang: lampu mati", 0x6C84F8, 0x97ED6D62, (void*)h_AddLightA, (void**)&o_AddLightA) &&
             PatchBL("F7 bayangan cahaya lampu tiang: lampu nyala", 0x6C8564, 0x97ED6D47, (void*)h_AddLightB, (void**)&o_AddLightB))
             PatchWords("F7 bayangan cahaya lampu tiang: flag nyala", arg, 2);
+        else g_skip++;
+    }
+    {   // F8
+        g_WalkLR = (int16_t (*)(void*))Sym(h, "_ZN4CPad19GetPedWalkLeftRightEv");
+        g_WalkUD = (int16_t (*)(void*))Sym(h, "_ZN4CPad16GetPedWalkUpDownEv");
+        if (g_WalkLR && g_WalkUD)
+            PatchBL("F8 tidak dipaksa menutup pintu kendaraan", 0x60F990, 0x97F02814, (void*)h_GetTargetDoor, (void**)&o_GetTargetDoor);
         else g_skip++;
     }
 }
@@ -2756,5 +2773,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 22, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 23, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

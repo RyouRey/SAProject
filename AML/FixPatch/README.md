@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.22
+# FixPatch (mod AML) v1.23
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.22 lengkap: `selesai: 106 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.23 lengkap: `selesai: 107 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -173,7 +173,7 @@ Dicek tapi tidak perlu di Android: crosshair kamera foto geng saat bawa sniper (
 | V21 | Senjata yang dipegang tidak terlihat lewat jendela mobil; cahaya ped pemegang senjata "bocor" ke objek lain | senjata digambar langsung bersama ped (di bawah cahayanya); lintasan akhir hanya menggambar kilatan moncong lalu melepas cahaya ped |
 | V22 | Hanya pemain yang bayangannya membawa senjata/jetpack | bayangan real-time semua ped ikut menggambar senjata & jetpack (tetap hanya di setelan bayangan High) |
 
-## Fix batch 23 (v1.22, dari JPatch)
+## Fix batch 23 (v1.22–v1.23, dari JPatch)
 Titik patch dan cara patch disamakan dengan JPatch karya RusJJ (dibaca dari log AMLSpy dan disassembly
 libJPatch64.so), kodenya ditulis ulang. Nama di kurung = key config JPatch. Jangan dipasang bersama JPatch
 untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
@@ -192,6 +192,7 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | F5 | Kereta, kapal, heli, pesawat tidak punya / beda bayangan (`FixVehicleShadows`) | semua tipe lewat jalur bayangan mobil; kereta & kapal menyimpan bayangan di PreRender |
 | F6 | Kamera langsung kembali ke belakang CJ / kendaraan (`PCCamera`) | 1 detik setelah kamera digeser, kode auto-follow di FollowPed/FollowCar dimatikan, lalu dipasang lagi; stik tidak menarik kamera saat masuk kendaraan |
 | F7 | Lampu jalan/tiang tidak memberi bayangan cahaya di tanah (`BackPolesLightShadow`, `BuffDistForLightShadows`) | AddLight di `ProcessLightsForEntity` menerima flag nyala, lalu bayangan statis dari data 2dEffect disimpan (jarak 120); jarak bayangan lampu lalu lintas & api 40 menjadi 120 |
+| F8 | CJ tetap menutup pintu walau pemain sudah ingin jalan (`NotForcedToCloseVehDoor`, v1.23) | saat mulai menutup pintu dari luar, gerakan stik jalan (selain tombol bidik) membatalkan animasi tutup pintu |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
