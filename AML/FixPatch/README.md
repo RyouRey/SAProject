@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.35
+# FixPatch (mod AML) v1.36
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.35 lengkap: `selesai: 249 fix terpasang, 0 dilewati`. Kalau LimitAdjustment sudah menaikkan batas bayangan, E2 dilewati (1 dilewati) dan itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.36 lengkap: `selesai: 251 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `243 fix terpasang, 1 dilewati` (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -369,3 +369,9 @@ Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
 | X15 | `GAGAL` saat menulis teks shader di rodata (izin RWX pada halaman yang sudah ditulis ditolak) | rodata dibuka RW saja, semua bagian ditulis sekali jalan |
 | E2 | kait render/init terpasang walau batas bayangan gagal diubah | batas dicek dulu, kalau beda semua bagian E2 dilewati |
 | H15 | dobel dengan G11 di 0x4E0CC4 | H15 dihapus, G11 tetap |
+
+## Perbaikan v1.36
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| C3 | `simbol tidak ada: _ZN6CPools15ms_pObjectPoolE`, CObject::Create saat pool penuh tidak pernah terpasang (2 dilewati) | nama simbol salah ketik, yang benar `_ZN6CPools14ms_pObjectPoolE` |

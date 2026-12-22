@@ -26,7 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.35"
+#define FIXPATCH_VERSION "1.36"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3968,7 +3968,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     HookSlot("C1 GetIsLineOfSightClear koordinat rusak", 0x840D80, 0x5075A4, (void*)h_GetIsLineOfSightClear, (void**)&o_GetIsLineOfSightClear);
     HookSlot("C2 ColModel::AllocateData data sampah", 0x842EB0, 0x3A48AC, (void*)h_AllocateData, (void**)&o_AllocateData);
 
-    g_objPool = (void**)Sym(h, "_ZN6CPools15ms_pObjectPoolE");
+    g_objPool = (void**)Sym(h, "_ZN6CPools14ms_pObjectPoolE");
     g_WorldRemove = (void (*)(void*))Sym(h, "_ZN6CWorld6RemoveEP7CEntity");
     if (g_objPool && g_WorldRemove) {
         HookSlot("C3 CObject::Create(model) pool penuh", 0x846270, 0x53C19C, (void*)h_CreateI, (void**)&o_CreateI);
@@ -4510,5 +4510,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 35, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 36, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
