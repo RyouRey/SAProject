@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.25
+# FixPatch (mod AML) v1.26
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.25 lengkap: `selesai: 126 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.26 lengkap: `selesai: 135 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -217,6 +217,12 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | R9 | Warna detail bagian mobil yang lepas salah (`FixWrongCarDetailsColor`) | warna material dikembalikan setelah bagian mobil dirender |
 | R10 | Tekstur hijau (`FixGreenTextures`) | tekstur detail bawaan tidak dipasang sebagai tekstur detail |
 | R11 | Arah cahaya matahari tidak mengikuti posisi matahari (`DirectionalSunLight`) | setelah `CGame::Process`, arah cahaya disalin dari vektor matahari timecyc |
+
+## Fix batch 26 (v1.26, rendering lanjutan dari JPatch)
+| Kode | Masalah / fitur | Perbaikan |
+|---|---|---|
+| E1 | Objek yang muncul/hilang tidak memudar halus, kadang terlalu transparan (`FixEntityFadeOut`) | alpha modulate disimpan bertingkat (32 level) dan dikembalikan saat selesai; material yang alpha-nya sama dengan nilai pudar tidak dikali dua kali; marker 3D tidak ikut memudar |
+| E2 | Bayangan statis & bayangan tersimpan cepat habis (`BuffStaticShadowsCount`) | array bayangan diganti versi 256 entri (dari 48) lewat GOT, batas di kode dinaikkan, PolyBunch ditambah 6144 |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

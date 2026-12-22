@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.25"
+#define FIXPATCH_VERSION "1.26"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2452,6 +2452,122 @@ static void InstallJPatchBatch3(void* h) {
     }
 }
 
+// ================================================================ Batch 26: rendering lanjutan dari JPatch (RusJJ)
+// --- E1 FixEntityFadeOut: alpha modulate bertingkat (objek memudar di dalam objek memudar), dan
+// material yang alpha-nya sama dengan nilai modulate tidak dikali dua kali.
+#define FADE_MAX 32
+static int g_fadeDepth;
+static float g_fadePrev[FADE_MAX], g_fadeParam[FADE_MAX];
+static float* g_curAlphaMod;
+static void (*o_EnableAlphaMod)(float);
+static void (*o_DisableAlphaMod)(void);
+static void (*o_SetMatProps)(const void*, uint32_t);
+static float* (*g_GetMatParam)(uint32_t);
+static void h_EnableAlphaMod(float a) {
+    int d = g_fadeDepth;
+    if (d >= FADE_MAX) {
+        a *= *g_curAlphaMod;
+    } else if (d >= 1) {
+        g_fadePrev[d] = *g_curAlphaMod;
+        g_fadeParam[d] = a;
+        a *= g_fadePrev[d];
+    } else if (d == 0) {
+        g_fadePrev[0] = 1.0f;
+        g_fadeParam[0] = a;
+    }
+    g_fadeDepth = d + 1;
+    o_EnableAlphaMod(a);
+}
+static void h_DisableAlphaMod(void) {
+    o_DisableAlphaMod();
+    int d = g_fadeDepth;
+    if (d < 1) return;
+    g_fadeDepth = d - 1;
+    if (d <= FADE_MAX) *g_curAlphaMod = g_fadePrev[d - 1];
+}
+static void h_SetMatProps(const void* mat, uint32_t flags) {
+    o_SetMatProps(mat, flags);
+    if (!(flags & 0x40)) return; // rpGEOMETRYMODULATEMATERIALCOLOR
+    const uint8_t* m = (const uint8_t*)mat;
+    if (*(const uint32_t*)(m + 8) == 0xFFFFFFFFu) return;
+    uint32_t k = (uint32_t)(g_fadeDepth - 1);
+    if (k > FADE_MAX - 1) return;
+    float v = fabsf(g_fadeParam[k] + (float)m[0xB] / -255.0f);
+    if (v < 0.001f) g_GetMatParam(0x1200)[3] = 1.0f; // alpha material = 1
+}
+
+// --- E2 BuffStaticShadowsCount: 48 -> 256 bayangan statis/tersimpan, PolyBunch +6144
+#define SH_COUNT 256
+#define PB_EXTRA 6144
+static uint8_t* g_shStored;  // pengganti CShadows::asShadowsStored (0x40 per entri)
+static uint8_t* g_shStatic;  // pengganti CShadows::aStaticShadows (0x50 per entri)
+static uint8_t* g_pbPool;    // PolyBunch tambahan (0x70 per entri, next di +0x58)
+static uint8_t* g_polyBunches;
+static void (*o_RenderStaticShadows)(bool);
+static void (*o_ShadowsInit)(void);
+static void h_RenderStaticShadows(bool b) {
+    for (int i = 48; i < SH_COUNT; i++) g_shStatic[i * 0x50 + 0x47] = 0;
+    o_RenderStaticShadows(b);
+}
+static void h_ShadowsInit(void) {
+    o_ShadowsInit();
+    for (int i = 0; i < PB_EXTRA - 1; i++) *(uint8_t**)(g_pbPool + i * 0x70 + 0x58) = g_pbPool + (i + 1) * 0x70;
+    *(uint8_t**)(g_pbPool + (PB_EXTRA - 1) * 0x70 + 0x58) = NULL;
+    *(uint8_t**)(g_polyBunches + 359 * 0x70 + 0x58) = g_pbPool; // ujung daftar kosong bawaan -> pool tambahan
+}
+// Ganti isi slot GOT data (alamat variabel) bila masih menunjuk ke variabel aslinya.
+static bool SetGotData(const char* name, uint32_t slot, uint32_t var, void* to) {
+    void** p = (void**)(g_base + slot);
+    if ((uintptr_t)*p != g_base + var) { LOGW("LEWATI %s: slot GOT sudah diubah", name); g_skip++; return false; }
+    uintptr_t page = (uintptr_t)getpagesize(), a = (uintptr_t)p & ~(page - 1);
+    if (mprotect((void*)a, page, PROT_READ | PROT_WRITE) != 0) { LOGW("GAGAL %s: GOT tidak bisa ditulis", name); g_skip++; return false; }
+    *(void* volatile*)p = to;
+    mprotect((void*)a, page, PROT_READ);
+    LOGI("OK %s", name);
+    g_ok++;
+    return true;
+}
+
+static void InstallJPatchBatch4(void* h) {
+    {   // E1
+        g_curAlphaMod = (float*)Sym(h, "curAlphaModulate");
+        g_GetMatParam = (float* (*)(uint32_t))Sym(h, "_Z20GetMaterialParameterj");
+        static const Word w[] = {
+            {0x253514, 0x37B80089, 0x14000004}, // EvaluateRenderFlags: flag alpha tidak dibuang
+            {0x6E76F4, 0x97ECFBFB, 0xD503201F}, // C3dMarker::Render tanpa alpha modulate
+            {0x6E7748, 0x97ECDDA6, 0xD503201F},
+        };
+        if (g_curAlphaMod && g_GetMatParam &&
+            HookSlot("E1 objek memudar: enable", 0x844420, 0x24D834, (void*)h_EnableAlphaMod, (void**)&o_EnableAlphaMod) &&
+            HookSlot("E1 objek memudar: disable", 0x8407A0, 0x24D804, (void*)h_DisableAlphaMod, (void**)&o_DisableAlphaMod) &&
+            HookSlot("E1 objek memudar: material", 0x845F18, 0x2CCED0, (void*)h_SetMatProps, (void**)&o_SetMatProps))
+            PatchWords("E1 objek memudar dengan benar", w, 3);
+        else g_skip++;
+    }
+    {   // E2
+        g_polyBunches = (uint8_t*)Sym(h, "_ZN8CShadows12aPolyBunchesE");
+        g_shStored = (uint8_t*)calloc(SH_COUNT, 0x40);
+        g_shStatic = (uint8_t*)calloc(SH_COUNT, 0x50);
+        g_pbPool = (uint8_t*)calloc(PB_EXTRA, 0x70);
+        static const Word w[] = {
+            {0x6DDC3C, 0xF100BD3F, 0xF103F93F}, {0x6DDC5C, 0xF100BD3F, 0xF103F93F}, {0x6DDC7C, 0xF100BD3F, 0xF103F93F},
+            {0x6DDC9C, 0xF100BD3F, 0xF103F93F}, {0x6DDCBC, 0xF100BD3F, 0xF103F93F}, {0x6DDCE8, 0xF100BD3F, 0xF103F93F},
+            {0x6DDD74, 0xF100BD3F, 0xF103F93F}, {0x6DE328, 0x7100BD5F, 0x7103F95F}, {0x6DE37C, 0x7100BD5F, 0x7103F95F},
+            {0x6DE738, 0xF100BD5F, 0xF103F95F}, {0x6DEA5C, 0xF100BD3F, 0xF103F93F}, {0x6E2480, 0x7100BD3F, 0x7103F93F},
+            {0x6E24A4, 0x7100BD3F, 0x7103F93F}, {0x6DD798, 0xF100BD1F, 0xF103FD1F}, {0x6DD7C4, 0x7100BD7F, 0x7103FD7F},
+            {0x6DD7D4, 0x7100C17F, 0x7104017F}, {0x6E024C, 0xF100C25F, 0xF104025F}, {0x6E0260, 0xF100C29F, 0xF104029F},
+            {0x6E1BB4, 0xF100C11F, 0xF104011F},
+        };
+        if (g_polyBunches && g_shStored && g_shStatic && g_pbPool &&
+            HookSlot("E2 bayangan statis: render", 0x846A00, 0x6DFC60, (void*)h_RenderStaticShadows, (void**)&o_RenderStaticShadows) &&
+            HookSlot("E2 bayangan statis: init", 0x83EFC0, 0x6DD170, (void*)h_ShadowsInit, (void**)&o_ShadowsInit) &&
+            PatchWords("E2 batas 48 -> 256 bayangan", w, 19)) {
+            SetGotData("E2 array bayangan tersimpan 256", 0x84D7F8, 0xCEB228, g_shStored);
+            SetGotData("E2 array bayangan statis 256", 0x8511F8, 0xCF5BA8, g_shStatic);
+        } else g_skip++;
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -2991,6 +3107,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch2(h);
     // --- Batch 25 (v1.25): rendering dari JPatch
     InstallJPatchBatch3(h);
+    // --- Batch 26 (v1.26): rendering lanjutan dari JPatch
+    InstallJPatchBatch4(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -3000,5 +3118,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 25, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 26, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
