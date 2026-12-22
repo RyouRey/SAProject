@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.9"
+#define FIXPATCH_VERSION "1.10"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -481,6 +481,29 @@ __attribute__((visibility("hidden"))) void fp_moving_parts(uint8_t* car) {
     }
 }
 
+// ---------------------------------------------------------------- C5: kereta yang tersimpan di garasi membuat crash
+// CStoredCar::RestoreCar tidak punya kasus kereta, jadi kereta yang tersimpan (lewat mod/trik) dibuat sebagai
+// CAutomobile dan game crash. Fix: kereta tidak dikeluarkan, slot garasinya dikosongkan.
+__attribute__((visibility("hidden"))) int fp_stored_train(uint8_t* sc) {
+    int model = *(uint16_t*)(sc + 0x12);
+    uint8_t* mi = model ? (uint8_t*)g_modelInfo[model] : NULL;
+    if (!mi || *(int32_t*)(mi + 0x6C) != 6) return 0; // VEHICLE_TYPE_TRAIN
+    *(uint16_t*)(sc + 0x12) = 0;
+    LOGW("C5: kereta (model %d) di garasi dibuang agar tidak crash", model);
+    return 1;
+}
+
+// ---------------------------------------------------------------- V11: LOD muncul terlalu dekat dengan kendaraan RC
+// CRenderer::ConstructRenderList menghitung skala jarak LOD dari posisi CJ, padahal kamera mengikuti kendaraan RC
+// (misi Supply Lines, mobil RC). Fix (SilentPatch): kendaraan pemain/RC dipakai di tempat CJ untuk tes itu.
+static void* (*g_FindPlayerPed)(int);
+static void* (*g_FindPlayerVehicle)(int, bool);
+__attribute__((visibility("hidden"))) void* fp_lod_focus(void) {
+    void* ped = g_FindPlayerPed(-1);
+    void* veh = g_FindPlayerVehicle(-1, true); // kendaraan RC bila ada, kalau tidak kendaraan yang dinaiki
+    return veh ? veh : ped;
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -519,6 +542,9 @@ void fp_ex_stub(void);
 void fp_fr_stub(void);
 uintptr_t fp_pr_cont;
 void fp_pr_stub(void);
+uintptr_t fp_sc_cont, fp_lod_none, fp_lod_ret;
+void fp_sc_stub(void);
+void fp_lod_stub(void);
 
 __asm__(
     ".text\n"
@@ -995,6 +1021,45 @@ __asm__(
     "  stp d11, d10, [sp, #0x160]\n"
     "  adrp x16, fp_pr_cont\n"
     "  ldr x16, [x16, :lo12:fp_pr_cont]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_sc_stub\n"
+    ".globl fp_sc_stub\n"
+    "fp_sc_stub:\n"
+    // CStoredCar::RestoreCar (awal fungsi): kereta -> NULL, selain itu fungsi asli.
+    "  stp x29, x30, [sp, #-32]!\n"
+    "  mov x29, sp\n"
+    "  str x0, [sp, #16]\n"
+    "  bl fp_stored_train\n"
+    "  cbz w0, 1f\n"
+    "  ldp x29, x30, [sp], #32\n"
+    "  mov x0, xzr\n"
+    "  ret\n"
+    "1: ldr x0, [sp, #16]\n"
+    "  ldp x29, x30, [sp], #32\n"
+    "  str x21, [sp, #-0x30]!\n"
+    "  stp x20, x19, [sp, #0x10]\n"
+    "  stp x29, x30, [sp, #0x20]\n"
+    "  add x29, sp, #0x20\n"
+    "  adrp x16, fp_sc_cont\n"
+    "  ldr x16, [x16, :lo12:fp_sc_cont]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_lod_stub\n"
+    ".globl fp_lod_stub\n"
+    "fp_lod_stub:\n"
+    // CRenderer::ConstructRenderList: "pemain" untuk tes area & ketinggian = kendaraan pemain/RC bila ada.
+    "  bl fp_lod_focus\n"
+    "  mov x20, x0\n"
+    "  cbnz x20, 1f\n"
+    "  adrp x16, fp_lod_none\n"
+    "  ldr x16, [x16, :lo12:fp_lod_none]\n"
+    "  br x16\n"
+    "1: ldrb w8, [x20, #0x4b]\n"
+    "  adrp x16, fp_lod_ret\n"
+    "  ldr x16, [x16, :lo12:fp_lod_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1295,6 +1360,23 @@ __attribute__((constructor)) static void FixPatchInit(void) {
             PatchJump("V10 bagian bergerak (Phoenix, Sweeper, Newsvan)", 0x67A600, old, (void*)fp_pr_stub);
         else g_skip++;
     }
+    // --- Batch 11
+    {   // C5 kereta di garasi
+        if (!g_modelInfo) g_modelInfo = (void**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
+        fp_sc_cont = g_base + 0x3D9B70;
+        const uint32_t old[4] = {0xF81D0FF5, 0xA9014FF4, 0xA9027BFD, 0x910083FD};
+        if (g_modelInfo) PatchJump("C5 kereta di garasi tidak crash", 0x3D9B60, old, (void*)fp_sc_stub);
+        else g_skip++;
+    }
+    {   // V11 LOD dengan kendaraan RC
+        g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+        g_FindPlayerVehicle = (void* (*)(int, bool))Sym(h, "_Z17FindPlayerVehicleib");
+        fp_lod_none = g_base + 0x4F4BDC;
+        fp_lod_ret = g_base + 0x4F4AE8;
+        const uint32_t old[4] = {0x97F4CD3A, 0xAA0003F4, 0xB40007F4, 0x39412E88};
+        if (g_FindPlayerPed && g_FindPlayerVehicle) PatchJump("V11 LOD dengan kendaraan RC", 0x4F4AD8, old, (void*)fp_lod_stub);
+        else g_skip++;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1304,5 +1386,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 9, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 10, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
