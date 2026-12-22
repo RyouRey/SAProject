@@ -12,6 +12,8 @@
 //      3. lompat ke stub asm di .so ini (16 byte: LDR X16,#8 / BR X16 / alamat), stub kembali lewat X16.
 //  - Hasil tiap fix ditulis ke Android/data/<paket>/cache/FixPatch.log dan logcat (tag FixPatch).
 #include <android/log.h>
+#include <android/looper.h>
+#include <android/sensor.h>
 #include <dlfcn.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -34,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.48"
+#define FIXPATCH_VERSION "1.49"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -5466,7 +5468,9 @@ static atomic_uint g_idleCount;
 static bool g_spDone;
 static int g_spType, g_spRes;
 static char* g_spName;
+static void GyTick(void);
 static void h_IdleS(void* p, bool b) {
+    GyTick();
     if (!atomic_load(&g_haveGameThread)) { g_gameThread = pthread_self(); atomic_store(&g_haveGameThread, true); }
     atomic_fetch_add(&g_idleCount, 1);
     if (atomic_load(&g_spWant)) {
@@ -5956,6 +5960,205 @@ static void InstallAimWalk(void* h) {
     int* b = (int*)Sym(h, "ACQUIRED_FREEAIM_STATIC_LIM_B");
     if (!a || !b) { g_skip++; return; }
     if (PatchWords("R1 jalan sambil membidik orang pertama", w, 10)) *a = *b = 0x7FFFFFFF; // .data, bisa ditulis
+}
+
+// ---------------------------------------------------------------- Batch 46 (v1.49): bidik dengan giroskop
+// Logika JPatch (GyroscopeAiming_*): sebelum kamera bidik dihitung, sudutnya digeser menurut putaran HP.
+// Bedanya: putaran dijumlah dari waktu tiap data sensor (bukan data terakhir x lama frame), jadi sama di fps berapa pun,
+// dan sensornya hanya menyala saat membidik. Setelannya memakai slot MS_ReplayKit (sisa iPhone, tidak dipakai di Android),
+// jadi ikut tersimpan di file setelan game dan tampil di menu asli maupun ModernUI.
+enum { kGySlot = 36, kGyMax = 7 };
+static const float kGySens[kGyMax + 1] = {0, 0.5f, 1, 1.5f, 2, 3, 4, 5};
+static const char* const kGyKeys[kGyMax + 2] = {"FEM_OFF", "FP_GY1", "FP_GY2", "FP_GY3", "FP_GY4", "FP_GY5", "FP_GY6", "FP_GY7", ""};
+static const char16_t* const kGyText[kGyMax + 1] = {u"Gyroscope Aiming", u"50%", u"100%", u"150%", u"200%", u"300%", u"400%", u"500%"};
+typedef struct { const char* name; const char* const* values; int value, def, min, max; bool visible; int type; } GySetting; // MobileSettings::Setting
+typedef struct { int def, min, max, type; const char* name; const char* const* values; bool force; } GySetup;             // SettingSetup
+_Static_assert(sizeof(GySetting) == 40 && sizeof(GySetup) == 40, "ukuran setelan");
+
+static GySetting* g_gySet;
+static const unsigned* g_gyFrameNo;
+static int (*g_gyOrient)(void);
+static void* (*g_gyNew)(size_t);
+static void (*g_gyAddItem)(void*, void*);
+static uintptr_t g_gyRowVt;
+
+static ASensorManager* g_gyMgr;
+static const ASensor* g_gySensor;
+static ASensorEventQueue* g_gyQueue;
+static bool g_gyLooked, g_gyOpened, g_gyOn;
+static int64_t g_gyUse, g_gyRotAt, g_gyLast; // ms, ms, waktu data terakhir (ns)
+static int g_gyRot;
+static unsigned g_gySeen;
+static float g_gyYaw, g_gyPitch;
+
+static int64_t GyNow(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+
+static bool GyHas(void) {
+    if (!g_gyLooked) {
+        g_gyLooked = true;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        g_gyMgr = ASensorManager_getInstance(); // versi baru butuh Android 8, yang lama masih jalan di semua versi
+#pragma clang diagnostic pop
+        g_gySensor = g_gyMgr ? ASensorManager_getDefaultSensor(g_gyMgr, ASENSOR_TYPE_GYROSCOPE) : NULL;
+        LOGI("Y1 giroskop: %s", g_gySensor ? ASensor_getName(g_gySensor) : "HP ini tidak punya, baris menunya tidak ditampilkan");
+    }
+    return g_gySensor != NULL;
+}
+
+// Putaran HP (sumbu HP) menjadi putaran kamera menurut arah layar: yaw + = kiri, pitch + = atas.
+static void GyMap(int rot, float x, float y, float* yaw, float* pitch) {
+    switch (rot) {
+    case 0: *yaw = y; *pitch = x; break;
+    case 2: *yaw = -y; *pitch = -x; break;
+    case 3: *yaw = -x; *pitch = y; break;
+    default: *yaw = x; *pitch = -y; break;
+    }
+}
+// Satu data sensor: tambah putaran sejak data sebelumnya. Getaran di bawah 0,02 rad/dtk diperhalus.
+static void GyAdd(int64_t ts, float x, float y) {
+    float dt = g_gyLast ? (float)(ts - g_gyLast) * 1e-9f : 0;
+    g_gyLast = ts;
+    if (!(dt > 0) || dt > 0.1f || !isfinite(x) || !isfinite(y)) return;
+    float m = sqrtf(x * x + y * y), k = m < 0.02f ? m / 0.02f : 1, yaw, pitch;
+    GyMap(g_gyRot, x, y, &yaw, &pitch);
+    g_gyYaw += yaw * k * dt;
+    g_gyPitch += pitch * k * dt;
+}
+
+static void GyOff(void) {
+    if (!g_gyOn) return;
+    ASensorEventQueue_disableSensor(g_gyQueue, g_gySensor);
+    g_gyOn = false;
+}
+// Tiap frame (juga di menu): matikan sensor kalau sudah 1 detik tidak membidik.
+static void GyTick(void) { if (g_gyOn && GyNow() - g_gyUse > 1000) GyOff(); }
+
+// Putaran sejak frame sebelumnya (radian, sudah dikali sensitivitas). false = tidak dipakai.
+static bool GyRead(float* yaw, float* pitch) {
+    int v = g_gySet[kGySlot].value;
+    if (v < 1 || v > kGyMax || !GyHas()) return false;
+    int64_t now = GyNow();
+    if (!g_gyOpened) {
+        g_gyOpened = true;
+        ALooper* lp = ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS);
+        g_gyQueue = lp ? ASensorManager_createEventQueue(g_gyMgr, lp, 1, NULL, NULL) : NULL;
+        if (!g_gyQueue) LOGW("Y1 giroskop: antrean sensor gagal dibuat");
+    }
+    if (!g_gyQueue) return false;
+    if (*g_gyFrameNo != g_gySeen || !g_gyOn) {
+        bool fresh = !g_gyOn || now - g_gyUse > 250;
+        g_gySeen = *g_gyFrameNo;
+        if (!g_gyOn) {
+            if (ASensorEventQueue_enableSensor(g_gyQueue, g_gySensor) < 0) return false;
+            int us = ASensor_getMinDelay(g_gySensor);
+            if (us < 8333) us = 8333; // 120 Hz: di bawah batas Android 12 tanpa izin khusus
+            if (ASensorEventQueue_setEventRate(g_gyQueue, g_gySensor, us) < 0) ASensorEventQueue_setEventRate(g_gyQueue, g_gySensor, 20000);
+            g_gyOn = true;
+        }
+        if (fresh || now - g_gyRotAt > 500) { g_gyRot = g_gyOrient(); g_gyRotAt = now; }
+        g_gyUse = now;
+        g_gyYaw = g_gyPitch = 0;
+        ASensorEvent e[8];
+        ssize_t n;
+        while ((n = ASensorEventQueue_getEvents(g_gyQueue, e, 8)) > 0)
+            for (ssize_t i = 0; i < n; i++)
+                if (e[i].type == ASENSOR_TYPE_GYROSCOPE) GyAdd(e[i].timestamp, e[i].data[0], e[i].data[1]);
+        if (fresh) g_gyYaw = g_gyPitch = 0; // sisa dari bidikan sebelumnya tidak dipakai
+    }
+    *yaw = g_gyYaw * kGySens[v];
+    *pitch = g_gyPitch * kGySens[v];
+    return true;
+}
+
+typedef void (*GyCam_t)(char*, const float*, float, float, float);
+static GyCam_t o_GyCam1, o_GyCam3;
+static void GyFirst(char* cam) { // orang pertama: makin diperbesar makin halus, sama seperti JPatch
+    float yaw, pitch;
+    if (!GyRead(&yaw, &pitch)) return;
+    float z = *(float*)(cam + 0x8C) / 70.0f;
+    if (!(z > 0.2f)) z = 0.2f;
+    *(float*)(cam + 0x94) += yaw * z;
+    *(float*)(cam + 0x84) += pitch * z;
+}
+static void h_GyCam1(char* cam, const float* target, float a, float b, float c) { // sniper, kamera, minigun heli
+    GyFirst(cam);
+    o_GyCam1(cam, target, a, b, c);
+}
+static void (*o_GyRocket)(char*, const float*, float, float, float, bool);
+static void h_GyRocket(char* cam, const float* target, float a, float b, float c, bool heat) { // peluncur roket (tidak ada di JPatch)
+    GyFirst(cam);
+    o_GyRocket(cam, target, a, b, c, heat);
+}
+static void h_GyCam3(char* cam, const float* target, float a, float b, float c) { // orang ketiga
+    char* ped = (char*)g_FindPlayerPed(-1);
+    float yaw, pitch;
+    // tangan kosong, atau sedang mengunci target: kamera diatur game
+    if (ped && *(int*)(ped + *(signed char*)(ped + 0x8DC) * 32 + 0x730) && !*(void**)(ped + 0x8E0) && GyRead(&yaw, &pitch)) {
+        *(float*)(cam + 0x94) += yaw;
+        *(float*)(cam + 0x84) += pitch;
+    }
+    o_GyCam3(cam, target, a, b, c);
+}
+
+static const uint16_t* (*o_GyText)(void*, const char*);
+static const uint16_t* h_GyText(void* self, const char* key) {
+    if (key && key[0] == 'F' && key[1] == 'P' && key[2] == '_' && key[3] == 'G' && key[4] == 'Y') {
+        if (key[5] == 'R') return (const uint16_t*)kGyText[0];
+        if (key[5] >= '1' && key[5] <= '0' + kGyMax) return (const uint16_t*)kGyText[key[5] - '0'];
+    }
+    return o_GyText(self, key);
+}
+
+static void GySlotSetup(void) {
+    GySetting* s = &g_gySet[kGySlot];
+    s->name = "FP_GYR"; s->values = kGyKeys;
+    s->def = s->min = 0; s->max = kGyMax; s->type = 0; s->visible = true;
+    if (s->value < 0 || s->value > kGyMax) s->value = 0;
+}
+static void (*o_GyControls)(char*);
+static void h_GyControls(char* scr) { // ControlsScreen: tambah satu baris, tepat di atas "kembalikan ke bawaan"
+    o_GyControls(scr);
+    if (!GyHas()) return;
+    GySlotSetup();
+    char* r = (char*)g_gyNew(0x28);
+    if (!r) return;
+    memset(r, 0, 0x28);
+    *(uintptr_t*)r = g_gyRowVt;
+    *(const char**)(r + 8) = g_gySet[kGySlot].name;
+    *(int*)(r + 0x10) = kGySlot;
+    g_gyAddItem(scr, r);
+    int n = *(int*)(scr + 0x24);
+    void** list = *(void***)(scr + 0x28);
+    if (n >= 2) { void* t = list[n - 1]; list[n - 1] = list[n - 2]; list[n - 2] = t; }
+}
+
+static void InstallGyro(void* h) {
+    static const uint32_t old[4] = {0xA9BE4FF4, 0xA9017BFD, 0x910043FD, 0xAA0103F4};
+    static const Word rec[] = {{0x3872C8, 0xB945B108, 0x2A1F03E8}, {0x3873AC, 0xB945B108, 0x2A1F03E8}}; // rekam layar iOS: selalu mati
+    g_gySet = (GySetting*)Sym(h, "_ZN14MobileSettings8settingsE");
+    GySetup* setup = (GySetup*)Sym(h, "setupValues");
+    g_gyFrameNo = (const unsigned*)Sym(h, "_ZN6CTimer14m_FrameCounterE");
+    g_gyOrient = (int (*)(void))Sym(h, "_Z21NVEventGetOrientationv");
+    g_gyNew = (void* (*)(size_t))Sym(h, "_Znwm");
+    g_gyAddItem = (void (*)(void*, void*))Sym(h, "_ZN12SelectScreen7AddItemEPNS_13MenuSelectionE");
+    g_gyRowVt = (uintptr_t)Sym(h, "_ZTVN12SelectScreen16SettingSelectionE");
+    if (!g_FindPlayerPed) g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    if (!g_gySet || !setup || !g_gyFrameNo || !g_gyOrient || !g_gyNew || !g_gyAddItem || !g_gyRowVt || !g_FindPlayerPed) { g_skip++; return; }
+    g_gyRowVt += 16;
+    if (!PatchWords("Y1 giroskop: slot setelan", rec, 2)) return;
+    // nama baris: di awal fungsi supaya ModernUI (memanggil langsung) ikut dapat. Kalau sudah di-hook mod lain, lewat GOT.
+    const bool head = !memcmp((void*)(g_base + 0x66DB9C), old, 16);
+    if (!(head ? HookHead("Y1 giroskop: teks menu", 0x66DB9C, old, (void*)h_GyText, (void**)&o_GyText)
+               : HookSlot("Y1 giroskop: teks menu", 0x83DC48, 0x66DB9C, (void*)h_GyText, (void**)&o_GyText))) return;
+    GySetup* s = &setup[kGySlot]; // .data: dibaca MobileSettings::Initialize
+    s->def = s->min = 0; s->max = kGyMax; s->type = 0; s->name = "FP_GYR"; s->values = kGyKeys; s->force = false;
+    if (g_gySet[kGySlot].name) GySlotSetup(); // sudah telanjur diisi game
+    HookSlot("Y1 giroskop: baris di layar Controls", 0x849AD0, 0x35AE0C, (void*)h_GyControls, (void**)&o_GyControls);
+    PatchBL("Y1 giroskop: bidik orang pertama", 0x49F7AC, 0x940011BF, (void*)h_GyCam1, (void**)&o_GyCam1);
+    PatchBL("Y1 giroskop: roket", 0x49F824, 0x94001718, (void*)h_GyRocket, (void**)&o_GyRocket);
+    PatchBL("Y1 giroskop: roket pelacak", 0x49F8EC, 0x940016E6, (void*)h_GyRocket, (void**)&o_GyRocket);
+    PatchBL("Y1 giroskop: bidik orang ketiga", 0x49F7D0, 0x940018CD, (void*)h_GyCam3, (void**)&o_GyCam3);
 }
 
 static void* Sym(void* h, const char* s) {
@@ -6539,6 +6742,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallPedsIK(h);
     // --- Batch 45 (v1.48): jalan sambil membidik orang pertama dari JPatch
     InstallAimWalk(h);
+    InstallGyro(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -6548,5 +6752,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 48, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 49, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

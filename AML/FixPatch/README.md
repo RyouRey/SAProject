@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.48
+# FixPatch (mod AML) v1.49
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.48 lengkap: `selesai: 325 fix terpasang, 0 dilewati`, atau 334 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `317 fix terpasang, 1 dilewati` (326 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.49 lengkap: `selesai: 332 fix terpasang, 0 dilewati`, atau 341 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `324 fix terpasang, 1 dilewati` (333 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -511,8 +511,20 @@ Berlaku untuk ped yang berpijak, tidak di kendaraan, dan masih hidup. Penuh samp
 Bidikan tetap lewat usap layar. Joystick kiri tidak lagi bisa dipakai untuk mengarahkan bidikan di mode ini.
 
 Sisa JPatch yang tidak dikerjakan:
-- Giroskop: butuh setelan nyala/mati & sensitivitas.
 - `LowerThreadsSleeping`: jeda 30 us menjadi 8 us, CPU lebih sibuk tanpa hasil yang terasa.
 - `OptimiseTextureSearching`: hanya mempercepat hitungan nama tekstur saat loading.
 - `OptimizeShaderLookup`, `OptimizeSkinMatrixUploads`, `OptimizeRenderTargetMemory`, versi NEON: menyentuh jalur shader & memori render, hasilnya belum pernah diukur.
 - Khusus perangkat/APK: `FixHuaweiCrash`, `FixXclipseCrash`, `RemoveSocialClub`.
+
+## Batch 46 (v1.49, bidik dengan giroskop dari JPatch)
+
+| | Fitur | Cara |
+|---|---|---|
+| Y1 | Membidik dengan memutar HP (`GyroscopeAiming_FirstPerson`, `GyroscopeAiming_ThirdPerson`) | sudut kamera bidik digeser menurut putaran HP sebelum kamera dihitung |
+
+- Setelan: Options > Controls > **Gyroscope Aiming**: Off, 50%, 100%, 150%, 200%, 300%, 400%, 500%. Bawaan Off. 100% = kamera berputar sebanyak HP diputar.
+- Barisnya tampil di menu asli dan ModernUI, dan nilainya ikut tersimpan di file setelan game. Slot yang dipakai adalah `MS_ReplayKit` (rekam layar iPhone), yang di Android tidak berguna.
+- Berlaku untuk bidik orang ketiga, sniper, kamera, dan minigun helikopter. Peluncur roket ditambahkan sendiri (di JPatch tidak ikut).
+- Tidak ikut campur saat tangan kosong atau sedang mengunci target. Bidikan lewat usap layar tetap jalan bersamaan.
+- Sensor hanya menyala saat membidik dan mati 1 detik sesudahnya.
+- HP tanpa giroskop: barisnya tidak ditampilkan.
