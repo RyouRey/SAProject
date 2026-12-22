@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.14"
+#define FIXPATCH_VERSION "1.15"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -615,6 +615,18 @@ __attribute__((visibility("hidden"))) void* fp_radio_anim(void* clump) {
     return a;
 }
 
+// ---------------------------------------------------------------- A7: penumpang berkomentar saat menabrak ped
+// Penumpang hanya berkomentar CAR_HIT_PED di CAutomobile::VehicleDamage, saat ped yang terdorong ke dinding merusak
+// mobil; menabrak ped sampai jatuh jarang memicunya. Fix (SilentPatch): komentarnya diucapkan saat kendaraan pemain
+// menjatuhkan ped (CPed::KillPedWithCar), dengan TAXI_HIT_PED sebagai cadangan (suara ped biasa tidak punya
+// CAR_HIT_PED); VehicleDamage tidak lagi mengucapkannya untuk ped.
+static void* (*g_PickPassenger)(void*);
+static int16_t (*g_Say)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t);
+__attribute__((visibility("hidden"))) void fp_hit_comment(void* vehicle) {
+    void* p = g_PickPassenger(vehicle);
+    if (p && g_Say(p, 36, 0, 1.0f, 0, 0, 0) < 0) g_Say(p, 223, 0, 1.0f, 0, 0, 0); // CAR_HIT_PED, TAXI_HIT_PED
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -668,6 +680,10 @@ void fp_lc_stub(void);
 void fp_ls_stub(void);
 uintptr_t fp_ra_ret;
 void fp_ra_stub(void);
+uintptr_t fp_ab_say, fp_ab_ret, fp_ab_none, fp_at_isplayer, fp_at_ret7, fp_at_say, fp_at_none, fp_kp_getpad, fp_kp_ret;
+void fp_ab_stub(void);
+void fp_at_stub(void);
+void fp_kp_stub(void);
 
 __asm__(
     ".text\n"
@@ -1333,6 +1349,73 @@ __asm__(
     "  bl fp_radio_anim\n"
     "  adrp x16, fp_ra_ret\n"
     "  ldr x16, [x16, :lo12:fp_ra_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_ab_stub\n"
+    ".globl fp_ab_stub\n"
+    "fp_ab_stub:\n"
+    // CTaskComplexGangLeader::DoGangAbuseSpeech: ejekan untuk Vagos (PEDTYPE_GANG3 = 9) -> ABUSE_GANG_LSV (2).
+    "  ldr w8, [x20, #0x720]\n"
+    "  cmp w8, #9\n"
+    "  b.ne 1f\n"
+    "  fmov s0, #1.0\n"
+    "  mov w1, #2\n"
+    "  adrp x16, fp_ab_say\n"
+    "  ldr x16, [x16, :lo12:fp_ab_say]\n"
+    "  br x16\n"
+    "1: sub w8, w8, #0xa\n"
+    "  cmp w8, #0x4\n"
+    "  b.ls 2f\n"
+    "  adrp x16, fp_ab_none\n"
+    "  ldr x16, [x16, :lo12:fp_ab_none]\n"
+    "  br x16\n"
+    "2:\n"
+    "  adrp x16, fp_ab_ret\n"
+    "  ldr x16, [x16, :lo12:fp_ab_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_at_stub\n"
+    ".globl fp_at_stub\n"
+    "fp_at_stub:\n"
+    // CTaskComplexGangLeader::DoGangAttackSpeech: anggota geng yang menyerang CJ -> ATTACK_PLAYER (20).
+    "  cmp w8, #0x7\n"
+    "  b.ne 1f\n"
+    "  fmov s0, #1.0\n"
+    "  mov w1, #0x11\n"
+    "  adrp x16, fp_at_ret7\n"
+    "  ldr x16, [x16, :lo12:fp_at_ret7]\n"
+    "  br x16\n"
+    "1: mov x0, x20\n"
+    "  adrp x16, fp_at_isplayer\n"
+    "  ldr x16, [x16, :lo12:fp_at_isplayer]\n"
+    "  blr x16\n"
+    "  tbnz w0, #0, 2f\n"
+    "  adrp x16, fp_at_none\n"
+    "  ldr x16, [x16, :lo12:fp_at_none]\n"
+    "  br x16\n"
+    "2: fmov s0, #1.0\n"
+    "  mov w1, #0x14\n"
+    "  adrp x16, fp_at_say\n"
+    "  ldr x16, [x16, :lo12:fp_at_say]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_kp_stub\n"
+    ".globl fp_kp_stub\n"
+    "fp_kp_stub:\n"
+    // CPed::KillPedWithCar (kendaraan pemain): komentar penumpang (x19 = kendaraan), lalu GetPad(0) asli.
+    "  udiv w24, w8, w22\n"
+    "  mov x0, x19\n"
+    "  bl fp_hit_comment\n"
+    "  mov w0, wzr\n"
+    "  adrp x16, fp_kp_getpad\n"
+    "  ldr x16, [x16, :lo12:fp_kp_getpad]\n"
+    "  blr x16\n"
+    "  mov w1, w24\n"
+    "  adrp x16, fp_kp_ret\n"
+    "  ldr x16, [x16, :lo12:fp_kp_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1723,6 +1806,37 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         const Word w[] = {{0x3D6A24, 0xB906241F, 0xD503201F}};
         PatchWords("G27 Pay 'n Spray tidak membersihkan lebih awal", w, 1);
     }
+    // --- Batch 16 (suara)
+    {   // A4 homie yang sedang teler menolak: dia yang bicara, bukan CJ (CJ tidak punya kalimat DRUGGED_IGNORE)
+        const Word w[] = {{0x5C7E64, 0xAA1403E0, 0xAA1303E0}}; // mov x0,x20 (CJ) -> mov x0,x19 (calon anggota)
+        PatchWords("A4 homie teler menolak dengan suaranya sendiri", w, 1);
+    }
+    {   // A5 ejekan geng untuk Vagos
+        fp_ab_say = g_base + 0x629974; fp_ab_none = g_base + 0x6299C4; fp_ab_ret = g_base + 0x6299A4;
+        const uint32_t old[4] = {0xB9472288, 0x51002908, 0x7100111F, 0x54000128};
+        PatchJump("A5 ejekan geng untuk Vagos", 0x629994, old, (void*)fp_ab_stub);
+    }
+    {   // A6 anggota geng mengejek CJ saat menyerangnya
+        fp_at_isplayer = (uintptr_t)Sym(h, "_ZNK4CPed8IsPlayerEv");
+        fp_at_ret7 = g_base + 0x629A70; fp_at_say = g_base + 0x629A94; fp_at_none = g_base + 0x629A74;
+        const uint32_t old[4] = {0x71001D1F, 0x54000081, 0x1E2E1000, 0x52800221};
+        if (fp_at_isplayer) PatchJump("A6 geng mengejek CJ saat menyerang", 0x629A60, old, (void*)fp_at_stub);
+        else g_skip++;
+    }
+    {   // A7 komentar penumpang saat menabrak ped
+        g_PickPassenger = (void* (*)(void*))Sym(h, "_ZN8CVehicle19PickRandomPassengerEv");
+        g_Say = (int16_t (*)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t))Sym(h, "_ZN4CPed3SayEtjfhhh");
+        fp_kp_getpad = (uintptr_t)Sym(h, "_ZN4CPad6GetPadEi");
+        fp_kp_ret = g_base + 0x5A6450;
+        const uint32_t old[4] = {0x2A1F03E0, 0x1AD60918, 0x97F22576, 0x2A1803E1};
+        const Word w[] = {
+            {0x67259C, 0x54000061, 0x54000120}, // ped: b.ne CAR_CRASH -> b.eq lewati (tanpa komentar)
+            {0x6725A0, 0x52800481, 0x528003A1}, // selain ped: CAR_HIT_PED -> CAR_CRASH
+        };
+        if (g_PickPassenger && g_Say && fp_kp_getpad && PatchJump("A7 komentar penumpang (menabrak ped)", 0x5A6440, old, (void*)fp_kp_stub))
+            PatchWords("A7 komentar penumpang (VehicleDamage)", w, 2);
+        else g_skip++;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1732,5 +1846,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 14, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 15, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.14
+# FixPatch (mod AML) v1.15
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.14 lengkap: `selesai: 62 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.15 lengkap: `selesai: 67 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -121,6 +121,14 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 |---|---|---|
 | V13 | Animasi ganti radio menggerakkan seluruh badan CJ (juga di Kart) | hanya kepala dan lengan kanan; tidak ada di Kart; di perahu berdiri tidak parsial |
 | G27 | Pay 'n Spray membersihkan mobil sebelum pintunya menutup | mobil dibersihkan di dalam saat respray, seperti seharusnya |
+
+## Fix batch 16 (v1.15, suara)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| A4 | Homie yang sedang teler menolak diajak, tapi tidak ada suara (CJ yang "bicara", dan CJ tidak punya kalimatnya) | homie itu sendiri yang menolak |
+| A5 | Geng tidak pernah mengejek Vagos | ejekan untuk Vagos ditambahkan |
+| A6 | Anggota geng yang menyerang CJ diam saja | dia mengejek CJ (ATTACK_PLAYER) |
+| A7 | Penumpang berkomentar saat ped terdorong ke dinding, jarang saat ped ditabrak | komentar saat kendaraan pemain menjatuhkan ped; tidak lagi saat sekadar mendorong |
 
 Catatan: "jendela mobil hilang di sudut tertentu" saat draw distance tinggi diatur oleh `alpha_limit` LimitAdjustment.
 
