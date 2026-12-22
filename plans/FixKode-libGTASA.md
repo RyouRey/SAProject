@@ -92,3 +92,17 @@ Urutan yang disarankan: **crash → frame-rate → gameplay/AI → sisanya**. Cr
 - SilentPatch, sa_modern, gtasa_crashfix, MTA:SA, gta-reversed, AML: source terbuka. Cek lisensi masing-masing
   dan cantumkan kredit saat memakai kodenya.
 - Mod tanpa source (TweaksSA, Cheesepatch, dll.) hanya dipakai sebagai daftar bug & ide; fix ditulis ulang sendiri.
+
+## 7. Kredit & sumber
+
+credit: RusJJ (JPatch — daftar bug & fitur dipakai sebagai acuan; JPatch berlisensi proprietary freeware, jadi kodenya tidak disalin dan fix di FixPatch ditulis ulang sendiri dari libGTASA 2.10. Unduh JPatch hanya dari tautan resminya)
+
+Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML)
+
+source:
+SilentPatch (https://github.com/CookiePLMonster/SilentPatch),
+sa_modern (https://github.com/Almamu/sa_modern),
+sa_modern wiki — daftar fix (https://github.com/Almamu/sa_modern/wiki),
+gtasa-android-matching (https://github.com/Almamu/gtasa-android-matching),
+JPatch (https://github.com/AndroidModLoader/JPatch),
+AndroidModLoader (https://github.com/RusJJ/AndroidModLoader)

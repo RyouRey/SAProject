@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.22 lengkap: `selesai: 88 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.23 lengkap: `selesai: 96 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -179,6 +179,19 @@ Dicek tapi tidak perlu di Android: crosshair kamera foto geng saat bawa sniper (
 | S1 | Crash saat memuat texture RLE (RLEDecompress menulis melewati buffer) | dekompresi dibatasi ukuran buffer tujuan |
 | F1 | CJ tidak bisa sprint di permukaan tertentu | sprint diizinkan di semua permukaan (fitur JPatch) |
 | F2 | Layar "Please rate the game" muncul | layar minta rating dilewati (fitur JPatch) |
+
+## Fix batch 24 (v1.23, dari daftar JPatch)
+| Kode | Masalah / fitur | Perbaikan |
+|---|---|---|
+| W1 | Masuk motor dari depan membuat CJ amblas ke motor | tinggi posisi CJ = tinggi jok dikurangi offset animasi (seperti saat berbaris) |
+| W2 | Tidak bisa jongkok/terbang jetpack saat HP antara 0 dan 1 | batas dibuat HP > 0 |
+| W4 | Bayangan ped hilang di air dan saat masuk kendaraan | bila bayangan real-time tidak dipakai, ped memakai bayangan biasa |
+| W5 | Objek hilang di belakang kaca kendaraan | kaca kendaraan digambar tanpa menulis depth |
+| F3 | CJ tidak bisa lompat keluar mobil yang terlalu cepat | batas atas kecepatan lompat keluar dihapus (fitur JPatch) |
+| F4 | Lampu taksi tidak menyala | lampu taksi menyala (fitur JPatch) |
+| F5 | Kereta & kapal tanpa bayangan | kereta dan kapal memakai bayangan kendaraan (fitur JPatch) |
+
+Kredit dan sumber: lihat `plans/FixKode-libGTASA.md` bagian 7.
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

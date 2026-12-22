@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.22"
+#define FIXPATCH_VERSION "1.23"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1932,6 +1932,24 @@ static void h_RLEDecompress(uint8_t* dst, uint32_t dstSize, const uint8_t* src, 
 }
 static void* o_RLEDecompress;
 
+
+// W5: kaca kendaraan (alpha atomics) digambar tanpa menulis depth, objek di belakangnya tidak hilang.
+static void (*o_RenderAlphaAtomics)(void);
+static void h_RenderAlphaAtomics(void) {
+    void* zw = (void*)1;
+    int ok = g_RsGet(8, &zw); // rwRENDERSTATEZWRITEENABLE
+    g_RsSet(8, (void*)0);
+    o_RenderAlphaAtomics();
+    g_RsSet(8, ok ? zw : (void*)1);
+}
+
+// F5: kereta dan kapal punya bayangan seperti mobil.
+static void (*g_StoreVehShadow)(void*, int);
+static void (*o_TrainPreRender)(void*);
+static void (*o_BoatPreRender)(void*);
+static void h_TrainPreRender(void* v) { o_TrainPreRender(v); g_StoreVehShadow(v, 0); }
+static void h_BoatPreRender(void* v) { o_BoatPreRender(v); g_StoreVehShadow(v, 0); }
+
 // ---------------------------------------------------------------- pemasangan
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
@@ -2477,6 +2495,45 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         PatchWords("F2 tanpa layar minta rating", w, 1);
     }
 
+    // --- Batch 24 (dari daftar JPatch, urutan pilihan)
+    {   // W1 masuk motor dari depan
+        static const Word w[] = {{0x61AE04, 0x1E252847, 0x1E2238A7}}; // z = seat.z + anim.z -> seat.z - anim.z
+        PatchWords("W1 masuk motor dari depan tidak amblas", w, 1);
+    }
+    {   // W2 jongkok & jetpack di HP 0-1
+        static const Word w[] = {
+            {0x660DCC, 0x1E212000, 0x1E202008}, {0x660DD0, 0x5400022A, 0x5400022C}, // duck: h >= 1 -> h > 0
+            {0x64AD54, 0x1E282000, 0x1E202008}, {0x64AD58, 0x5400066A, 0x5400066C}, // jetpack
+        };
+        PatchWords("W2 jongkok & jetpack tetap bisa di HP 0-1", w, 4);
+    }
+    {   // W4 bayangan ped tidak hilang (air, masuk kendaraan): pakai bayangan biasa
+        static const Word w[] = {
+            {0x59C5A8, 0x37000B88, 0x3707F6A8}, // di air -> bayangan biasa
+            {0x59C6FC, 0x340000F6, 0x34FFEC16}, // bayangan real-time tidak diizinkan -> bayangan biasa
+        };
+        PatchWords("W4 bayangan ped di air & saat masuk kendaraan", w, 2);
+    }
+    if (g_RsGet && g_RsSet) HookSlot("W5 objek tidak hilang di belakang kaca kendaraan", 0x841B68, 0x6FC1A8, (void*)h_RenderAlphaAtomics, (void**)&o_RenderAlphaAtomics);
+    else g_skip++;
+    {   // F3 keluar kendaraan di kecepatan tinggi
+        static const Word w[] = {{0x6A903C, 0x5400006C, 0xD503201F}}; // hapus batas atas kecepatan lompat
+        PatchWords("F3 lompat keluar mobil di kecepatan tinggi", w, 1);
+    }
+    {   // F4 lampu taksi menyala
+        uint8_t* all = (uint8_t*)(g_base + 0xCA1E18); // CAutomobile::m_sAllTaxiLights
+        *all = 1;
+        LOGI("OK F4 lampu taksi menyala");
+        g_ok++;
+    }
+    {   // F5 bayangan kereta & kapal
+        g_StoreVehShadow = (void (*)(void*, int))Sym(h, "_ZN8CShadows21StoreShadowForVehicleEP8CVehicle12VEH_SHD_TYPE");
+        if (g_StoreVehShadow) {
+            HookSlot("F5 bayangan kereta", 0x83D0E8, 0x6A017C, (void*)h_TrainPreRender, (void**)&o_TrainPreRender);
+            HookSlot("F5 bayangan kapal", 0x83C330, 0x68CFEC, (void*)h_BoatPreRender, (void**)&o_BoatPreRender);
+        } else g_skip++;
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -2485,5 +2542,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 22, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 23, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
