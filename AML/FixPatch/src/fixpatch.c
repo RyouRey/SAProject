@@ -34,7 +34,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.45"
+#define FIXPATCH_VERSION "1.46"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -129,6 +129,11 @@ static bool PatchJump(const char* name, uint32_t off, const uint32_t old[4], voi
     return PatchWords(name, w, 4);
 }
 
+// Kembalikan halaman GOT/vtable jadi baca-saja, kecuali halaman itu (ikut) memuat .data yang masih ditulis game.
+static void LockSlotPage(uintptr_t a, uintptr_t page) {
+    if (a + page <= g_base + 0x852000) mprotect((void*)a, page, PROT_READ); // .data mulai 0x852000
+}
+
 // Ganti isi satu slot GOT libGTASA. 'func' = offset fungsi asli (dipakai untuk mengenali hook mod lain);
 // 0 untuk fungsi impor dari library lain (libc/libm).
 static bool HookSlot(const char* name, uint32_t slot, uint32_t func, void* to, void** orig) {
@@ -139,7 +144,7 @@ static bool HookSlot(const char* name, uint32_t slot, uint32_t func, void* to, v
     if (mprotect((void*)a, page, PROT_READ | PROT_WRITE) != 0) { LOGW("GAGAL %s: GOT tidak bisa ditulis", name); g_skip++; return false; }
     *orig = *p;
     *(void* volatile*)p = to;
-    mprotect((void*)a, page, PROT_READ);
+    LockSlotPage(a, page);
     LOGI("OK %s", name);
     g_ok++;
     return true;
@@ -351,12 +356,25 @@ __attribute__((visibility("hidden"))) void fp_bike_abort(uint8_t* v) {
 // CAutomobile::BlowUpCar selalu melempar & menyembunyikan roda kiri depan, apa pun yang dipilih. Fix: pilihan 0..3, dan
 // roda yang dilempar adalah roda yang dicatat lepas (roda tengah kendaraan 6 roda tidak diurus).
 static void* (*g_FrameGetLTM)(void*);
+extern __attribute__((visibility("hidden"))) uintptr_t fp_wh_spawn, fp_wh_forall, fp_wh_cb;
 __attribute__((visibility("hidden"))) int fp_wheel_node(uint8_t* car) {
     static const int node[4] = {5, 7, 2, 4};     // FL, RL, FR, RR -> CAR_WHEEL_LF, _LR, _RF, _RR
-    for (int i = 0; i < 4; i++)
-        if (car[0x75D + i] == 2 && *(void**)(car + 0x800 + node[i] * 8)) // m_Wheel[i] == DT_WHEEL_MISSING
-            return node[i];
-    return 5;
+    int first = -1;
+    for (int i = 0; i < 4 && first < 0; i++)
+        if (car[0x75D + i] == 2 && *(void**)(car + 0x800 + node[i] * 8)) first = i; // m_Wheel[i] == DT_WHEEL_MISSING
+    if (first < 0) return 5;
+    // Q3 AllowMultipleWheelsBeExploded (JPatch): sampai 3 roda lain ikut lepas (roda pertama diurus fp_wh_stub)
+    for (int n = 0; n < 3; n++) {
+        int i = rand() & 3;
+        void* frame = *(void**)(car + 0x800 + node[i] * 8);
+        if (i == first || car[0x75D + i] == 2 || !frame) continue;
+        car[0x75D + i] = 2;
+        ((void* (*)(void*, int, unsigned))fp_wh_spawn)(car, node[i], 1);
+        uint8_t* atomic = NULL;
+        ((void* (*)(void*, void*, void*))fp_wh_forall)(frame, (void*)fp_wh_cb, &atomic);
+        if (atomic) atomic[2] = 0; // sembunyikan, sama seperti BlowUpCar
+    }
+    return node[first];
 }
 
 // ---------------------------------------------------------------- G18: trailer artict3 tidak bisa disambung berantai
@@ -2547,7 +2565,7 @@ static bool SetGotData(const char* name, uint32_t slot, uint32_t var, void* to) 
     uintptr_t page = (uintptr_t)getpagesize(), a = (uintptr_t)p & ~(page - 1);
     if (mprotect((void*)a, page, PROT_READ | PROT_WRITE) != 0) { LOGW("GAGAL %s: GOT tidak bisa ditulis", name); g_skip++; return false; }
     *(void* volatile*)p = to;
-    mprotect((void*)a, page, PROT_READ);
+    LockSlotPage(a, page);
     LOGI("OK %s", name);
     g_ok++;
     return true;
@@ -5575,6 +5593,175 @@ static void InstallJPatchBatch17(void* h) {
     }
 }
 
+// ================================================================ Batch 43: fitur visual & bidik dari JPatch (RusJJ)
+// --- Q1 EnableAnimatedTextures: animasi UV (air terjun, neon) dinyalakan. Versi mobile mematikannya dengan
+//     Set360UVAnimHack(false), dan pembaca data animasi "param" salah 4 byte di 64-bit.
+static void* (*o_UVApply1)(void*, void*);
+static void (*o_UVApply2)(void*, void*);
+static void h_UVApply(void* m, void* key) { ((void (*)(void*, void*))o_UVApply1)(m, (char*)key + 4); }
+
+// --- Q2 ExtraPlaneAnimations: Stuntplane & Beagle punya sirip kedua yang tidak pernah ikut bergerak
+static void (*o_PlanePreRender)(char*);
+static void CopyFrameRot(char* car, uint32_t from, uint32_t to) {
+    char* a = *(char**)(car + from);
+    char* b = *(char**)(car + to);
+    if (!a || !b) return;
+    memcpy(b + 0x20, a + 0x20, 12); // right
+    memcpy(b + 0x30, a + 0x30, 12); // up
+    memcpy(b + 0x40, a + 0x40, 12); // at
+    *(uint32_t*)(b + 0x2C) &= 0xFFFDFFFCu;
+    Dirty(b);
+}
+static void h_PlanePreRender(char* p) {
+    o_PlanePreRender(p);
+    int model = *(int16_t*)(p + 0x32);
+    if (model == 513) {        // Stuntplane
+        CopyFrameRot(p, 0x898, 0x8B8);
+        CopyFrameRot(p, 0x8A0, 0x8C0);
+    } else if (model == 511) { // Beagle
+        CopyFrameRot(p, 0x890, 0x8A8);
+    }
+}
+
+// --- Q4 ExtendOpenTopVehicles: CJ di quad, gokart, Vortex, dan perahu terbuka ikut kehujanan
+static bool (*o_OpenTopAuto)(char*);
+static bool (*o_OpenTopBoat)(char*);
+static bool h_OpenTopAuto(char* v) {
+    int model = *(int16_t*)(v + 0x32);
+    return *(int*)(v + 0x738) == 2 || model == 539 || model == 571 || o_OpenTopAuto(v);
+}
+static bool h_OpenTopBoat(char* v) {
+    switch (*(int16_t*)(v + 0x32)) {
+        case 446: case 452: case 472: case 484: case 493: return true; // Squalo, Speeder, Coastguard, Marquis, Jetmax
+        default: return o_OpenTopBoat(v);
+    }
+}
+
+// --- Q6 AreaEffectWeaponsCameraAim: penyembur api, semprotan, dan pemadam mengikuti arah kamera naik/turun
+typedef struct { float x, y, z; } V3S;
+static bool (*o_Using3rd)(char*);
+static bool (*o_FireArea)(void*, void*, void*, void*, void*);
+static long (*o_AimGunS)(void*, char*);
+static void (*g_Find3rdS)(void*, float, V3S, V3S*, V3S*);
+static char* g_cameraQ;
+static bool g_areaFire, g_areaPitch;
+static bool h_Using3rd(char* cam) { return (g_areaFire && *(uint16_t*)(cam + 0xE) == 4) || o_Using3rd(cam); }
+static bool h_FireArea(void* w, void* who, void* pos, void* target, void* dir) {
+    g_areaFire = who && !target && !dir && who == g_FindPlayerPed(-1);
+    bool r = o_FireArea(w, who, pos, target, dir);
+    g_areaFire = false;
+    return r;
+}
+static long h_AimGunS(void* task, char* ped) {
+    if (ped && ped == (char*)g_FindPlayerPed(-1) && *(char**)(ped + 0x540)) {
+        float* pitch = (float*)(*(char**)(ped + 0x540) + 0x68);
+        int wt = *(int*)(ped + 0x730 + *(int8_t*)(ped + 0x8DC) * 32);
+        bool area = wt == 37 || wt == 41 || wt == 42;
+        if (area && *(uint16_t*)(g_cameraQ + 0x186) == 4) {
+            const char* m = *(char**)(ped + 0x18);
+            V3S p = *(const V3S*)(m ? m + 0x30 : ped + 8), src = {0, 0, 0}, to = {0, 0, 0};
+            p.z += 0.7f;
+            g_Find3rdS(g_cameraQ, 20.0f, p, &src, &to);
+            float dx = to.x - p.x, dy = to.y - p.y, d = sqrtf(dx * dx + dy * dy);
+            if (d > 0.01f) { *pitch = -atan2f(to.z - p.z, d); g_areaPitch = true; }
+        } else if (!area && g_areaPitch) {
+            *pitch = 0.0f;
+            g_areaPitch = false;
+        }
+    }
+    return o_AimGunS(task, ped);
+}
+
+// --- Q7 MeleeLockOnAnyPed: tangan kosong & senjata pukul bisa mengunci ped mana saja, juga di mode bidik bebas
+static bool (*o_FindLockOn)(char*);
+static int* g_aimMode; // MobileSettings: 1 = bidik bebas
+static bool h_FindLockOn(char* ped) {
+    unsigned wt = *(unsigned*)(ped + 0x730 + *(int8_t*)(ped + 0x8DC) * 32);
+    if (*g_aimMode != 1 || wt >= 16) return o_FindLockOn(ped);
+    *g_aimMode = 0;
+    bool r = o_FindLockOn(ped);
+    *g_aimMode = 1;
+    return r;
+}
+
+// --- Q8 WidgetHoldingMaxShift: batas geser jari saat menahan tombol mengikuti resolusi layar (aslinya 10 piksel)
+static int* g_screenH;
+__attribute__((visibility("hidden"))) uintptr_t fp_ws_ret;
+__attribute__((visibility("hidden"))) float fp_ws_max(void) {
+    float s = (float)*g_screenH / 480.0f;
+    return 10.0f * (s > 1.0f ? s : 1.0f);
+}
+extern char fp_ws_stub[];
+__asm__(
+    ".text\n"
+    ".hidden fp_ws_stub\n"
+    ".globl fp_ws_stub\n"
+    "fp_ws_stub:\n"
+    "  str q0, [sp, #-32]!\n"
+    "  str x0, [sp, #16]\n"
+    "  bl fp_ws_max\n"
+    "  fmov s8, s0\n"
+    "  ldr x0, [sp, #16]\n"
+    "  ldr q0, [sp], #32\n"
+    "  lsl x8, x0, #3\n"
+    "  ldr s1, [x20, x8]\n"
+    "  fsub s0, s0, s1\n"
+    "  adrp x16, fp_ws_ret\n"
+    "  ldr x16, [x16, :lo12:fp_ws_ret]\n"
+    "  br x16\n");
+
+static void InstallJPatchBatch18(void* h) {
+    if (!g_FindPlayerPed) g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    {   // Q1
+        bool* run = (bool*)Sym(h, "RunUVAnim");
+        static const Word w[] = {{0x25EE0C, 0x97FEFB4D, 0xD503201F}, {0x25EDC8, 0x97FEFB5E, 0xD503201F}, {0x25F5EC, 0x97FEF955, 0xD503201F}, {0x25F424, 0x540002C0, 0xD503201F}};
+        if (run && PatchWords("Q1 tekstur animasi (air terjun, neon)", w, 4)) {
+            *run = true;
+            HookSlot("Q1 tekstur animasi: data", 0x850798, 0x25E568, (void*)h_UVApply, (void**)&o_UVApply1);
+            HookSlot("Q1 tekstur animasi: tabel", 0x8522B8, 0x25E568, (void*)h_UVApply, (void**)&o_UVApply2);
+        } else if (!run) g_skip++;
+    }
+    if (!g_FrameUpdate) g_FrameUpdate = (void* (*)(void*))Sym(h, "_Z20RwFrameUpdateObjectsP7RwFrame");
+    HookSlot("Q2 sirip kedua Stuntplane & Beagle", 0x83C9F8, 0x69AA14, (void*)h_PlanePreRender, (void**)&o_PlanePreRender);
+    {   // Q4
+        static const Word w[] = {{0x59C7B0, 0x35000128, 0xD503201F}};
+        if (HookSlot("Q4 kendaraan terbuka: perahu", 0x83C3E0, 0x68A794, (void*)h_OpenTopBoat, (void**)&o_OpenTopBoat) &&
+            HookSlot("Q4 kendaraan terbuka: gokart", 0x83BC90, 0x670EC8, (void*)h_OpenTopAuto, (void**)&o_OpenTopAuto) &&
+            HookSlot("Q4 kendaraan terbuka: Vortex", 0x83CAA8, 0x670EC8, (void*)h_OpenTopAuto, (void**)&o_OpenTopAuto) &&
+            HookSlot("Q4 kendaraan terbuka: quad", 0x83CCF8, 0x670EC8, (void*)h_OpenTopAuto, (void**)&o_OpenTopAuto))
+            PatchWords("Q4 kendaraan terbuka: CJ kehujanan", w, 1);
+    }
+    {   // Q5 PCHudColors
+        static const Word w[] = {{0x252CE4, 0xD0002FE8, 0xD65F03C0}};
+        PatchWords("Q5 warna HUD seperti PC", w, 1);
+    }
+    {   // Q6
+        g_cameraQ = (char*)Sym(h, "TheCamera");
+        g_Find3rdS = (void (*)(void*, float, V3S, V3S*, V3S*))Sym(h, "_ZN7CCamera28Find3rdPersonCamTargetVectorEf7CVectorRS0_S1_");
+        if (g_cameraQ && g_Find3rdS && g_FindPlayerPed) {
+            if (HookSlot("Q6 penyembur api ikut kamera: arah", 0x8484E0, 0x49FC78, (void*)h_Using3rd, (void**)&o_Using3rd) &&
+                PatchBL("Q6 penyembur api ikut kamera: tembak", 0x700F88, 0x94000AA9, (void*)h_FireArea, (void**)&o_FireArea))
+                PatchBL("Q6 penyembur api ikut kamera: pose", 0x5DEB48, 0x940000EB, (void*)h_AimGunS, (void**)&o_AimGunS);
+        } else g_skip++;
+    }
+    {   // Q7
+        char* set = *(char**)(g_base + 0x851498);
+        g_aimMode = set ? (int*)(set + 0x100) : NULL;
+        static const Word w[] = {{0x654090, 0x34FFCD68, 0xD503201F}, {0x5C6430, 0x35000169, 0x1400000B}};
+        if (g_aimMode && HookSlot("Q7 kunci target jarak dekat: bidik bebas", 0x8410F0, 0x5C494C, (void*)h_FindLockOn, (void**)&o_FindLockOn))
+            PatchWords("Q7 kunci target jarak dekat: semua ped", w, 2);
+        else if (!g_aimMode) g_skip++;
+    }
+    {   // Q8
+        char* rs = (char*)Sym(h, "RsGlobal");
+        g_screenH = rs ? (int*)(rs + 0xC) : NULL;
+        fp_ws_ret = g_base + 0x371F54;
+        const uint32_t old[4] = {0x1E249008, 0xD37DF008, 0xBC686A81, 0x1E213800};
+        if (g_screenH) PatchJump("Q8 tahan tombol tidak lepas karena jari bergeser", 0x371F44, old, (void*)fp_ws_stub);
+        else g_skip++;
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -6150,6 +6337,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch16(h);
     // --- Batch 42 (v1.45): sisa bug dari JPatch
     InstallJPatchBatch17(h);
+    // --- Batch 43 (v1.46): fitur visual & bidik dari JPatch
+    InstallJPatchBatch18(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -6159,5 +6348,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 45, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 46, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

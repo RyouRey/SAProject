@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.45
+# FixPatch (mod AML) v1.46
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.45 lengkap: `selesai: 307 fix terpasang, 0 dilewati`, atau 316 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `299 fix terpasang, 1 dilewati` (308 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.46 lengkap: `selesai: 323 fix terpasang, 0 dilewati`, atau 332 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `315 fix terpasang, 1 dilewati` (324 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -477,7 +477,24 @@ Nama fungsi yang disandikan di JPatch dibaca dengan menjalankan `OnModLoad`-nya 
 
 `FixCollisionAllocatingData` sudah ada (C2). `GetCompositeMatrixFixPossibleCrash` tidak dipasang: isinya membuang pembaruan posisi suara api, jadi suara api kendaraan yang berjalan tertinggal.
 
+## Batch 43 (v1.46, fitur visual & bidik dari JPatch)
+
+| | Fitur | Cara |
+|---|---|---|
+| Q1 | Tekstur animasi (`EnableAnimatedTextures`) | animasi UV yang dimatikan di mobile dinyalakan, pembaca datanya dibetulkan untuk 64-bit |
+| Q2 | Sirip kedua Stuntplane & Beagle ikut bergerak (`ExtraPlaneAnimations`) | putaran sirip pertama disalin setelah `CPlane::PreRender` |
+| Q3 | Beberapa roda lepas saat mobil meledak (`AllowMultipleWheelsBeExploded`) | digabung ke G16: 1 sampai 4 roda |
+| Q4 | CJ di quad, gokart, Vortex, perahu terbuka ikut kehujanan (`ExtendOpenTopVehicles`) | `IsOpenTopCar` diperluas |
+| Q5 | Warna HUD seperti PC (`PCHudColors`) | `emu_GammaSet` dimatikan |
+| Q6 | Penyembur api, semprotan, pemadam mengikuti kamera (`AreaEffectWeaponsCameraAim`) | arah tembak dari `Find3rdPersonCamTargetVector`, badan CJ ikut menunduk/mendongak |
+| Q7 | Kunci target jarak dekat ke ped mana saja (`MeleeLockOnAnyPed`) | ketuk ped untuk mengunci, juga di mode bidik bebas |
+| Q8 | Tombol yang ditahan tidak lepas karena jari bergeser sedikit (`WidgetHoldingMaxShift`) | batas 10 piksel mengikuti resolusi layar |
+
+`HookSlot` tidak lagi mengunci halaman yang memuat `.data` (penting juga untuk HP dengan halaman 16 KB).
+
+Tidak dipasang: `RoadsignFontHQ` (tekstur font bawaan cuma 32x512, baru berguna kalau teksturnya diganti), `PCBoatsSteering` (mengubah rasa kemudi perahu), `AllowGangWarsWantedLvl` (bintang tetap naik saat gang war, jadi lebih sulit).
+
 Belum dikerjakan (bukan bug):
-- Fitur: `AllowMultipleWheelsBeExploded`, `AllowGangWarsWantedLvl`, `ExtraPlaneAnimations`, `ExtendOpenTopVehicles`, `EnableAnimatedTextures`, `RoadsignFontHQ`, `PCHudColors`, `PedsIK`, `MeleeLockOnAnyPed`, `AreaEffectWeaponsCameraAim`, `1stPersonAimingWalking`, `PCBoatsSteering`, `WidgetHoldingMaxShift`, giroskop
+- Fitur: `PedsIK`, `1stPersonAimingWalking`, giroskop
 - Optimasi: `OptimiseTextureSearching`, `OptimizeShaderLookup`, `OptimizeRenderTargetMemory`, `OptimizeSkinMatrixUploads`, `LowerThreadsSleeping`, versi NEON
 - Khusus perangkat/APK: `FixHuaweiCrash`, `FixXclipseCrash`, `RemoveSocialClub`
