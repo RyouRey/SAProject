@@ -5,6 +5,7 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Sudah diaktifkan (FixPatch)
 | Fitur | Versi |
 |---|---|
+| Rumput 3D | v1.67 (RG1) |
 | Kabut air, kabut San Fierro, awan tebal | v1.66 (PF1-PF3) |
 | Getar HP | v1.66 (VB1) |
 | Tekstur CJ `playerhi` | v1.65 (HD1) |
@@ -13,7 +14,6 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Bisa diaktifkan
 | Fitur | Yang masih ada | Yang kurang | Ukuran |
 |---|---|---|---|
-| Rumput 3D | pencari segitiga tanah, angin, warna siang/malam, `plants.dat`, tekstur `txgrass0_0`..`txgrass1_3` di texdb `txd` | pembaca `plants.dat`, `CPlantMgr::Render`, model rumputnya | besar |
 | Blur | shader blur dan `emu_SetAltBlurAmt` (hanya di Visual Effects paling tinggi) | nilainya selalu 0, dipakai cuma saat pause | kecil |
 | Bidik bebas menempel sedikit ke target | `m_pEntMagnetizeTarget` | `CPed::UseFreeAimMagnetize` selalu "tidak" | kecil |
 | Titik laser merah saat membidik | `CWeapon::LaserScopeDot` utuh (menembakkan garis dan memasang cahaya merah di titik kena) | tidak ada yang memanggilnya | kecil |

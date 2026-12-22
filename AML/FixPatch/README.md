@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.66
+# FixPatch (mod AML) v1.67
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.66 lengkap: `selesai: 449 fix terpasang, 0 dilewati`, atau 458 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `441 fix terpasang, 1 dilewati` (450 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.67 lengkap: `selesai: 451 fix terpasang, 0 dilewati`, atau 460 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `443 fix terpasang, 1 dilewati` (452 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -808,3 +808,16 @@ Isi lain Framerate Vigilante sudah tercakup (HF3, HF4, HF6, HF7, HF8, HF10, HF19
 - VB1 dimatikan lewat setelan "Vibration Feedback". Log menulis `VB1 getar HP siap` saat getaran pertama. Butuh izin VIBRATE di APK (aslinya sudah ada).
 
 Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
+
+## Batch 63 (v1.67, rumput 3D)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| RG1 | Tanah berumput dicari dan angin dihitung tiap frame, tapi pembaca `plants.dat` dan `CPlantMgr::Render` dikosongkan, modelnya dibuang | rumput, semak kering, dan ladang jagung 3D tumbuh di 42 jenis permukaan, bergoyang mengikuti angin |
+
+- Jenis, ukuran, warna, dan kerapatan dari `data/plants.dat` di OBB (bisa diedit seperti di PC). Gambarnya `txgrass0_0`..`txgrass1_3` di texdb `txd`.
+- Modelnya buatan sendiri (`src/grass3d.inc`): 2-4 bidang bersilang per tanaman. Terangnya mengikuti pencahayaan tanah siang/malam.
+- Visual Effects tingkat 3 (dari 4): sampai 55 m, kerapatan PC. Tingkat tertinggi: sampai 80 m, 1,6x lebih rapat. Di bawah itu: tanpa rumput.
+- Paling banyak kira-kira 9000 bidang per frame; kalau lebih, sebagian memudar. Jatah segitiga tanah 256 -> 512 supaya batu & semak acak game tidak kehabisan tempat.
+- Beda dari PC: arah tiap tanaman acak, alpha 4x (di PC sangat tipis), pangkalnya memudar ke tanah.
+- Log: `RG1 rumput 3D siap: 68 baris plants.dat`, lalu setelah 900 frame berumput `RG1 rumput: rata-rata N bidang per frame, X ms di thread game`.

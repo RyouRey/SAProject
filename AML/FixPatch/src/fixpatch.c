@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.66"
+#define FIXPATCH_VERSION "1.67"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -7971,6 +7971,271 @@ static void InstallUnused(void* h) {
     else { LOGW("LEWATI VB1 getar HP"); g_skip++; }
 }
 
+// ================================================================ Batch 63: rumput 3D
+// Game Android masih mencari segitiga tanah yang berumput di sekitar kamera dan menghitung anginnya, data/plants.dat dan
+// gambarnya (txgrass*) masih ada di OBB, tapi pembaca plants.dat dan CPlantMgr::Render dikosongkan dan modelnya dibuang.
+// Di sini datanya dibaca lagi (sama dengan PC) dan rumputnya dibangun sendiri (grass3d.inc), dikirim per tekstur.
+#include "grass3d.inc"
+typedef struct {
+    uint16_t model, tex;
+    uint8_t rgba[4], intensity, intensityVar;
+    float sxy, sz, vxy, vz, density, bend, bendVar;
+} GrPlant; // CPlantSurfPropPlantData
+typedef struct { uint16_t slot; GrPlant p[3]; } GrSurf; // CPlantSurfProp
+typedef struct GrLoc {
+    float v[3][3], centre[3], radius, seed[3];
+    uint16_t count[3];
+    uint8_t surface, light, flags; // flags bit 0 = menumbuhkan tanaman
+    struct GrLoc *next, *prev;
+} GrLoc; // CPlantLocTri
+_Static_assert(sizeof(GrPlant) == 40 && sizeof(GrSurf) == 124 && sizeof(GrLoc) == 96 && offsetof(GrLoc, count) == 64 && offsetof(GrLoc, next) == 80, "grass");
+#define GR_VERTS 4096
+#define GR_EXTRA 256
+static GrVert g_grV[GR_VERTS];
+static uint16_t g_grI[GR_VERTS / 4 * 6];
+static GrLoc g_grMore[GR_EXTRA];
+static bool g_grOn;
+static bool (*o_PlantInit)(void);
+static void* o_PlantRender;
+static uint8_t (*g_grSurfId)(void*, const char*);
+static GrSurf* (*g_grGet)(uint16_t);
+static GrSurf* (*g_grAlloc)(uint16_t, uint8_t);
+static uint64_t (*g_grOpen)(const char*, const char*);
+static char* (*g_grLine)(uint64_t);
+static void (*g_grClose)(uint64_t);
+static void (*g_grPushTxd)(void);
+static void (*g_grPopTxd)(void);
+static int (*g_grFindTxd)(const char*);
+static void (*g_grSetTxd)(int, const char*);
+static void* (*g_grTexRead)(const char*, const char*);
+static void (*g_grRsStore)(void);
+static void (*g_grRsBegin)(void);
+static void (*g_grRsRestore)(void);
+static int (*g_grRsSet)(int, void*);
+static void (*g_grMatrix)(unsigned);
+static void (*g_grReset)(void);
+static void (*g_grIndex)(void*, unsigned, unsigned);
+static void (*g_grVertex)(void*, unsigned, unsigned, unsigned);
+static void (*g_grAttrib)(unsigned, int, unsigned, uint8_t, int);
+static void (*g_grDraw)(unsigned);
+static bool (*g_grSphere)(void*, const float*, float);
+static void* g_grSurfInfo;
+static char* g_grCam;
+static void** g_grTexTab[2]; // PC_PlantTextureTab0/1: dilepas sendiri oleh CPlantMgr::Shutdown
+static GrLoc **g_grLists, **g_grFree;
+static int *g_grVisuals, *g_grMirror;
+static float *g_grBend, *g_grWind, *g_grBalance;
+static uint32_t* g_grMs;
+
+static int GrLoadDat(void) {
+    uint64_t f = g_grOpen("data\\plants.dat", "r");
+    if (!f) return 0;
+    int lines = 0;
+    for (char* l; (l = g_grLine(f)) != NULL;) {
+        char name[64];
+        int who, slot, n = 0;
+        float v[15];
+        if (*l == ';' || *l == '#' || !*l) continue;
+        if (sscanf(l, "%63s %d %d%n", name, &who, &slot, &n) < 3) continue;
+        char* p = l + n;
+        int k = 0;
+        for (; k < 15; k++) { char* e; v[k] = strtof(p, &e); if (e == p) break; p = e; }
+        const unsigned id = g_grSurfId(g_grSurfInfo, name);
+        if (k < 15 || !id || slot < 0 || slot > 3) { LOGW("RG1 baris plants.dat tidak dikenal: %s", name); continue; }
+        GrSurf* s = g_grGet((uint16_t)id);
+        if (!s && !(s = g_grAlloc((uint16_t)id, 0))) break; // tabelnya penuh (57 permukaan)
+        s->slot = (uint16_t)slot;
+        s->p[who >= 0 && who < 3 ? who : 0] = (GrPlant){(uint16_t)v[0] & 3, (uint16_t)v[1] & 3, {GrByte(v[2]), GrByte(v[3]), GrByte(v[4]), GrByte(v[7])},
+            GrByte(v[5]), GrByte(v[6]), v[8], v[9], v[10], v[11], v[14], v[12], v[13]};
+        lines++;
+    }
+    g_grClose(f);
+    return lines;
+}
+static bool h_PlantInit(void) {
+    const bool ok = o_PlantInit();
+    g_grOn = false;
+    g_grPushTxd();
+    g_grSetTxd(g_grFindTxd("particle"), NULL);
+    int tex = 0;
+    for (int i = 0; i < 8; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "txgrass%d_%d", i / 4, i % 4);
+        void** t = &g_grTexTab[i / 4][i % 4];
+        if (!*t) *t = g_grTexRead(name, NULL);
+        if (*t) tex++;
+    }
+    g_grPopTxd();
+    if (tex < 8) { LOGW("RG1 rumput: tekstur txgrass hanya %d dari 8, dimatikan", tex); return ok; }
+    const int lines = GrLoadDat();
+    if (!lines) { LOGW("RG1 rumput: plants.dat tidak terbaca, dimatikan"); return ok; }
+    // jatah segitiga tanah 256 -> 512: batu/semak acak game memakai jatah yang sama
+    GrLoc* tail = *g_grFree;
+    while (tail && tail->next) tail = tail->next;
+    if (tail && tail != &g_grMore[GR_EXTRA - 1]) {
+        memset(g_grMore, 0, sizeof g_grMore);
+        for (int i = 0; i < GR_EXTRA; i++) {
+            g_grMore[i].prev = i ? &g_grMore[i - 1] : tail;
+            g_grMore[i].next = i < GR_EXTRA - 1 ? &g_grMore[i + 1] : NULL;
+        }
+        tail->next = g_grMore;
+    }
+    for (int q = 0; q < GR_VERTS / 4; q++) {
+        static const uint8_t o[6] = {0, 1, 2, 0, 2, 3};
+        for (int k = 0; k < 6; k++) g_grI[q * 6 + k] = (uint16_t)(q * 4 + o[k]);
+    }
+    g_grOn = true;
+    LOGI("RG1 rumput 3D siap: %d baris plants.dat", lines);
+    return ok;
+}
+static bool GrVisible(const float* p, float r) { return g_grSphere(g_grCam, p, r); }
+static void GrFlush(int n) {
+    g_grReset();
+    g_grIndex(g_grI, 0x1403, (unsigned)n / 4 * 6);
+    g_grVertex(g_grV, (unsigned)n * sizeof(GrVert), (unsigned)n, sizeof(GrVert));
+    g_grAttrib(0, 3, 0x1406, 0, 0);
+    g_grAttrib(3, 4, 0x1401, 1, 12);
+    g_grAttrib(1, 2, 0x1406, 0, 16);
+    g_grDraw(4);
+}
+static void GrSend(bool* begun, void* raster, int n) {
+    if (!*begun) {
+        *begun = true;
+        g_grRsStore(); g_grRsBegin();
+        g_grRsSet(6, (void*)1);  // uji kedalaman
+        g_grRsSet(14, (void*)1); // kabut
+        g_grRsSet(9, (void*)2);  // tekstur halus
+        g_grMatrix(0x1700);
+    }
+    g_grRsSet(1, raster);
+    GrFlush(n);
+}
+typedef struct { const GrLoc* t; float d; } GrNear;
+static int GrFar(const void* a, const void* b) {
+    const float x = ((const GrNear*)a)->d, y = ((const GrNear*)b)->d;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+static void h_PlantRender(void) {
+    static GrNear list[256 + GR_EXTRA];
+    const int visuals = *g_grVisuals;
+    if (!g_grOn || visuals < 2 || *g_grMirror) return;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    char* mat = *(char**)(g_grCam + 0x18);
+    const float* cam = (const float*)(mat ? mat + 0x30 : g_grCam + 8);
+    const bool max = visuals > 2;
+    GrView w = {{cam[0], cam[1], cam[2]}, max ? 60 : 40, max ? 20 : 15, *g_grBend, 0.02f + 0.03f * fminf(fmaxf(*g_grWind, 0), 2),
+                (float)(*g_grMs % 3600000) * 0.001f, 1, GrVisible};
+    const float end = w.farD + w.fade, night = fminf(fmaxf(*g_grBalance, 0), 1);
+    int n = 0, want = 0;
+    for (int s = 0; s < 4; s++)
+        for (const GrLoc* t = g_grLists[s]; t && n < (int)(sizeof list / sizeof *list); t = t->next) {
+            if (!(t->flags & 1)) continue;
+            const float x = t->centre[0] - cam[0], y = t->centre[1] - cam[1], z = t->centre[2] - cam[2];
+            const float d = sqrtf(x * x + y * y + z * z);
+            if (d - t->radius > end || !g_grSphere(g_grCam, t->centre, t->radius + 1.5f)) continue;
+            list[n++] = (GrNear){t, d};
+            const GrSurf* f = g_grGet(t->surface);
+            if (f) for (int k = 0; k < 3; k++)
+                if (f->p[k].model != 0xFFFF) want += ((t->count[k] + 8) & 0xFFF8) * kGrModel[f->p[k].model].n;
+        }
+    if (!n) return;
+    // batas kira-kira 9000 (tertinggi) atau 5000 bidang per frame; berubah pelan supaya tidak berkedip
+    static float dense = 1;
+    const float limit = max ? 14000 : 9000, goal = want > limit ? limit / (float)want : 1;
+    dense += (goal - dense) * 0.08f;
+    w.dense = dense;
+    qsort(list, (size_t)n, sizeof *list, GrFar);
+    static int quads, frames;
+    static int64_t used;
+    int sum = 0;
+    bool begun = false;
+    for (int set = 0; set < 2; set++) for (int tex = 0; tex < 4; tex++) {
+        int fill = 0;
+        void* texture = g_grTexTab[set][tex];
+        void* raster = texture ? *(void**)texture : NULL;
+        if (!raster) continue;
+        for (int i = 0; i < n; i++) {
+            const GrLoc* t = list[i].t;
+            const GrSurf* s = g_grGet(t->surface);
+            if (!s || (s->slot & 1) != set) continue;
+            for (int k = 0; k < 3; k++) {
+                const GrPlant* p = &s->p[k];
+                if (p->model == 0xFFFF || p->tex != tex) continue;
+                // warna: rona dari plants.dat, terang dari pencahayaan tanahnya (siang/malam)
+                const float light = fminf(fmaxf((t->light & 15) / 15.f * (1 - night) + (t->light >> 4) / 15.f * 1.5f * night, 0.06f), 1);
+                const float hue = fmaxf(fmaxf(p->rgba[0], p->rgba[1]), fmaxf(p->rgba[2], 1));
+                const float c = 255 / hue * light * (0.7f + 0.3f * fminf(p->intensity / 210.f, 1));
+                const float more = max && p->sz < 1.5f ? 1.6f : 1; // ladang jagung sudah menutupi layar
+                GrTri g = {{{t->v[0][0], t->v[0][1], t->v[0][2]}, {t->v[1][0], t->v[1][1], t->v[1][2]}, {t->v[2][0], t->v[2][1], t->v[2][2]}},
+                           0, (int)((float)((t->count[k] + 8) & 0xFFF8) * more), p->model, p->rgba[0] * c, p->rgba[1] * c, p->rgba[2] * c,
+                           fminf(p->rgba[3] * 4.f, 240), p->sxy, p->sz, p->vxy, p->vz, p->bend, p->bendVar};
+                memcpy(&g.seed, &t->seed[k], 4);
+                g.seed = g.seed * 2654435761u + (uint32_t)k;
+                for (int at = 0; at < g.count;) {
+                    fill += GrBuild(&g, &w, &at, g_grV + fill, GR_VERTS - fill);
+                    if (at >= g.count && fill < GR_VERTS - 16) break;
+                    GrSend(&begun, raster, fill);
+                    sum += fill / 4;
+                    fill = 0;
+                }
+            }
+        }
+        if (fill) { GrSend(&begun, raster, fill); sum += fill / 4; }
+    }
+    if (begun) g_grRsRestore();
+    if (frames < 900 && sum > 200) {
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        used += (t1.tv_sec - t0.tv_sec) * 1000000000LL + (t1.tv_nsec - t0.tv_nsec);
+        quads += sum;
+        if (++frames == 900) LOGI("RG1 rumput: rata-rata %d bidang per frame, %.2f ms di thread game", quads / 900, (double)used / 900e6);
+    }
+}
+
+static void InstallGrass(void* h) {
+    int bad = 0;
+#define GRS(var, name) do { *(void**)&(var) = Sym(h, name); if (!(var)) bad++; } while (0)
+    GRS(g_grSurfId, "_ZN14SurfaceInfos_c20GetSurfaceIdFromNameEPc");
+    GRS(g_grSurfInfo, "g_surfaceInfos");
+    GRS(g_grGet, "_ZN17CPlantSurfPropMgr17GetSurfPropertiesEt");
+    GRS(g_grAlloc, "_ZN17CPlantSurfPropMgr19AllocSurfPropertiesEth");
+    GRS(g_grOpen, "_ZN8CFileMgr8OpenFileEPKcS1_");
+    GRS(g_grLine, "_ZN11CFileLoader8LoadLineEy");
+    GRS(g_grClose, "_ZN8CFileMgr9CloseFileEy");
+    GRS(g_grPushTxd, "_ZN9CTxdStore14PushCurrentTxdEv");
+    GRS(g_grPopTxd, "_ZN9CTxdStore13PopCurrentTxdEv");
+    GRS(g_grFindTxd, "_ZN9CTxdStore11FindTxdSlotEPKc");
+    GRS(g_grSetTxd, "_ZN9CTxdStore13SetCurrentTxdEiPKc");
+    GRS(g_grTexRead, "_Z13RwTextureReadPKcS0_");
+    GRS(g_grRsStore, "_ZN12CPostEffects30ImmediateModeRenderStatesStoreEv");
+    GRS(g_grRsBegin, "_ZN12CPostEffects28ImmediateModeRenderStatesSetEv");
+    GRS(g_grRsRestore, "_ZN12CPostEffects32ImmediateModeRenderStatesReStoreEv");
+    GRS(g_grRsSet, "_Z16RwRenderStateSet13RwRenderStatePv");
+    GRS(g_grMatrix, "_Z16emu_glMatrixModej");
+    GRS(g_grReset, "_Z15emu_ArraysResetv");
+    GRS(g_grIndex, "_Z17emu_ArraysIndicesPvjj");
+    GRS(g_grVertex, "_Z16emu_ArraysVertexPvjjj");
+    GRS(g_grAttrib, "_Z22emu_ArraysVertexAttribjijhi");
+    GRS(g_grDraw, "_Z21emu_ArraysDrawCurrentj");
+    GRS(g_grSphere, "_ZN7CCamera15IsSphereVisibleERK7CVectorf");
+    GRS(g_grCam, "TheCamera");
+    GRS(g_grTexTab[0], "_ZN9CPlantMgr19PC_PlantTextureTab0E");
+    GRS(g_grTexTab[1], "_ZN9CPlantMgr19PC_PlantTextureTab1E");
+    GRS(g_grLists, "_ZN9CPlantMgr21m_CloseLocTriListHeadE");
+    GRS(g_grFree, "_ZN9CPlantMgr22m_UnusedLocTriListHeadE");
+    GRS(g_grMirror, "_ZN8CMirrors12TypeOfMirrorE");
+    GRS(g_grBend, "_ZN14CGrassRenderer13m_windBendingE");
+    GRS(g_grWind, "_ZN8CWeather4WindE");
+    GRS(g_grBalance, "_ZN25CCustomBuildingDNPipeline17m_fDNBalanceParamE");
+    GRS(g_grMs, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    GRS(g_grVisuals, "_ZN14MobileSettings8settingsE");
+#undef GRS
+    if (bad) { LOGW("LEWATI RG1 rumput 3D: %d simbol tidak ada", bad); g_skip++; return; }
+    g_grVisuals = (int*)((char*)g_grVisuals + 0x10);
+    if (HookSlot("RG1 rumput 3D: data & tekstur", 0x846680, 0x390DC0, (void*)h_PlantInit, (void**)&o_PlantInit))
+        HookSlot("RG1 rumput 3D: gambar", 0x844308, 0x38FE80, (void*)h_PlantRender, &o_PlantRender);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -8569,6 +8834,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallMta(h);
     InstallVita(h);
     InstallUnused(h);
+    InstallGrass(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -8578,5 +8844,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 66, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 67, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
