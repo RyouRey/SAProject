@@ -28,7 +28,7 @@
 #include <pthread.h>
 #include <time.h>
 
-#define FIXPATCH_VERSION "1.38"
+#define FIXPATCH_VERSION "1.39"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -4299,6 +4299,207 @@ static void InstallJPatchBatch13(void* h) {
     }
 }
 
+// ================================================================ Batch 36: audio dari JPatch (RusJJ)
+// --- U1 AudioReverb: gema lingkungan (terowongan, interior, dll.) lewat OpenAL EFX EAX reverb, preset diambil
+// dari CAEAudioEnvironment::GetReverbEnvironmentAndDepth tiap frame; tiap suara yang diputar disambung ke slot efek.
+typedef struct { float dens, diff, gainhf, decay, hfratio, reflg, refld, lateg, lated, echot, echod, modt, modd; int hflimit; } FpReverb;
+static const FpReverb g_reverbs[23] = {
+    {1, 1, 0.8913f, 1.49f, 0.83f, 0.05f, 0.007f, 1.2589f, 0.011f, 0.25f, 0, 0.25f, 0, 1},
+    {0.1715f, 1, 0.001f, 0.17f, 0.1f, 0.25f, 0.001f, 1.2691f, 0.002f, 0.25f, 0, 0.25f, 0, 1},
+    {0.4287f, 1, 0.5929f, 0.4f, 0.83f, 0.1503f, 0.002f, 1.0629f, 0.003f, 0.25f, 0, 0.25f, 0, 1},
+    {0.1715f, 1, 0.2512f, 1.49f, 0.54f, 0.6531f, 0.007f, 3.2734f, 0.011f, 0.25f, 0, 0.25f, 0, 1},
+    {0.9766f, 1, 0.001f, 0.5f, 0.1f, 0.2051f, 0.003f, 0.2805f, 0.004f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 1, 0.7079f, 2.31f, 0.64f, 0.4411f, 0.012f, 1.1003f, 0.017f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 1, 0.5781f, 4.32f, 0.59f, 0.4032f, 0.02f, 0.717f, 0.03f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 1, 0.5623f, 3.92f, 0.7f, 0.2427f, 0.02f, 0.9977f, 0.029f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 1, 1, 2.91f, 1.3f, 0.5f, 0.015f, 0.7063f, 0.022f, 0.25f, 0, 0.25f, 0, 0},
+    {1, 1, 0.4477f, 7.24f, 0.33f, 0.2612f, 0.02f, 1.0186f, 0.03f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 1, 0.3162f, 10.05f, 0.23f, 0.5f, 0.02f, 1.256f, 0.03f, 0.25f, 0, 0.25f, 0, 1},
+    {0.4287f, 1, 0.01f, 0.3f, 0.1f, 0.1215f, 0.002f, 0.1531f, 0.03f, 0.25f, 0, 0.25f, 0, 1},
+    {0.3645f, 1, 0.7079f, 1.49f, 0.59f, 0.2458f, 0.007f, 1.6615f, 0.011f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 1, 0.7612f, 2.7f, 0.79f, 0.2472f, 0.013f, 1.5758f, 0.02f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 0.3f, 0.7328f, 1.49f, 0.86f, 0.25f, 0.007f, 0.9954f, 0.011f, 0.125f, 0.95f, 0.25f, 0, 1},
+    {1, 0.3f, 0.0224f, 1.49f, 0.54f, 0.0525f, 0.162f, 0.7682f, 0.088f, 0.125f, 1, 0.25f, 0, 1},
+    {1, 0.5f, 0.3981f, 1.49f, 0.67f, 0.073f, 0.007f, 0.1427f, 0.011f, 0.25f, 0, 0.25f, 0, 1},
+    {1, 0.27f, 0.0562f, 1.49f, 0.21f, 0.0407f, 0.3f, 0.1919f, 0.1f, 0.25f, 1, 0.25f, 0, 0},
+    {1, 1, 0.3162f, 1.49f, 0.83f, 0, 0.061f, 1.7783f, 0.025f, 0.125f, 0.7f, 0.25f, 0, 1},
+    {1, 0.21f, 0.1f, 1.49f, 0.5f, 0.0585f, 0.179f, 0.1089f, 0.1f, 0.25f, 1, 0.25f, 0, 1},
+    {1, 1, 1, 1.65f, 1.5f, 0.2082f, 0.008f, 0.2652f, 0.012f, 0.25f, 0, 0.25f, 0, 0},
+    {0.3071f, 0.8f, 0.3162f, 2.81f, 0.14f, 1.6387f, 0.014f, 3.2471f, 0.021f, 0.25f, 0, 0.25f, 0, 1},
+    {0.3645f, 1, 0.01f, 1.49f, 0.1f, 0.5963f, 0.007f, 7.0795f, 0.011f, 0.25f, 0, 1.18f, 0.348f, 1},
+};
+static void (*g_GetReverb)(int8_t*, int*);
+static void* (*g_alcCurCtx)(void);
+static void* (*g_alcCtxDev)(void*);
+static void (*g_alcGetInt)(void*, int, int, int*);
+static int (*g_alGetError)(void);
+static void (*g_alGenEffects)(int, unsigned*);
+static void (*g_alEffecti)(unsigned, int, int);
+static void (*g_alEffectf)(unsigned, int, float);
+static void (*g_alGenSlots)(int, unsigned*);
+static void (*g_alSlotI)(unsigned, int, int);
+static void (*g_alSource3i)(unsigned, int, int, int, int);
+static void (*o_AudioService)(void*);
+static void (*o_PlaySound)(void*, int16_t, uint16_t, uint16_t, uint16_t, int16_t, int16_t, float);
+static int g_rvState;            // 0 belum, -1 gagal, 1 siap
+static unsigned g_rvSlot, g_rvEffect;
+static int8_t g_rvLastEnv = -1;
+static int g_rvLastDepth = 1;
+static bool ReverbInit(void) {
+    if (g_rvState) return g_rvState > 0;
+    void* ctx = g_alcCurCtx();
+    if (!ctx) return false;
+    g_rvState = -1;
+    int sends = 0;
+    g_alcGetInt(g_alcCtxDev(ctx), 0x20003 /*ALC_MAX_AUXILIARY_SENDS*/, 1, &sends);
+    if (sends < 1) { LOGW("U1 gema: OpenAL tanpa auxiliary send, dimatikan"); return false; }
+    g_alGetError();
+    g_alGenSlots(1, &g_rvSlot);
+    g_alGenEffects(1, &g_rvEffect);
+    g_alEffecti(g_rvEffect, 0x8001 /*AL_EFFECT_TYPE*/, 0x8000 /*AL_EFFECT_EAXREVERB*/);
+    if (g_alGetError() != 0) { LOGW("U1 gema: efek EAX reverb tidak didukung, dimatikan"); return false; }
+    g_rvState = 1;
+    LOGI("U1 gema: efek siap");
+    return true;
+}
+static void h_AudioService(void* self) {
+    o_AudioService(self);
+    if (!ReverbInit()) return;
+    int8_t env = 0; int depth = 0;
+    g_GetReverb(&env, &depth);
+    if (env == g_rvLastEnv && depth == g_rvLastDepth) return;
+    g_rvLastEnv = env; g_rvLastDepth = depth;
+    if (depth <= -100) { g_alSlotI(g_rvSlot, 1 /*AL_EFFECTSLOT_EFFECT*/, 0); return; }
+    const FpReverb* r = &g_reverbs[(uint8_t)env < 23 ? (uint8_t)env : 2];
+    unsigned e = g_rvEffect;
+    float g = 2.0f * powf(10.0f, (float)depth / 20.0f);
+    g_alEffectf(e, 1, r->dens);
+    g_alEffectf(e, 2, r->diff);
+    g_alEffectf(e, 3, g < 1.0f ? g : 1.0f);
+    g_alEffectf(e, 4, r->gainhf);
+    g_alEffectf(e, 6, r->decay);
+    g_alEffectf(e, 7, r->hfratio);
+    g_alEffectf(e, 9, r->reflg);
+    g_alEffectf(e, 10, r->refld);
+    g_alEffectf(e, 12, r->lateg);
+    g_alEffectf(e, 13, r->lated);
+    g_alEffectf(e, 15, r->echot);
+    g_alEffectf(e, 16, r->echod);
+    g_alEffectf(e, 17, r->modt);
+    g_alEffectf(e, 18, r->modd);
+    g_alEffecti(e, 23, r->hflimit);
+    g_alSlotI(g_rvSlot, 1, (int)e);
+}
+static void h_PlaySound(void* self, int16_t ch, uint16_t slot, uint16_t snd, uint16_t bank, int16_t pos, int16_t flags, float speed) {
+    o_PlaySound(self, ch, slot, snd, bank, pos, flags, speed);
+    if (ch < 0) return;
+    uint16_t idx = (uint16_t)(ch + slot);
+    if (idx > 30 || !ReverbInit()) return;
+    uint8_t* c = *(uint8_t**)((uint8_t*)self + 0xBF8 + idx * 8);
+    if (!c) return;
+    uint8_t* src = *(uint8_t**)(c + 8);
+    if (!src) return;
+    unsigned id = *(unsigned*)(src + 0xC);
+    if (!id) return;
+    g_alSource3i(id, 0x20006 /*AL_AUXILIARY_SEND_FILTER*/, (flags & 0x200) ? 0 : (int)g_rvSlot, 0, 0);
+}
+
+// --- U2 RadioBassEQ: bass radio dinyalakan lagi (mobile memaksa mati) dan diolah sendiri karena OpenAL mobile tidak
+// punya filternya: dua filter peaking (80 Hz & 180 Hz untuk boost, 80 Hz dua kali untuk cut) pada buffer stream mono.
+static void (*o_SetBassEQ)(void*, int8_t, float);
+static void (*o_FillBuffer)(void*, void*, unsigned long);
+static void (*o_OALBuffer)(void*, void*, unsigned, unsigned, unsigned);
+static volatile int8_t g_bqMode;
+static volatile float g_bqLevel;
+static void* volatile g_bqFillBuf;
+static int8_t g_bqCMode;
+static float g_bqCLevel;
+static unsigned g_bqCFreq;
+static float g_bq[18];   // b0 b1 b2 a1 a2 x1 x2 y1 y2 | b0 b1 b2 a1 a2 x1 x2 y1 y2
+static void h_SetBassEQ(void* self, int8_t mode, float level) { o_SetBassEQ(self, mode, level); g_bqMode = mode; g_bqLevel = level; }
+static void h_FillBuffer(void* self, void* buf, unsigned long n) { g_bqFillBuf = buf; o_FillBuffer(self, buf, n); }
+static void BqPeak(float* c, float w0, float gainDb, float bwk) {
+    float s = sinf(w0), co = cosf(w0);
+    float A = powf(10.0f, gainDb / 40.0f);
+    float al = s * sinhf(w0 * bwk / s);
+    float a0 = 1.0f + al / A;
+    c[0] = (1.0f + al * A) / a0;
+    c[1] = -2.0f * co / a0;
+    c[2] = (1.0f - al * A) / a0;
+    c[3] = -2.0f * co / a0;
+    c[4] = (1.0f - al / A) / a0;
+    c[5] = c[6] = c[7] = c[8] = 0.0f;
+}
+static void h_OALBuffer(void* self, void* data, unsigned size, unsigned freq, unsigned chans) {
+    int8_t mode = g_bqMode;
+    float lvl = g_bqLevel;
+    if (!data || !freq || chans != 1 || data != g_bqFillBuf || (uint8_t)(mode - 1) > 1 || !(lvl > 0.0f)) {
+        if (data && data == g_bqFillBuf) g_bqCMode = 0;
+        o_OALBuffer(self, data, size, freq, chans);
+        return;
+    }
+    if (mode != g_bqCMode || lvl != g_bqCLevel || freq != g_bqCFreq) {
+        g_bqCMode = mode; g_bqCLevel = lvl; g_bqCFreq = freq;
+        if (mode == 1) {
+            BqPeak(g_bq, FB(0x43FB53D2) / (float)freq, lvl * 4.0f, FB(0x3F5DCE9E));
+            BqPeak(g_bq + 9, FB(0x448D5F26) / (float)freq, lvl * 1.5f, FB(0x3F5DCE9E));
+        } else {
+            BqPeak(g_bq, FB(0x43FB53D2) / (float)freq, lvl * -15.0f, FB(0x3F851592));
+            memcpy(g_bq + 9, g_bq, 9 * sizeof(float));
+        }
+    }
+    float* f = g_bq;
+    float x1 = f[5], x2 = f[6], y1 = f[7], y2 = f[8];
+    float u1 = f[14], u2 = f[15], v1 = f[16], v2 = f[17];
+    int16_t* p = (int16_t*)data;
+    for (unsigned i = 0, n = size / 2; i < n; i++) {
+        float x = (float)p[i];
+        float y = f[0] * x + f[1] * x1 + f[2] * x2 - f[3] * y1 - f[4] * y2;
+        float v = f[9] * y + f[10] * u1 + f[11] * u2 - f[12] * v1 - f[13] * v2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        u2 = u1; u1 = y; v2 = v1; v1 = v;
+        float o = fminf(fmaxf(v, -32768.0f), 32767.0f);
+        p[i] = (int16_t)o;
+    }
+    f[5] = x1; f[6] = x2; f[7] = y1; f[8] = y2;
+    f[14] = u1; f[15] = u2; f[16] = v1; f[17] = v2;
+    o_OALBuffer(self, data, size, freq, chans);
+}
+
+static void InstallJPatchBatch14(void* h) {
+    {   // U0 FuzzySeek
+        Word w[2] = {{0x339134, 0x321B03E2, 0x52846C02}, {0x339404, 0x321B03E2, 0x52846C02}};
+        PatchWords("U0 MP3 lompat cepat (FuzzySeek)", w, 2);
+    }
+    {   // U1
+        g_GetReverb = (void (*)(int8_t*, int*))Sym(h, "_ZN19CAEAudioEnvironment28GetReverbEnvironmentAndDepthEPaPi");
+        g_alcCurCtx = (void* (*)(void))Sym(h, "alcGetCurrentContext");
+        g_alcCtxDev = (void* (*)(void*))Sym(h, "alcGetContextsDevice");
+        g_alcGetInt = (void (*)(void*, int, int, int*))Sym(h, "alcGetIntegerv");
+        g_alGetError = (int (*)(void))Sym(h, "alGetError");
+        g_alGenEffects = (void (*)(int, unsigned*))Sym(h, "alGenEffects");
+        g_alEffecti = (void (*)(unsigned, int, int))Sym(h, "alEffecti");
+        g_alEffectf = (void (*)(unsigned, int, float))Sym(h, "alEffectf");
+        g_alGenSlots = (void (*)(int, unsigned*))Sym(h, "alGenAuxiliaryEffectSlots");
+        g_alSlotI = (void (*)(unsigned, int, int))Sym(h, "alAuxiliaryEffectSloti");
+        g_alSource3i = (void (*)(unsigned, int, int, int, int))Sym(h, "alSource3i");
+        if (g_GetReverb && g_alcCurCtx && g_alcCtxDev && g_alcGetInt && g_alGetError && g_alGenEffects && g_alEffecti &&
+            g_alEffectf && g_alGenSlots && g_alSlotI && g_alSource3i &&
+            HookSlot("U1 gema lingkungan: service", 0x83E088, 0x46CB9C, (void*)h_AudioService, (void**)&o_AudioService))
+            HookSlot("U1 gema lingkungan", 0x83E1D0, 0x46D040, (void*)h_PlaySound, (void**)&o_PlaySound);
+        else g_skip++;
+    }
+    {   // U2
+        Word w[2] = {{0x367CA8, 0x2A1F03E1, 0x52800021}, {0x367EB0, 0x2A1F03E1, 0x52800021}};
+        const uint32_t oldF[4] = {0xF81B0FF9, 0xA9015FF8, 0xA90257F6, 0xA9034FF4};
+        const uint32_t oldB[4] = {0xF81C0FF7, 0xA90157F6, 0xA9024FF4, 0xA9037BFD};
+        if (HookSlot("U2 bass radio: SetBassEQ", 0x841008, 0x4866B0, (void*)h_SetBassEQ, (void**)&o_SetBassEQ) &&
+            HookHead("U2 bass radio: FillBuffer", 0x485E58, oldF, (void*)h_FillBuffer, (void**)&o_FillBuffer) &&
+            HookHead("U2 bass radio: OALBuffer", 0x339DE8, oldB, (void*)h_OALBuffer, (void**)&o_OALBuffer))
+            PatchWords("U2 bass radio dinyalakan", w, 2);
+    }
+}
+
 
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
@@ -4861,6 +5062,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch12(h);
     // --- Batch 35 (v1.37): visual & gameplay dari JPatch
     InstallJPatchBatch13(h);
+    // --- Batch 36 (v1.39): audio dari JPatch
+    InstallJPatchBatch14(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -4870,5 +5073,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 38, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 39, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
