@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.44
+# FixPatch (mod AML) v1.45
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.44 lengkap: `selesai: 295 fix terpasang, 0 dilewati`, atau 304 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `287 fix terpasang, 1 dilewati` (296 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.45 lengkap: `selesai: 307 fix terpasang, 0 dilewati`, atau 316 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `299 fix terpasang, 1 dilewati` (308 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -458,8 +458,26 @@ Log AMLSpy yang jadi acuan batch 23-40 berhenti di `FixCollisionAllocatingData`,
 
 Sudah tertutup fix lain (tidak dipasang dua kali): `SP_AIAccuracyAfterVehicle` (G1), `SP_FixFragileSecuricars` (G3), `SP_FixGangWarFriendlyBlips` (G10), `SP_FixVehicleDoubleExplosion` (G14), `SP_FixBikerCopDriveBy` (G15), `SP_FixExplodedCarWheels` (G16), `SP_AllowCopBikerPedFromScript` (G22), `SP_PassengersCommentRunOver` (A7), `FixVehicleHierarchyTypos` (V9), `SP_VehicleAnimations` (V10), `SP_FixWeaponsRendering` (V21). `BuffStreamingMem` & `IncreasedRenderBuffer` bagian LimitAdjustment. `SP_TwoPlayerModeFixes` tidak dipakai di mobile.
 
-Belum dikerjakan:
-- Bug: `PedsCatchingInFire`, `SafeSaving`, `Fix4GFiles`, `FixRenderTargetDeleteCulling`, `FixCollisionAllocatingData`, `Re3_FreePlaceInObjectPool`, `Skimmer20HandlingLittleFix`, `CarExplosionBreaksGlass`
+## Batch 42 (v1.45, sisa bug dari JPatch)
+
+Nama fungsi yang disandikan di JPatch dibaca dengan menjalankan `OnModLoad`-nya di emulator (Unicorn).
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| S1 | Ped berdiri di api tapi tidak terbakar (`PedsCatchingInFire`) | ped dalam jarak ~1,1 m dari api di tanah ikut terbakar (bukan CJ, bukan yang di kendaraan) |
+| S2 | Ped terbakar yang naik mobil membuat mobilnya langsung terbakar (`DontGiveCarHealthFromBurningPed`) | nyawa mobil tidak dipaksa jadi 75 |
+| S3 | Kaca depan utuh setelah mobil meledak (`CarExplosionBreaksGlass`) | kaca depan lepas |
+| S4 | Skimmer & kendaraan tanpa data roda (`Skimmer20HandlingLittleFix`) | nilai bawaan roda dibetulkan |
+| S5 | Simpanan rusak kalau game mati saat menyimpan (`SafeSaving`) | ditulis ke `.tmp`, `fsync`, baru menggantikan file lama. Gagal = file lama tetap ada |
+| S6 | Simpan saat pause berjalan di thread lain sementara game masih jalan (`SafeSaving`) | dijalankan di thread game (awal `Idle`), menunggu maks. 1,5 detik |
+| S7 | File di atas 2 GB (`Fix4GFiles`) | posisi `fseek` tidak dianggap negatif |
+| S8 | Target render dihapus saat masih aktif (`FixRenderTargetDeleteCulling`) | dilepas dulu |
+| S9 | Pool objek penuh, objek baru gagal dibuat (`Re3_FreePlaceInObjectPool`) | satu serpihan sementara dihapus |
+| S10 | Kaca mobil hilang satu sisi saat lampu menyala (`FixWindowsCullingWithHeadlights`) | culling dimatikan setelah sorot lampu |
+
+`FixCollisionAllocatingData` sudah ada (C2). `GetCompositeMatrixFixPossibleCrash` tidak dipasang: isinya membuang pembaruan posisi suara api, jadi suara api kendaraan yang berjalan tertinggal.
+
+Belum dikerjakan (bukan bug):
 - Fitur: `AllowMultipleWheelsBeExploded`, `AllowGangWarsWantedLvl`, `ExtraPlaneAnimations`, `ExtendOpenTopVehicles`, `EnableAnimatedTextures`, `RoadsignFontHQ`, `PCHudColors`, `PedsIK`, `MeleeLockOnAnyPed`, `AreaEffectWeaponsCameraAim`, `1stPersonAimingWalking`, `PCBoatsSteering`, `WidgetHoldingMaxShift`, giroskop
 - Optimasi: `OptimiseTextureSearching`, `OptimizeShaderLookup`, `OptimizeRenderTargetMemory`, `OptimizeSkinMatrixUploads`, `LowerThreadsSleeping`, versi NEON
 - Khusus perangkat/APK: `FixHuaweiCrash`, `FixXclipseCrash`, `RemoveSocialClub`

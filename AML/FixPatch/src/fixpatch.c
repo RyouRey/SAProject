@@ -32,8 +32,9 @@
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaExtractor.h>
 #include <time.h>
+#include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.44"
+#define FIXPATCH_VERSION "1.45"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -5357,6 +5358,223 @@ static void InstallJPatchBatch16(void* h) {
     }
 }
 
+// ================================================================ Batch 42: sisa bug dari JPatch (RusJJ)
+// --- S1 PedsCatchingInFire: ped yang terlalu dekat dengan api di tanah ikut terbakar
+static void (*o_ProcessFire)(char*);
+static void* (*g_StartFireS)(void*, void*, void*, float, uint8_t, uint32_t, int8_t);
+static void** g_pedPoolS;
+static void* g_fireMgrS;
+static void h_ProcessFire(char* fire) {
+    char** pool = (char**)*g_pedPoolS;
+    if (!(rand() & 3) && !*(void**)(fire + 0x10) && pool && pool[0]) { // api yang tidak menempel di entity
+        char* player = (char*)g_FindPlayerPed(-1);
+        const float* p = (const float*)(fire + 4);
+        int n = *(int*)((char*)pool + 0x10);
+        for (int i = 0; i < n; i++) {
+            if (((int8_t*)pool[1])[i] < 0) continue; // slot kosong
+            char* ped = pool[0] + (size_t)i * 0x9C8;
+            if (ped == player) continue;
+            if ((ped[0x585] & 1) && *(void**)(ped + 0x708)) continue; // di dalam kendaraan
+            if (*(float*)(ped + 0x6AC) <= 0.0f) continue;              // sudah mati
+            const char* m = *(char**)(ped + 0x18);
+            const float* q = (const float*)(m ? m + 0x30 : ped + 8);
+            float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+            if (dx * dx + dy * dy + dz * dz < 1.2f) g_StartFireS(g_fireMgrS, ped, *(void**)(fire + 0x18), 0.8f, 1, 5000, 100);
+        }
+    }
+    o_ProcessFire(fire);
+}
+
+// --- S3 CarExplosionBreaksGlass: kaca depan lepas saat mobil meledak
+static void (*o_FuckCar)(char*, bool);
+static void (*g_PopPanelS)(char*, int, int, bool);
+static void h_FuckCar(char* dmg, bool keepWheels) {
+    o_FuckCar(dmg, keepWheels);
+    if (!keepWheels) g_PopPanelS(dmg - 0x758, 18, 4, false); // CDamageManager ada di dalam CAutomobile
+}
+
+// --- S5 SafeSaving: file simpanan ditulis ke .tmp dulu, baru menggantikan yang lama kalau berhasil
+static bool (*o_GenericSave)(int);
+static int (*o_FileOpenS)(int, void**, const char*, int);
+static const char* g_storageRoot;
+static char** g_basePath;
+static bool g_saving, g_saveTmp;
+static pthread_t g_saveThread;
+static char g_savePath[600];
+static int h_FileOpenS(int area, void** f, const char* name, int access) {
+    if (!g_saving || g_saveTmp || !name || access != 1 || !pthread_equal(g_saveThread, pthread_self()))
+        return o_FileOpenS(area, f, name, access);
+    char tmp[300];
+    if (snprintf(tmp, sizeof tmp, "%s.tmp", name) >= (int)sizeof tmp) return o_FileOpenS(area, f, name, access);
+    // susunan path sama dengan OS_FileOpen: root + "/" + BasePath + nama
+    const char* n = name;
+    if (!strncmp(n, ".\\", 2)) n += 2;
+    if (!strncmp(n, "./", 2)) n += 2;
+    const char* base = *g_basePath ? *g_basePath : "";
+    int len = snprintf(g_savePath, sizeof g_savePath - 8, "%s/%s%s", g_storageRoot, base, n);
+    if (len <= 0 || len >= (int)sizeof g_savePath - 8) return o_FileOpenS(area, f, name, access);
+    while (len > 0 && g_savePath[len - 1] == ' ') g_savePath[--len] = 0;
+    for (char* c = g_savePath; *c; c++) if (*c == '\\') *c = '/';
+    int r = o_FileOpenS(area, f, tmp, access);
+    if (r == 0) g_saveTmp = true;
+    return r;
+}
+static bool h_GenericSave(int a) {
+    g_saveThread = pthread_self();
+    g_saveTmp = false;
+    g_saving = true;
+    bool ok = o_GenericSave(a);
+    g_saving = false;
+    if (!g_saveTmp) return ok;
+    g_saveTmp = false;
+    char tmp[608];
+    snprintf(tmp, sizeof tmp, "%s.tmp", g_savePath);
+    if (!ok) { unlink(tmp); LOGW("S5 simpan gagal, file lama dipertahankan"); return false; }
+    int fd = open(tmp, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { fsync(fd); close(fd); }
+    if (rename(tmp, g_savePath) != 0) { LOGW("S5 gagal mengganti %s (errno %d)", g_savePath, errno); return false; }
+    return true;
+}
+
+// --- S6 SafeSaving: simpan-saat-pause datang dari thread event; dijalankan di thread game (awal Idle)
+static void (*o_IdleS)(void*, bool);
+static int (*o_SaveForPause)(int, char*);
+static int* g_rsQuit;
+static pthread_mutex_t g_spLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_spCv = PTHREAD_COND_INITIALIZER;
+static pthread_t g_gameThread;
+static atomic_bool g_haveGameThread, g_spWant;
+static atomic_uint g_idleCount;
+static bool g_spDone;
+static int g_spType, g_spRes;
+static char* g_spName;
+static void h_IdleS(void* p, bool b) {
+    if (!atomic_load(&g_haveGameThread)) { g_gameThread = pthread_self(); atomic_store(&g_haveGameThread, true); }
+    atomic_fetch_add(&g_idleCount, 1);
+    if (atomic_load(&g_spWant)) {
+        pthread_mutex_lock(&g_spLock);
+        if (atomic_load(&g_spWant)) {
+            atomic_store(&g_spWant, false);
+            g_spRes = *g_rsQuit ? 0 : o_SaveForPause(g_spType, g_spName);
+            g_spDone = true;
+            pthread_cond_broadcast(&g_spCv);
+        }
+        pthread_mutex_unlock(&g_spLock);
+    }
+    o_IdleS(p, b);
+}
+static int h_SaveForPause(int type, char* name) {
+    if (!atomic_load(&g_haveGameThread) || pthread_equal(g_gameThread, pthread_self())) return o_SaveForPause(type, name);
+    if (*g_rsQuit) return 0;
+    unsigned seen = atomic_load(&g_idleCount);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += 500000000; ts.tv_sec += 1;
+    if (ts.tv_nsec >= 1000000000) { ts.tv_nsec -= 1000000000; ts.tv_sec++; }
+    pthread_mutex_lock(&g_spLock);
+    g_spType = type; g_spName = name; g_spDone = false;
+    atomic_store(&g_spWant, true);
+    while (!g_spDone && pthread_cond_timedwait(&g_spCv, &g_spLock, &ts) == 0) {}
+    bool done = g_spDone;
+    int r = g_spRes;
+    atomic_store(&g_spWant, false);
+    pthread_mutex_unlock(&g_spLock);
+    if (done) return r;
+    // thread game memang sedang berhenti: aman disimpan dari sini. Kalau masih jalan, jangan (datanya sedang berubah).
+    if (atomic_load(&g_idleCount) == seen && !*g_rsQuit) return o_SaveForPause(type, name);
+    LOGW("S6 simpan saat pause dilewati: thread game sibuk");
+    return 0;
+}
+
+// --- S7 Fix4GFiles: posisi file di atas 2 GB tidak dianggap negatif
+static int (*o_fseek)(FILE*, long, int);
+static int h_fseek(FILE* f, long off, int wh) {
+    if (off < 0 && wh == SEEK_SET) off = (long)(uint32_t)off;
+    return o_fseek(f, off, wh);
+}
+
+// --- S8 FixRenderTargetDeleteCulling: target render yang sedang aktif dilepas dulu sebelum dihapus
+static void (*o_RTDelete)(void*);
+static void (*g_RTSelect)(void*, bool);
+static void** g_rtSelected;
+static void h_RTDelete(void* t) {
+    if (t && *g_rtSelected == t) g_RTSelect(NULL, false);
+    o_RTDelete(t);
+}
+
+// --- S9 Re3_FreePlaceInObjectPool: pool objek penuh -> satu objek sementara (serpihan) dihapus untuk memberi tempat
+static void* (*o_ObjectNew)(size_t);
+static void (*g_WorldRemoveS)(void*);
+static void** g_objPoolS;
+static void* h_ObjectNew(size_t sz) {
+    void* r = o_ObjectNew(sz);
+    char** pool = (char**)*g_objPoolS;
+    if (r || !pool || !pool[0]) return r;
+    int n = *(int*)((char*)pool + 0x10);
+    for (int i = 0; i < n; i++) {
+        if (((int8_t*)pool[1])[i] < 0) continue;
+        char* obj = pool[0] + (size_t)i * 0x220;
+        if (obj[0x1A0] != 3) continue; // OBJECT_TEMPORARY
+        g_WorldRemoveS(obj);
+        ((void (***)(void*))obj)[0][1](obj); // destruktor + operator delete
+        return o_ObjectNew(sz);
+    }
+    return NULL;
+}
+
+static void InstallJPatchBatch17(void* h) {
+    if (!g_FindPlayerPed) g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    {   // S1
+        g_StartFireS = (void* (*)(void*, void*, void*, float, uint8_t, uint32_t, int8_t))Sym(h, "_ZN12CFireManager9StartFireEP7CEntityS1_fhja");
+        g_pedPoolS = (void**)Sym(h, "_ZN6CPools11ms_pPedPoolE");
+        g_fireMgrS = Sym(h, "gFireManager");
+        if (g_StartFireS && g_pedPoolS && g_fireMgrS && g_FindPlayerPed)
+            PatchBL("S1 ped ikut terbakar di dekat api", 0x4D366C, 0x9400011A, (void*)h_ProcessFire, (void**)&o_ProcessFire);
+        else g_skip++;
+    }
+    {   // S2 DontGiveCarHealthFromBurningPed
+        static const Word w[] = {{0x4D3C40, 0xB9063509, 0xD503201F}};
+        PatchWords("S2 ped terbakar tidak merusak mobil yang dinaiki", w, 1);
+    }
+    g_PopPanelS = (void (*)(char*, int, int, bool))Sym(h, "_ZN11CAutomobile8PopPanelEi7ePanelsb");
+    if (g_PopPanelS) HookSlot("S3 kaca mobil pecah saat meledak", 0x845190, 0x690EAC, (void*)h_FuckCar, (void**)&o_FuckCar);
+    else g_skip++;
+    {   // S4 Skimmer20HandlingLittleFix
+        static const Word w[] = {{0x554ED0, 0x32091BEA, 0x52A7E68A}, {0x554EDC, 0x290D27FF, 0x290D27E9}};
+        PatchWords("S4 nilai roda bawaan pesawat & kapal (Skimmer)", w, 2);
+    }
+    {   // S5
+        g_storageRoot = (const char*)Sym(h, "StorageRootBuffer");
+        g_basePath = (char**)Sym(h, "BasePath");
+        if (g_storageRoot && g_basePath) {
+            if (HookSlot("S5 simpan aman: buka file", 0x848BC0, 0x31B7CC, (void*)h_FileOpenS, (void**)&o_FileOpenS))
+                HookSlot("S5 simpan aman: ganti file lama setelah berhasil", 0x848770, 0x5743A4, (void*)h_GenericSave, (void**)&o_GenericSave);
+        } else g_skip++;
+    }
+    {   // S6
+        char* rs = (char*)Sym(h, "RsGlobal");
+        g_rsQuit = rs ? (int*)(rs + 0x14) : NULL;
+        const uint32_t old[4] = {0xA9BC5FF8, 0xA90157F6, 0xA9024FF4, 0xA9037BFD};
+        if (g_rsQuit) {
+            if (HookHead("S6 simpan saat pause: thread game", 0x4D8E60, old, (void*)h_IdleS, (void**)&o_IdleS))
+                HookSlot("S6 simpan saat pause", 0x841168, 0x70A61C, (void*)h_SaveForPause, (void**)&o_SaveForPause);
+        } else g_skip++;
+    }
+    HookSlot("S7 posisi file di atas 2 GB", 0x843BF8, 0, (void*)h_fseek, (void**)&o_fseek);
+    g_RTSelect = (void (*)(void*, bool))Sym(h, "_ZN14RQRenderTarget6SelectEPS_b");
+    g_rtSelected = (void**)Sym(h, "_ZN14RQRenderTarget8selectedE");
+    if (g_RTSelect && g_rtSelected) HookSlot("S8 hapus target render yang sedang aktif", 0x8467E0, 0x266250, (void*)h_RTDelete, (void**)&o_RTDelete);
+    else g_skip++;
+    g_WorldRemoveS = (void (*)(void*))Sym(h, "_ZN6CWorld6RemoveEP7CEntity");
+    g_objPoolS = (void**)Sym(h, "_ZN6CPools14ms_pObjectPoolE");
+    if (g_WorldRemoveS && g_objPoolS) HookSlot("S9 pool objek penuh", 0x83FA78, 0x53C0C0, (void*)h_ObjectNew, (void**)&o_ObjectNew);
+    else g_skip++;
+    {   // S10 FixWindowsCullingWithHeadlights
+        static const Word w[] = {{0x6B4B00, 0x321F03E1, 0x52800021}};
+        PatchWords("S10 kaca mobil hilang satu sisi saat lampu menyala", w, 1);
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -5930,6 +6148,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallTripSkip(h);
     // --- Batch 41 (v1.44): bug kecil dari paruh akhir JPatch
     InstallJPatchBatch16(h);
+    // --- Batch 42 (v1.45): sisa bug dari JPatch
+    InstallJPatchBatch17(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -5939,5 +6159,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 44, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 45, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
