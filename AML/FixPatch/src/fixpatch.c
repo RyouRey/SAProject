@@ -26,7 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.36"
+#define FIXPATCH_VERSION "1.37"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3942,6 +3942,223 @@ static void InstallJPatchBatch12(void* h) {
     else g_skip++;
 }
 
+// ================================================================ Batch 35: fitur visual & gameplay dari JPatch (RusJJ)
+// --- B1 HeliRotorBlur: baling-baling heli diam/berputar bergantian mengikuti kecepatan rotor (mobile selalu
+// memakai baling-baling diam penuh, yang berputar alpha 0). Empat panggilan SetComponentAtomicAlpha di CHeli::Render
+// diganti; alpha dihitung dari kecepatan rotor (heli+0xA68) / 0.2205 seperti JPatch.
+static void (*o_AtomicAlpha)(void*, int);
+int fp_RotorAlpha(void* atomic, uint8_t* heli, int moving);
+int fp_RotorAlpha(void* atomic, uint8_t* heli, int moving) {
+    float r = *(float*)(heli + 0xA68) / FB(0x3E61C68F);
+    int a = 0;
+    if (!(r < FB(0x3E99999A))) { a = (int)(r / FB(0x3F35C28F) * 255.0f); if (a < 0) a = 0; if (a > 255) a = 255; }
+    o_AtomicAlpha(atomic, moving ? a : 255 - a);
+    return 0;
+}
+void fp_rb_static(void);
+void fp_rb_moving(void);
+__asm__(
+    ".text\n"
+    ".p2align 2\n"
+    ".hidden fp_rb_static\n"
+    ".globl fp_rb_static\n"
+    "fp_rb_static:\n"
+    "  mov x1, x19\n"
+    "  mov w2, #0\n"
+    "  b fp_RotorAlpha\n"
+    ".p2align 2\n"
+    ".hidden fp_rb_moving\n"
+    ".globl fp_rb_moving\n"
+    "fp_rb_moving:\n"
+    "  mov x1, x19\n"
+    "  mov w2, #1\n"
+    "  b fp_RotorAlpha\n");
+
+// --- B2 FixBreakableGibsNightColours: serpihan objek pecah memakai warna siang di malam hari (terlihat terang).
+// Warna material serpihan dikali sementara dengan rasio malam/siang (vertex prelit) atau rasio cahaya objek,
+// diatur m_fDNBalanceParam, lalu dikembalikan setelah BreakObject_c::Init.
+static bool (*o_BreakInit)(void*, void*, void*, float, int);
+static int32_t* g_breakPlug;
+static int32_t* g_extraVertOff;
+static float* g_dnBalance;
+static float (*g_LightFromCol)(void*, bool);
+static float *g_ambObj, *g_dirLight, *g_brightAdd, *g_ambient;
+static bool h_BreakInit(void* self, void* obj, void* vel, float f, int n0) {
+    uint8_t* atomic = *(uint8_t**)((uint8_t*)obj + 0x20);
+    if (!atomic || atomic[0] != 1) return o_BreakInit(self, obj, vel, f, n0);
+    uint8_t* geom = *(uint8_t**)(atomic + 0x30);
+    if (!geom || !(*g_dnBalance > 0.0f)) return o_BreakInit(self, obj, vel, f, n0);
+    uint8_t* bp = *(uint8_t**)(geom + *g_breakPlug);
+    if (!bp) return o_BreakInit(self, obj, vel, f, n0);
+    float* cols = *(float**)(bp + 0x58);
+    uint16_t n = *(uint16_t*)(bp + 0x38);
+    if (!cols || n > 0x40) return o_BreakInit(self, obj, vel, f, n0);
+    float a[3] = {0, 0, 0}, b[3] = {0, 0, 0}, k[3] = {1, 1, 1};
+    if (*(void**)(geom + 0x40)) {
+        uint8_t** ext = (uint8_t**)(geom + *g_extraVertOff);
+        uint8_t *night = ext[0], *day = ext[1];
+        if (!night || !day) return o_BreakInit(self, obj, vel, f, n0);
+        int nv = *(int*)(geom + 0x1C);
+        if (nv <= 0) goto apply;
+        for (int i = 0; i < nv; i++) for (int c = 0; c < 3; c++) { a[c] += night[i * 4 + c]; b[c] += day[i * 4 + c]; }
+    } else {
+        uint16_t nv = *(uint16_t*)bp;
+        uint8_t* vc = *(uint8_t**)(bp + 0x18);
+        if (vc) for (int i = 0; i < nv; i++) for (int c = 0; c < 3; c++) b[c] += vc[i * 4 + c];
+        float l = g_LightFromCol(obj, true) * FB(0x3F733333) + FB(0x3D4CCCCD);
+        for (int c = 0; c < 3; c++) {
+            float v = l * g_ambObj[c] + g_brightAdd[c] + l * g_dirLight[c] * 0.5f - g_ambient[c];
+            a[c] = (float)nv * 255.0f * fmaxf(v, 0.0f);
+        }
+    }
+    for (int c = 0; c < 3; c++) if (b[c] > 0.0f) k[c] = (a[c] / b[c] - 1.0f) * *g_dnBalance + 1.0f;
+apply:;
+    float save[64 * 3];
+    int cnt = n * 3;
+    memcpy(save, cols, cnt * sizeof(float));
+    for (int i = 0; i < cnt; i++) cols[i] *= k[i % 3];
+    bool r = o_BreakInit(self, obj, vel, f, n0);
+    memcpy(cols, save, cnt * sizeof(float));
+    return r;
+}
+
+// --- B3 FixBurglaryHouseMarkers: penanda rumah misi pencurian yang salah nama ("VGHSS1 ", "LAHSS1") tidak pernah
+// tersambung ke interiornya, jadi tidak muncul. Saat rumah diaktifkan / pintu dibuat, pintu yang belum tersambung
+// disambung memakai nama yang benar ("VGHSS1", "LAHSS6"), lalu nama asli dikembalikan.
+typedef struct { uint8_t* objs; int8_t* flags; int size; } FpPool;
+static FpPool** g_eePool;
+static void (*g_LinkEE)(void*);
+static int (*g_GetEEIndex)(const char*, uint16_t, uint16_t);
+static void (*o_EnableBurglary)(bool);
+static int (*o_AddEntryExit)(float, float, float, float, float, float, float, float, float, float, float,
+                             int, int, int, int, int, int, const char*);
+static void BurgLink(uint8_t* e) {
+    if (e[0x32]) return;
+    const char* rep;
+    if (!strncasecmp((char*)e, "VGHSS1 ", 8)) rep = "VGHSS1";
+    else if (!strncasecmp((char*)e, "LAHSS1", 8)) rep = "LAHSS6";
+    else return;
+    if (g_GetEEIndex((char*)e, 0, 4) >= 0) return;
+    char save[8];
+    memcpy(save, e, 8);
+    strncpy((char*)e, rep, 8);
+    g_LinkEE(e);
+    memcpy(e, save, 8);
+}
+static void h_EnableBurglary(bool en) {
+    o_EnableBurglary(en);
+    if (!en) return;
+    FpPool* p = *g_eePool;
+    if (!p) return;
+    for (int i = 0; i < p->size; i++) {
+        if (p->flags[i] < 0 || !p->objs) continue;
+        uint8_t* e = p->objs + i * 0x40;
+        if (*(void**)(e + 0x38) || (*(uint16_t*)(e + 0x30) & 0x5004) != 0x5004) continue;
+        g_LinkEE(e);
+        if (!*(void**)(e + 0x38)) BurgLink(e);
+    }
+}
+static int h_AddEntryExit(float a, float b, float c, float d, float e2, float f, float g, float h2, float i2, float j, float k,
+                          int n0, int flags, int n2, int n3, int n4, int n5, const char* name) {
+    int idx = o_AddEntryExit(a, b, c, d, e2, f, g, h2, i2, j, k, n0, flags, n2, n3, n4, n5, name);
+    if ((flags & 0x1004) != 0x1004 || !name || idx < 0) return idx;
+    FpPool* p = *g_eePool;
+    if (!p || idx >= p->size || p->flags[idx] < 0 || !p->objs) return idx;
+    uint8_t* e = p->objs + idx * 0x40;
+    if (*(void**)(e + 0x38) || (*(uint16_t*)(e + 0x30) & 0x5004) != 0x5004) return idx;
+    if (!strncasecmp((char*)e, name, 8)) BurgLink(e);
+    return idx;
+}
+
+// --- B4 ParticlesJumpOffGround: partikel (percikan, serpihan, selongsong) memantul dari tanah. Di mobile syarat
+// pantulnya tidak pernah terpenuhi (z tabrakan dibandingkan dua arah), jadi partikel tembus tanah.
+// FxInfoGroundCollide_c::GetValue ditulis ulang seperti JPatch: garis vertikal sepanjang langkah frame ini.
+static bool (*g_ProcVertLine)(const float*, float, void*, void**, bool, bool, bool, bool, bool, bool, void*);
+static void (*g_FxGetVal)(void*, float*, float);
+static float (*g_V3dLen)(const float*);
+static float* g_fxTimeStep;
+static uint8_t g_gcPoint[0x40];
+static void* g_gcEnt;
+static void (*o_GroundGetValue)(void*, float, float, float, float, uint8_t, void*);
+static void h_GroundGetValue(void* self, float cur, float mult, float dt, float len, uint8_t uc, void* data) {
+    (void)uc;
+    float* d = (float*)data;   // pos[3], vel[3]
+    float p[3] = {d[0], d[1], d[2]};
+    float ts = *g_fxTimeStep * FB(0x3FD55555);
+    float z = p[2] + ts * d[5] * FB(0x3CA3D70A);
+    g_gcEnt = NULL;
+    if (!g_ProcVertLine(p, z, g_gcPoint, &g_gcEnt, true, false, false, false, false, false, NULL)) return;
+    float cz = *(float*)(g_gcPoint + 8);
+    if (p[2] < cz) return;
+    float out[8] = {0};
+    g_FxGetVal((uint8_t*)self + 0x10, out, ((uint8_t*)self)[0xA] == 0 ? cur / len : mult);
+    const float* nr = (const float*)(g_gcPoint + 0x10);
+    float vx = d[3], vy = d[4], vz = d[5] * FB(0x3F666666);
+    float dd = vx * nr[0] + vy * nr[1] + vz * nr[2];
+    dd += dd;
+    float v[3] = {vx - nr[0] * dd, vy - nr[1] * dd, vz - nr[2] * dd};
+    float r[3];
+    for (int c = 0; c < 3; c++) r[c] = (float)(rand() % 10000) / 10000.0f - 0.5f;
+    float q = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+    if (q > 0.0f) { float inv = 1.0f / sqrtf(q); r[0] *= inv; r[1] *= inv; r[2] *= inv; } else r[0] = 1.0f;
+    float spread = out[2] * dt * 5.0f;
+    int il = (int)g_V3dLen(v);
+    float w[3] = {r[0] * spread + v[0], r[1] * spread + v[1], r[2] * spread + v[2]};
+    q = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+    if (q > 0.0f) { float inv = 1.0f / sqrtf(q); w[0] *= inv; w[1] *= inv; w[2] *= inv; } else w[0] = 1.0f;
+    float sp = out[1] * (float)il;
+    d[3] = w[0] * sp; d[4] = w[1] * sp; d[5] = w[2] * sp;
+    d[2] = cz;
+    float lim = ts * FB(0x3E99999A);
+    if (d[3] < lim && d[3] > -lim) d[3] = 0.0f;
+    if (d[4] < lim && d[4] > -lim) d[4] = 0.0f;
+}
+
+static void InstallJPatchBatch13(void* h) {
+    {   // B1
+        bool ok = PatchBL("B1 blur baling-baling heli (diam 1)", 0x6954E8, 0x97EE44AE, (void*)fp_rb_static, (void**)&o_AtomicAlpha);
+        void* t;
+        ok = ok && PatchBL("B1 blur baling-baling heli (diam 2)", 0x695514, 0x97EE44A3, (void*)fp_rb_static, &t);
+        ok = ok && PatchBL("B1 blur baling-baling heli (putar 1)", 0x695540, 0x97EE4498, (void*)fp_rb_moving, &t);
+        ok = ok && PatchBL("B1 blur baling-baling heli (putar 2)", 0x69556C, 0x97EE448D, (void*)fp_rb_moving, &t);
+        if (!ok) LOGW("B1 tidak lengkap: sebagian baling-baling memakai cara lama");
+    }
+    {   // B2
+        g_breakPlug = (int32_t*)Sym(h, "g_BreakablePlugin");
+        g_extraVertOff = (int32_t*)Sym(h, "_ZN25CCustomBuildingDNPipeline30ms_extraVertColourPluginOffsetE");
+        g_dnBalance = (float*)Sym(h, "_ZN25CCustomBuildingDNPipeline17m_fDNBalanceParamE");
+        g_LightFromCol = (float (*)(void*, bool))Sym(h, "_ZNK9CPhysical18GetLightingFromColEb");
+        g_ambObj = (float*)Sym(h, "AmbientLightColourForFrame_PedsCarsAndObjects");
+        g_dirLight = (float*)Sym(h, "DirectionalLightColourForFrame");
+        g_brightAdd = (float*)Sym(h, "_ZN10CTimeCycle29m_BrightnessAddedToAmbientRedE");
+        g_ambient = (float*)Sym(h, "AmbientLightColourForFrame");
+        const uint32_t old[4] = {0xD102C3FF, 0xFD0033E8, 0xF90037F9, 0xA9075FF8};
+        if (g_breakPlug && g_extraVertOff && g_dnBalance && g_LightFromCol && g_ambObj && g_dirLight && g_brightAdd && g_ambient)
+            HookHead("B2 warna serpihan objek pecah di malam hari", 0x53A438, old, (void*)h_BreakInit, (void**)&o_BreakInit);
+        else g_skip++;
+    }
+    {   // B3
+        g_eePool = (FpPool**)Sym(h, "_ZN17CEntryExitManager17mp_poolEntryExitsE");
+        g_LinkEE = (void (*)(void*))Sym(h, "_ZN17CEntryExitManager13LinkEntryExitEP10CEntryExit");
+        g_GetEEIndex = (int (*)(const char*, uint16_t, uint16_t))Sym(h, "_ZN17CEntryExitManager17GetEntryExitIndexEPKctt");
+        if (g_eePool && g_LinkEE && g_GetEEIndex &&
+            HookSlot("B3 penanda rumah pencurian: aktifkan", 0x8452D0, 0x3CA1B4, (void*)h_EnableBurglary, (void**)&o_EnableBurglary))
+            HookSlot("B3 penanda rumah pencurian: pintu baru", 0x841BB0, 0x3CB650, (void*)h_AddEntryExit, (void**)&o_AddEntryExit);
+        else g_skip++;
+    }
+    {   // B4
+        g_ProcVertLine = (bool (*)(const float*, float, void*, void**, bool, bool, bool, bool, bool, bool, void*))
+            Sym(h, "_ZN6CWorld19ProcessVerticalLineERK7CVectorfR9CColPointRP7CEntitybbbbbbP15CStoredCollPoly");
+        g_FxGetVal = (void (*)(void*, float*, float))Sym(h, "_ZN16FxInterpInfo32_c6GetValEPff");
+        g_V3dLen = (float (*)(const float*))Sym(h, "_Z11RwV3dLengthPK5RwV3d");
+        g_fxTimeStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+        if (g_ProcVertLine && g_FxGetVal && g_V3dLen && g_fxTimeStep)
+            HookSlot("B4 partikel memantul dari tanah", 0x82C6C0, 0x43B5AC, (void*)h_GroundGetValue, (void**)&o_GroundGetValue);
+        else g_skip++;
+    }
+}
+
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -4501,6 +4718,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch11(h);
     // --- Batch 34 (v1.34): sisa fitur JPatch
     InstallJPatchBatch12(h);
+    // --- Batch 35 (v1.37): visual & gameplay dari JPatch
+    InstallJPatchBatch13(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -4510,5 +4729,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 36, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 37, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.36
+# FixPatch (mod AML) v1.37
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.36 lengkap: `selesai: 251 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `243 fix terpasang, 1 dilewati` (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.37 lengkap: `selesai: 260 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `252 fix terpasang, 1 dilewati` (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -375,3 +375,12 @@ Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
 | | Masalah | Perbaikan |
 |---|---|---|
 | C3 | `simbol tidak ada: _ZN6CPools15ms_pObjectPoolE`, CObject::Create saat pool penuh tidak pernah terpasang (2 dilewati) | nama simbol salah ketik, yang benar `_ZN6CPools14ms_pObjectPoolE` |
+
+## Fix batch 35 (v1.37, visual & gameplay dari JPatch)
+
+| | Fix | Cara |
+|---|---|---|
+| B1 | baling-baling heli diam/berputar bergantian sesuai kecepatan rotor (`HeliRotorBlur`) | 4 panggilan `SetComponentAtomicAlpha` di `CHeli::Render` diganti, alpha dari kecepatan rotor / 0.2205 |
+| B2 | serpihan objek pecah tidak terang sendiri di malam hari (`FixBreakableGibsNightColours`) | hook awal `BreakObject_c::Init`: warna material dikali rasio malam/siang (atau cahaya objek) sesuai `m_fDNBalanceParam`, lalu dikembalikan |
+| B3 | penanda rumah misi pencurian muncul (`FixBurglaryHouseMarkers`) | `EnableBurglaryHouses` & `AddOne` di-hook: pintu "VGHSS1 " / "LAHSS1" yang tidak tersambung disambung ke "VGHSS1" / "LAHSS6" |
+| B4 | partikel memantul dari tanah (`ParticlesJumpOffGround`) | `FxInfoGroundCollide_c::GetValue` (vtable) ditulis ulang: syarat pantul mobile tidak pernah terpenuhi |
