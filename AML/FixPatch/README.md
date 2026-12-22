@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.43
+# FixPatch (mod AML) v1.44
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.43 lengkap: `selesai: 279 fix terpasang, 0 dilewati`, atau 288 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `271 fix terpasang, 1 dilewati` (280 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.44 lengkap: `selesai: 295 fix terpasang, 0 dilewati`, atau 304 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `287 fix terpasang, 1 dilewati` (296 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -432,3 +432,34 @@ Stasiun "Mixtape" muncul di antara Master Sounds/WCTR dan radio mati, juga di la
 | L1 | Tombol lewati perjalanan misi seperti PC (`BringBackTripSkip`, `BringBackSkipButton_Texture`) | Cabang akhir `UpdateSkip` (0x3CEA24) membaca widget 41. Kalau disentuh: layar gelap, lalu kode asli game memindahkan kendaraan ke tujuan dan memajukan jam. Tawaran berlaku 35 detik, hanya di dalam kendaraan |
 
 Beda dengan JPatch: ikon `skipicon` benar-benar digambar (`Draw` widget ini aslinya kosong), tombol digeser ke kiri ikon senjata selama tawaran aktif, tombol Back Android tidak ikut melewati perjalanan, dan ada teks petunjuk karena `SKIP_1` tidak ada di GXT mobile. Tombol lewati cutscene tidak berubah.
+
+## Batch 41 (v1.44, bug kecil dari paruh akhir JPatch)
+
+Log AMLSpy yang jadi acuan batch 23-40 berhenti di `FixCollisionAllocatingData`, jadi opsi JPatch sesudahnya tidak tercatat. Mulai batch ini, titik patch dibaca langsung dari disassembly `OnModLoad`.
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| N1 | Sebagian corona hilang (`FixSomeCoronasRendering`) | antrean sprite digambar sebelum state render diganti |
+| N2 | Pantulan cermin di interior buram (`BiggerMirrorsQuality`) | buffer cermin 1024x512 menjadi 2048x1024 |
+| N3 | Bidikan bebas di layar sentuh tidak dianggap target (`FixPlayerAimingTasks`) | 7 pengecekan "hanya gamepad/mouse" dibuang |
+| N4 | Warna air (`WaterColorFix`) | kecerahan ombak tidak lagi diskala ulang |
+| N5 | Objek di balik kaca kurang satu slot (`Re3_InGlassRenderedPlus1`) | batas 31 menjadi 32 |
+| N6 | Garis tepi radar selalu hitam (`FixRadarOutlineColor`) | memakai warna asli teksturnya |
+| N7 | Pesawat hilang saat meledak (`PlaneExplodeDisappearFix`) | bangkai tetap terlihat dan bisa ditabrak |
+| N8 | Objek yang sedang memudar digambar lagi di pass pantulan (`FixFadingInEntsRender`) | dilewati di pass itu |
+| N9 | Penjahat menjerit saat kabur (`CriminalsDontScreamWhenFlee`) | parameter jeritan dimatikan |
+| N10 | Sisa state pantulan di sebagian bangunan (`FixSkippedBuildingReflection`) | jalur alpha ikut mengembalikan env map |
+| N11 | Utang streaming tekstur tidak pernah kembali ke 0 (`FixTextureStreamingDebt`) | nilai positif disimpan sebagai 0 |
+| N12 | Plat nomor bergerigi (`SP_BilinearFilterForPlate`) | filter bilinear |
+| N13 | Bayangan ped hilang saat naik/turun kendaraan (`FixShadowEnteringVehicle`) | kembali ke bayangan biasa kalau bayangan real-time tidak dipakai |
+| N14 | Lampu mobil tidak dikenali kalau teksturnya dari TXD lain (`FixColoredVehicleLights`) | dibandingkan lewat nama juga |
+| N15 | Ped seperti di lantai licin saat berjalan di atas objek (`MTA_FixIceFloor`) | koreksi pijakan hanya saat diam |
+| N16 | Bom di motor hilang / tanpa pemilik setelah disimpan di garasi (`SP_FixStoredCarBombs`) | dipulihkan setelah `CStoredCar::RestoreCar` |
+
+Sudah tertutup fix lain (tidak dipasang dua kali): `SP_AIAccuracyAfterVehicle` (G1), `SP_FixFragileSecuricars` (G3), `SP_FixGangWarFriendlyBlips` (G10), `SP_FixVehicleDoubleExplosion` (G14), `SP_FixBikerCopDriveBy` (G15), `SP_FixExplodedCarWheels` (G16), `SP_AllowCopBikerPedFromScript` (G22), `SP_PassengersCommentRunOver` (A7), `FixVehicleHierarchyTypos` (V9), `SP_VehicleAnimations` (V10), `SP_FixWeaponsRendering` (V21). `BuffStreamingMem` & `IncreasedRenderBuffer` bagian LimitAdjustment. `SP_TwoPlayerModeFixes` tidak dipakai di mobile.
+
+Belum dikerjakan:
+- Bug: `PedsCatchingInFire`, `SafeSaving`, `Fix4GFiles`, `FixRenderTargetDeleteCulling`, `FixCollisionAllocatingData`, `Re3_FreePlaceInObjectPool`, `Skimmer20HandlingLittleFix`, `CarExplosionBreaksGlass`
+- Fitur: `AllowMultipleWheelsBeExploded`, `AllowGangWarsWantedLvl`, `ExtraPlaneAnimations`, `ExtendOpenTopVehicles`, `EnableAnimatedTextures`, `RoadsignFontHQ`, `PCHudColors`, `PedsIK`, `MeleeLockOnAnyPed`, `AreaEffectWeaponsCameraAim`, `1stPersonAimingWalking`, `PCBoatsSteering`, `WidgetHoldingMaxShift`, giroskop
+- Optimasi: `OptimiseTextureSearching`, `OptimizeShaderLookup`, `OptimizeRenderTargetMemory`, `OptimizeSkinMatrixUploads`, `LowerThreadsSleeping`, versi NEON
+- Khusus perangkat/APK: `FixHuaweiCrash`, `FixXclipseCrash`, `RemoveSocialClub`

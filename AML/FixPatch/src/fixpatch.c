@@ -33,7 +33,7 @@
 #include <media/NdkMediaExtractor.h>
 #include <time.h>
 
-#define FIXPATCH_VERSION "1.43"
+#define FIXPATCH_VERSION "1.44"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -5232,6 +5232,131 @@ static void InstallTripSkip(void* h) {
     HookSlot("L1 lewati perjalanan: petunjuk", 0x848C48, 0x3CF348, (void*)h_SkipCanHud, (void**)&o_SkipCanHud);
 }
 
+// ================================================================ Batch 41: bug kecil dari paruh akhir JPatch (RusJJ)
+// --- N1 FixSomeCoronasRendering: sprite corona yang masih di antrean digambar dulu sebelum state render diganti
+static void* (*o_CoronaState)(int, void*);
+static void (*g_FlushSprites)(void);
+static void* h_CoronaState(int st, void* v) { g_FlushSprites(); return o_CoronaState(st, v); }
+
+// --- N14 FixColoredVehicleLights: tekstur lampu kendaraan dari TXD lain (nama sama) juga dikenali sebagai lampu
+static char** g_lightsTex;
+__attribute__((visibility("hidden"))) uintptr_t fp_cl_yes, fp_cl_no;
+__attribute__((visibility("hidden"))) uintptr_t fp_cl(const char* tex) {
+    const char* on = *g_lightsTex;
+    if (tex == on || (tex && on && !strcmp(tex + 0x20, on + 0x20))) return fp_cl_yes;
+    return fp_cl_no;
+}
+extern char fp_cl_stub[];
+__asm__(
+    ".text\n"
+    ".hidden fp_cl_stub\n"
+    ".globl fp_cl_stub\n"
+    "fp_cl_stub:\n"
+    "  mov x0, x24\n"
+    "  bl fp_cl\n"
+    "  mov x16, x0\n"
+    "  br x16\n");
+
+// --- N15 MTA_FixIceFloor: ped tidak ikut terseret "licin" saat berjalan di atas objek
+__attribute__((visibility("hidden"))) uintptr_t fp_ice_skip, fp_ice_go;
+extern char fp_ice_stub[];
+__asm__(
+    ".text\n"
+    ".hidden fp_ice_stub\n"
+    ".globl fp_ice_stub\n"
+    "fp_ice_stub:\n"
+    // x19 = ped, x8 = entity pijakan (bukan NULL); s0..s7 dipakai kode setelahnya, jadi hanya register umum di sini
+    "  ldr w9, [x19, #0x6AC]\n"
+    "  cmp w9, #0\n"
+    "  b.le 1f\n"
+    "  ldr w9, [x19, #0x54C]\n"
+    "  cmp w9, #0x36\n"
+    "  b.ne 2f\n"
+    "1: ldr w9, [x8, #0x64]\n"
+    "  and w9, w9, #0xc\n"
+    "  cmp w9, #4\n"
+    "  b.eq 2f\n"
+    "  adrp x16, fp_ice_go\n"
+    "  ldr x16, [x16, :lo12:fp_ice_go]\n"
+    "  br x16\n"
+    "2: adrp x16, fp_ice_skip\n"
+    "  ldr x16, [x16, :lo12:fp_ice_skip]\n"
+    "  br x16\n");
+
+// --- N16 SP_FixStoredCarBombs: bom yang dipasang di kendaraan tetap ada (dan tetap milik CJ) setelah disimpan di garasi
+static char* (*o_RestoreCar)(char*);
+static char* h_RestoreCar(char* sc) {
+    char* car = o_RestoreCar(sc);
+    if (!car) return car;
+    uint8_t* bomb = (uint8_t*)car + 0x61A;
+    if (*(int*)(car + 0x734) == 9) *bomb = (uint8_t)((*bomb & ~7u) | ((uint8_t)sc[0x39] & 7u)); // motor: aslinya tidak dipulihkan
+    if ((*bomb & 7) && !*(void**)(car + 0x650)) *(void**)(car + 0x650) = g_FindPlayerPed(-1);
+    return car;
+}
+
+static void InstallJPatchBatch16(void* h) {
+    g_FlushSprites = (void (*)(void))Sym(h, "_ZN7CSprite17FlushSpriteBufferEv");
+    if (g_FlushSprites) PatchBL("N1 sebagian corona tidak tergambar", 0x6C6300, 0x97ED6F10, (void*)h_CoronaState, (void**)&o_CoronaState);
+    else g_skip++;
+    {   static const Word w[] = {{0x6E8EB4, 0x321603E0, 0x52810000}, {0x6E8EB8, 0x321703E1, 0x52808001}, {0x6E8ED0, 0x321603E0, 0x52810000}, {0x6E8ED4, 0x321703E1, 0x52808001}};
+        PatchWords("N2 pantulan cermin 2x lebih tajam", w, 4); }
+    {   static const Word w[] = {{0x5C6F40, 0x54000301, 0xD503201F}, {0x653478, 0x54000061, 0xD503201F}, {0x653668, 0x54000461, 0xD503201F}, {0x654790, 0x54000BC1, 0xD503201F}, {0x41C8D8, 0x54000161, 0xD503201F}, {0x5C83D4, 0x54000041, 0xD503201F}, {0x5C3CAC, 0x54000041, 0xD503201F}};
+        PatchWords("N3 target bidikan bebas juga dipakai di layar sentuh", w, 7); }
+    {   static const Word w[] = {{0x6BD1C4, 0x1F051000, 0xD503201F}};
+        PatchWords("N4 warna air sesuai cahaya", w, 1); }
+    {   static const Word w[] = {{0x6D14D4, 0x7100793F, 0x71007D3F}};
+        PatchWords("N5 objek di balik kaca (batas +1)", w, 1); }
+    {   static const Word w[] = {{0x51D450, 0x2A1F03E1, 0x52801FE1}, {0x51D454, 0x2A1F03E2, 0x52801FE2}, {0x51D468, 0x2A1F03E3, 0x52801FE3}, {0x51D4A0, 0x2A1F03E1, 0x52801FE1}, {0x51D4A4, 0x2A1F03E2, 0x52801FE2}, {0x51D4A8, 0x2A1F03E3, 0x52801FE3}, {0x51D4D4, 0x2A1F03E1, 0x52801FE1}, {0x51D4D8, 0x2A1F03E2, 0x52801FE2}, {0x51D4DC, 0x2A1F03E3, 0x52801FE3}, {0x51D504, 0x2A1F03E1, 0x52801FE1}, {0x51D508, 0x2A1F03E2, 0x52801FE2}, {0x51D50C, 0x2A1F03E3, 0x52801FE3}};
+        PatchWords("N6 warna garis tepi radar", w, 12); }
+    {   static const Word w[] = {{0x69D698, 0xF942D268, 0x14000036}, {0x69D784, 0xF9001669, 0xD503201F}};
+        PatchWords("N7 pesawat tidak hilang saat meledak", w, 2); }
+    {   static const Word w[] = {{0x4D8764, 0x54000041, 0x5400004E}};
+        PatchWords("N8 objek memudar tidak digambar dobel di pantulan", w, 1); }
+    {   static const Word w[] = {{0x451234, 0x320003E2, 0x2A1F03E2}};
+        PatchWords("N9 penjahat tidak menjerit saat kabur", w, 1); }
+    {   static const Word w[] = {{0x38BF18, 0x12003EE8, 0x17FFFFEF}};
+        PatchWords("N10 pantulan bangunan tidak terlewat", w, 1); }
+    {   static const Word w[] = {{0x28602C, 0x36F80077, 0x37000073}, {0x286030, 0x37000053, 0x0A977EE9}, {0x286034, 0xB90A8517, 0xB90A8509}};
+        PatchWords("N11 utang streaming tekstur", w, 3); }
+    {   static const Word w[] = {{0x6C8D2C, 0x320003E8, 0x52800048}};
+        PatchWords("N12 plat nomor halus", w, 1); }
+    {   static const Word w[] = {{0x59C6FC, 0x340000F6, 0x34FFEC16}};
+        PatchWords("N13 bayangan saat naik kendaraan", w, 1); }
+    {   // N14
+        g_lightsTex = *(char***)(g_base + 0x851A18);
+        fp_cl_yes = g_base + 0x4600F8;
+        fp_cl_no = g_base + 0x4600B8;
+        const uint32_t old[4] = {0xB0001F88, 0xF9450D08, 0xF9400108, 0xEB08031F};
+        if (g_lightsTex) PatchJump("N14 lampu kendaraan dari TXD lain", 0x4600A4, old, (void*)fp_cl_stub);
+        else g_skip++;
+    }
+    {   // N15
+        fp_ice_skip = g_base + 0x597E34;
+        fp_ice_go = g_base + 0x597CFC;
+        const uint32_t old[4] = {0xB9406509, 0x121E0529, 0x7100113F, 0x540009E0};
+        PatchJump("N15 lantai licin saat berjalan di atas objek", 0x597CEC, old, (void*)fp_ice_stub);
+    }
+    {   // N16: 7 tempat memanggil CStoredCar::RestoreCar (dalam fungsi yang sama, jadi tidak lewat GOT)
+        if (!g_FindPlayerPed) g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+        Word w[] = {{0x3D8730, 0x9400050C, 0x94000000},
+                    {0x3D8758, 0x94000502, 0x94000000},
+                    {0x3D8780, 0x940004F8, 0x94000000},
+                    {0x3D87A8, 0x940004EE, 0x94000000},
+                    {0x3D8BB8, 0x940003EA, 0x94000000},
+                    {0x3D8C0C, 0x940003D5, 0x94000000},
+                    {0x3D8C60, 0x940003C0, 0x94000000}};
+        uint32_t* t = g_FindPlayerPed ? (uint32_t*)TrampAlloc(16) : NULL;
+        if (t) {
+            TrampJump(t, (uintptr_t)h_RestoreCar);
+            FlushCode((uintptr_t)t, 16);
+            o_RestoreCar = (char* (*)(char*))(g_base + 0x3D9B60);
+            for (int i = 0; i < 7; i++)
+                w[i].value |= (uint32_t)(((intptr_t)(uintptr_t)t - (intptr_t)(g_base + w[i].off)) >> 2) & 0x03FFFFFFu;
+            PatchWords("N16 bom di kendaraan yang disimpan di garasi", w, 7);
+        } else g_skip++;
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -5803,6 +5928,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallMultiTouch(h);
     // --- Batch 40 (v1.43): lewati perjalanan misi dari JPatch
     InstallTripSkip(h);
+    // --- Batch 41 (v1.44): bug kecil dari paruh akhir JPatch
+    InstallJPatchBatch16(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -5812,5 +5939,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 43, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 44, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
