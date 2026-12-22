@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.67
+# FixPatch (mod AML) v1.68
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.67 lengkap: `selesai: 451 fix terpasang, 0 dilewati`, atau 460 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `443 fix terpasang, 1 dilewati` (452 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.68 lengkap: `selesai: 453 fix terpasang, 0 dilewati`, atau 462 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `445 fix terpasang, 1 dilewati` (454 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -821,3 +821,13 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 - Paling banyak kira-kira 9000 bidang per frame; kalau lebih, sebagian memudar. Jatah segitiga tanah 256 -> 512 supaya batu & semak acak game tidak kehabisan tempat.
 - Beda dari PC: arah tiap tanaman acak, alpha 4x (di PC sangat tipis), pangkalnya memudar ke tanah.
 - Log: `RG1 rumput 3D siap: 68 baris plants.dat`, lalu setelah 900 frame berumput `RG1 rumput: rata-rata N bidang per frame, X ms di thread game`.
+
+## Batch 64 (v1.68, blur saat ngebut & titik laser)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| SB1 | Shader blur layar ada, tapi hanya dipakai saat pause; efek kecepatan PC (`SpeedFX`) tidak pernah dipanggil | pinggir layar tertarik mulai sekitar 108 km/jam, paling kuat saat nitro; bagian tengah (kendaraan) tetap tajam |
+| LZ1 | `CWeapon::LaserScopeDot` utuh, tidak ada yang memanggil | titik merah di tempat peluru akan mengenai |
+
+- SB1 hanya jalan di Visual Effects tingkat tertinggi (di bawah itu gamenya memakai shader lain). Untuk mobil dan motor/sepeda; pesawat, helikopter, perahu, dan kereta tidak ikut, sama dengan PC. Mati saat cutscene dan di kamera yang melarangnya.
+- LZ1 untuk sniper, M4, AK-47, dan MP5. Orang ketiga: mengikuti crosshair, bukan tengah layar seperti fungsi aslinya. Saat target terkunci: di badan target. Tidak muncul kalau tidak ada yang kena dalam jangkauan senjata. Ukuran di layar tetap walau teropong diperbesar.

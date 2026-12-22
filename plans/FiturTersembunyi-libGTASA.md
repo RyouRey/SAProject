@@ -5,6 +5,7 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Sudah diaktifkan (FixPatch)
 | Fitur | Versi |
 |---|---|
+| Blur saat ngebut & nitro, titik laser merah | v1.68 (SB1, LZ1) |
 | Rumput 3D | v1.67 (RG1) |
 | Kabut air, kabut San Fierro, awan tebal | v1.66 (PF1-PF3) |
 | Getar HP | v1.66 (VB1) |
@@ -14,12 +15,10 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Bisa diaktifkan
 | Fitur | Yang masih ada | Yang kurang | Ukuran |
 |---|---|---|---|
-| Blur | shader blur dan `emu_SetAltBlurAmt` (hanya di Visual Effects paling tinggi) | nilainya selalu 0, dipakai cuma saat pause | kecil |
 | Bidik bebas menempel sedikit ke target | `m_pEntMagnetizeTarget` | `CPed::UseFreeAimMagnetize` selalu "tidak" | kecil |
-| Titik laser merah saat membidik | `CWeapon::LaserScopeDot` utuh (menembakkan garis dan memasang cahaya merah di titik kena) | tidak ada yang memanggilnya | kecil |
 | Gempa | mobil dan ped sudah bergoyang mengikuti `CWeather::Earthquake` | tidak ada yang mengisinya | kecil |
 | Mode foto | `MS_DebugCam` menghilangkan HUD & warna pause | tidak ada di menu | sedang |
-| Gelombang panas, riak bawah air, garis kecepatan | `CPostEffects::Render` (jalur PC) | menyalin layar cara PC, harus ditulis ulang untuk Android | besar |
+| Gelombang panas, riak bawah air | `CPostEffects::Render` (jalur PC) | menyalin layar cara PC, harus ditulis ulang untuk Android | besar |
 
 ## Tidak bisa / tidak sepadan
 | Fitur | Alasan |

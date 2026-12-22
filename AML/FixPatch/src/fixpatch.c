@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.67"
+#define FIXPATCH_VERSION "1.68"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -8236,6 +8236,180 @@ static void InstallGrass(void* h) {
         HookSlot("RG1 rumput 3D: gambar", 0x844308, 0x38FE80, (void*)h_PlantRender, &o_PlantRender);
 }
 
+// ================================================================ Batch 64: blur saat ngebut/nitro & titik laser
+// --- SB1 blur saat ngebut. PC menarik gambar layar dari pinggir (CPostEffects::SpeedFX), Android tidak pernah memanggilnya,
+// dan nilai blur layarnya selalu 0. Syarat kecepatannya sama dengan PC, gambarnya lewat shader blur yang sudah ada: nilai
+// positif = blur saat pause (aslinya), negatif = tarikan ke pinggir dengan bagian tengah tetap tajam.
+static const char kSbShader[] =
+    "precision mediump float;"
+    "uniform sampler2D Diffuse;"
+    "varying mediump vec2 Out_Tex0;"
+    "varying mediump float Out_Z;"
+    "uniform mediump vec4 RedGrade;"
+    "uniform mediump vec4 GreenGrade;"
+    "uniform mediump vec4 BlueGrade;"
+    "void main(){"
+    "\tvec4 color;"
+    "\tif (Out_Z < 0.0) {"
+    "\t\tmediump vec2 dir = vec2(0.5, 0.5) - Out_Tex0;"
+    "\t\tmediump float edge = smoothstep(0.02, 0.26, dot(dir, dir));"
+    "\t\tmediump vec2 dist = dir * (edge * -Out_Z);"
+    "\t\tcolor = texture2D(Diffuse, Out_Tex0) * 0.16;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist * 0.125) * 0.14;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist * 0.25) * 0.13;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist * 0.375) * 0.12;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist * 0.5) * 0.11;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist * 0.625) * 0.1;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist * 0.75) * 0.09;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist * 0.875) * 0.08;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist) * 0.07;"
+    "\t} else {"
+    "\t\tmediump vec2 dist = vec2(0.001, 0.001) * Out_Z;"
+    "\t\tcolor = texture2D(Diffuse, Out_Tex0) * 0.25;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + dist) * 0.175;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 - dist) * 0.175;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + vec2(dist.x, -dist.y)) * 0.2;"
+    "\t\tcolor += texture2D(Diffuse, Out_Tex0 + vec2(-dist.x, dist.y)) * 0.2;"
+    "\t}"
+    "\tcolor.a = 1.0;"
+    "\tgl_FragColor.x = dot(color, RedGrade);"
+    "\tgl_FragColor.y = dot(color, GreenGrade);"
+    "\tgl_FragColor.z = dot(color, BlueGrade);"
+    "}";
+static void (*o_SetBlur)(float);
+static char* (*g_sbVehicle)(int, bool);
+static const float* (*g_sbSpeed)(int);
+static bool *g_sbOn, *g_sbUser, *g_sbNow, *g_sbCut; // m_bSpeedFX, setelan pemain, larangan kamera frame ini, cutscene
+static float* g_sbStep;
+// panjang tarikan (bagian layar) dari kecepatan (1 = 180 km/jam) dan nitro (0..1)
+static float SbAmount(float speed, float nitro) {
+    float a = 0;
+    if (speed >= 0.6f) a = 0.012f + 0.045f * fminf((speed - 0.6f) / 0.6f, 1);
+    if (nitro > 0) a = fmaxf(a, 0.035f + 0.05f * fminf(nitro, 1));
+    return a;
+}
+static void h_SetBlur(float pause) {
+    static float cur;
+    float goal = 0;
+    char* v = g_sbVehicle(-1, false);
+    if (v && *g_sbOn && *g_sbUser && *g_sbNow && !*g_sbCut) {
+        const int type = *(int*)(v + 0x738); // 3-6: helikopter, pesawat, perahu, kereta (sama dengan PC: tidak ikut)
+        if (type < 3 || type > 6) {
+            const float *m = g_sbSpeed(-1), *mat = *(const float**)(v + 0x18);
+            float nitro = 0;
+            if (type == 0 && (*(uint8_t*)(v + 0x4BA) & 8) && *(float*)(v + 0xAC0) < 0 && mat) { // nitro terpasang dan menyala
+                const float* mv = (const float*)(v + 0x68);
+                const float ahead = mv[0] * mat[4] + mv[1] * mat[5] + mv[2] * mat[6];
+                if (ahead > 0.2f) nitro = ahead * (*(float*)(v + 0x608) + 1) * 2;
+            }
+            goal = SbAmount(sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]), nitro);
+        }
+    }
+    *g_sbNow = true; // di PC dikembalikan tiap frame oleh CPostEffects::Render
+    if (!(goal >= 0)) goal = 0;
+    cur += (goal - cur) * fminf(*g_sbStep * 0.1f, 1);
+    if (cur < 0.004f && goal == 0) cur = 0;
+    o_SetBlur(pause > 0 ? pause : cur > 0 ? -cur : 0);
+}
+
+// --- LZ1 titik laser merah. CWeapon::LaserScopeDot (sisa Vice City) utuh tapi tidak ada yang memanggilnya, dan memakai
+// tengah layar. Di sini titiknya di tempat peluru akan mengenai: sepanjang garis crosshair, atau ke target yang dikunci.
+static void (*o_CoronaRender)(void);
+static bool (*g_lzLos)(const V3S*, const V3S*, void*, void**, bool, bool, bool, bool, bool, bool, bool, bool);
+static void (*g_lzCorona)(uint64_t, void*, uint8_t, uint8_t, uint8_t, uint8_t, const V3S*, float, float, uint8_t, uint8_t, uint8_t,
+                          uint8_t, uint8_t, float, bool, float, bool, float, bool, bool);
+static void (*g_lzFind3rd)(void*, float, V3S, V3S*, V3S*);
+static char* (*g_lzPed)(int);
+static char* (*g_lzTask)(void*);
+static char* (*g_lzInfo)(int, int8_t);
+static char* g_lzCam;
+static void** g_lzIgnore;
+static float* g_lzFov;
+static const float* LzMat(const char* e) { return *(const float* const*)(e + 0x18); }
+static bool LzAim(char* ped, V3S* from, V3S* to) {
+    const int8_t slot = *(int8_t*)(ped + 0x8DC);
+    if (slot < 0 || slot > 12) return false;
+    const int gun = *(int*)(ped + 0x730 + slot * 32);
+    if (gun != 29 && gun != 30 && gun != 31 && gun != 34) return false; // MP5, AK-47, M4, sniper
+    const int mode = *(uint16_t*)(g_lzCam + *(uint8_t*)(g_lzCam + 0x5F) * 552 + 0x186);
+    const float* c = LzMat(g_lzCam);
+    if (!c) return false;
+    const char* info = g_lzInfo(gun, 1);
+    const float range = info ? *(const float*)(info + 8) : 100;
+    if (mode == 7 || mode == 34 || mode == 39 || mode == 42) { // sniper & senapan orang pertama: tengah layar
+        *from = (V3S){c[12] + c[4] * 0.5f, c[13] + c[5] * 0.5f, c[14] + c[6] * 0.5f};
+        *to = (V3S){from->x + c[4] * range, from->y + c[5] * range, from->z + c[6] * range};
+        return true;
+    }
+    if (mode != 53 && mode != 55 && mode != 65) return false; // bidik orang ketiga (jalan, dari mobil, menempel)
+    if ((*(int*)(ped + 0x54C) | 2) == 0x3B) return false;     // sedang masuk mobil atau membajak
+    char* task = g_lzTask(*(void**)(ped + 0x538));
+    if (task && task[0x16]) return false;                     // senjatanya sedang tidak terarah
+    const float* p = LzMat(ped);
+    if (!p) return false;
+    const V3S gunAt = {p[12], p[13], p[14] + 0.7f};
+    char* lock = *(char**)(ped + 0x8E0);
+    if (lock) {
+        const float* l = LzMat(lock);
+        if (!task || !l) return false;
+        *from = gunAt;
+        *to = (V3S){gunAt.x + (l[12] - gunAt.x) * 1.1f, gunAt.y + (l[13] - gunAt.y) * 1.1f, gunAt.z + (l[14] + 0.25f - gunAt.z) * 1.1f};
+        return true;
+    }
+    const char* data = *(char**)(ped + 0x540);
+    if (!data || !(data[0x48] & 8) || (mode == 53 && g_lzCam[0x5E])) return false; // syarat crosshair
+    g_lzFind3rd(g_lzCam, range, gunAt, from, to);
+    return true;
+}
+static void h_CoronaRender(void) {
+    char* ped = g_lzPed(-1);
+    V3S from, to;
+    if (ped && !*g_sbCut && LzAim(ped, &from, &to)) {
+        float hit[16] = {0}; // CColPoint (44 byte), letaknya di depan
+        void* who = NULL;
+        void* was = *g_lzIgnore;
+        char* car = g_sbVehicle(-1, false);
+        *g_lzIgnore = car ? (void*)car : (void*)ped;
+        const bool any = g_lzLos(&from, &to, hit, &who, true, true, true, true, true, false, false, true);
+        *g_lzIgnore = was;
+        const float* c = LzMat(g_lzCam);
+        if (any && c) {
+            const float x = hit[0] - c[12], y = hit[1] - c[13], z = hit[2] - c[14], d = sqrtf(x * x + y * y + z * z);
+            const float zoom = fminf(fmaxf(*g_lzFov / 70, 0.05f), 1); // ukuran di layar tetap walau teropong diperbesar
+            const V3S at = {hit[0], hit[1], hit[2]};
+            const float size = 0.03f + 0.009f * d * zoom;
+            g_lzCorona(0x4C5A3031u, NULL, 255, 24, 16, 255, &at, size, 600, 0, 0, 0, 0, 0, 0, false, 0.05f + size * 0.5f, true, 60, false, false);
+        }
+    }
+    o_CoronaRender();
+}
+
+static void InstallBlurLaser(void* h) {
+    const char** src = (const char**)Sym(h, "blurPShader");
+    g_sbVehicle = (char* (*)(int, bool))Sym(h, "_Z17FindPlayerVehicleib");
+    g_sbSpeed = (const float* (*)(int))Sym(h, "_Z15FindPlayerSpeedi");
+    g_sbOn = (bool*)Sym(h, "_ZN12CPostEffects10m_bSpeedFXE");
+    g_sbUser = (bool*)Sym(h, "_ZN12CPostEffects18m_bSpeedFXUserFlagE");
+    g_sbNow = (bool*)Sym(h, "_ZN12CPostEffects30m_bSpeedFXUserFlagCurrentFrameE");
+    g_sbCut = (bool*)Sym(h, "_ZN12CCutsceneMgr10ms_runningE");
+    g_sbStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+    if (src && g_sbVehicle && g_sbSpeed && g_sbOn && g_sbUser && g_sbNow && g_sbCut && g_sbStep) {
+        if (PatchBL("SB1 blur saat ngebut & nitro", 0x6DACB8, 0x97ED0602, (void*)h_SetBlur, (void**)&o_SetBlur)) *src = kSbShader;
+    } else { LOGW("LEWATI SB1 blur saat ngebut"); g_skip++; }
+    g_lzLos = (bool (*)(const V3S*, const V3S*, void*, void**, bool, bool, bool, bool, bool, bool, bool, bool))Sym(h, "_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb");
+    *(void**)&g_lzCorona = Sym(h, "_ZN8CCoronas14RegisterCoronaEyP7CEntityhhhhRK7CVectorffhhhhhfbfbfbb");
+    g_lzFind3rd = (void (*)(void*, float, V3S, V3S*, V3S*))Sym(h, "_ZN7CCamera28Find3rdPersonCamTargetVectorEf7CVectorRS0_S1_");
+    g_lzPed = (char* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    g_lzTask = (char* (*)(void*))Sym(h, "_ZNK16CPedIntelligence13GetTaskUseGunEv");
+    g_lzInfo = (char* (*)(int, int8_t))Sym(h, "_ZN11CWeaponInfo13GetWeaponInfoE11eWeaponTypea");
+    g_lzCam = (char*)Sym(h, "TheCamera");
+    g_lzIgnore = (void**)Sym(h, "_ZN6CWorld13pIgnoreEntityE");
+    g_lzFov = (float*)Sym(h, "_ZN5CDraw7ms_fFOVE");
+    if (g_lzLos && g_lzCorona && g_lzFind3rd && g_lzPed && g_lzTask && g_lzInfo && g_lzCam && g_lzIgnore && g_lzFov && g_sbVehicle && g_sbCut)
+        PatchBL("LZ1 titik laser", 0x4D8904, 0x97F51B13, (void*)h_CoronaRender, (void**)&o_CoronaRender);
+    else { LOGW("LEWATI LZ1 titik laser"); g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -8835,6 +9009,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallVita(h);
     InstallUnused(h);
     InstallGrass(h);
+    InstallBlurLaser(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -8844,5 +9019,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 67, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 68, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
