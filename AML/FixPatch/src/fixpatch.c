@@ -34,7 +34,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.46"
+#define FIXPATCH_VERSION "1.47"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -5762,6 +5762,182 @@ static void InstallJPatchBatch18(void* h) {
     }
 }
 
+// ================================================================ Batch 44: kaki ped mengikuti permukaan (PedsIK) dari JPatch (RusJJ)
+// Setelah CPed::PreRenderAfterTest, matriks tulang kaki (sudah dalam koordinat dunia) digeser: tanah dicari di bawah
+// tiap kaki (tengah, tumit, ujung), lalu paha & betis diputar dengan IK dua tulang supaya telapak pas di tangga/lereng.
+static void (*o_PedAfterTest)(char*);
+static bool (*g_VertLine)(const float*, float, void*, void**, bool, bool, bool, bool, bool, bool, void*);
+static char* g_cameraIK;
+static float* g_stepIK;
+#define IK_PEDS 48
+typedef struct { char* ped; uint32_t time; float off[2]; float pole[2][3]; } IkState;
+static IkState g_ik[IK_PEDS];
+
+static float Dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static float Norm3(float* v) { // mengembalikan panjang asli
+    float l = sqrtf(Dot3(v, v));
+    if (l > 1e-4f) for (int i = 0; i < 3; i++) v[i] /= l;
+    return l;
+}
+static void Cross3(const float* a, const float* b, float* o) {
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
+}
+static float Clamp1(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+// Putar 3 sumbu matriks tulang dengan putaran terpendek dari arah 'a' ke arah 'b' (keduanya panjang 1).
+static void RotateBone(float* m, const float* a, const float* b) {
+    float ax[3];
+    Cross3(a, b, ax);
+    float s = Norm3(ax), c = Clamp1(Dot3(a, b), -1.0f, 1.0f);
+    if (s <= 1e-4f) return;
+    if (s > 1.0f) s = 1.0f;
+    for (int r = 0; r < 3; r++) {
+        float* v = m + r * 4;
+        float k = Dot3(ax, v) * (1.0f - c), x[3];
+        Cross3(ax, v, x);
+        for (int i = 0; i < 3; i++) v[i] = v[i] * c + x[i] * s + ax[i] * k;
+    }
+}
+static void SolveLeg(char* mats, int thigh, int calf, int foot, int toe, float off, const float* hips, float* pole) {
+    if ((thigh | calf | foot) < 0) return;
+    float* mt = (float*)(mats + thigh * 64);
+    float* mc = (float*)(mats + calf * 64);
+    float* mf = (float*)(mats + foot * 64);
+    float *H = mt + 12, *K = mc + 12, *F = mf + 12, up[3], lo[3], dir[3], bend[3];
+    for (int i = 0; i < 3; i++) { up[i] = K[i] - H[i]; lo[i] = F[i] - K[i]; }
+    float a = Norm3(up), b = Norm3(lo);
+    if (a < 0.05f || b < 0.05f) return;
+    // tinggi kaki yang masih terjangkau tanpa meluruskan lutut sepenuhnya
+    float dx = F[0] - H[0], dy = F[1] - H[1], reach = (a + b) * 0.99f, r2 = reach * reach - dx * dx - dy * dy;
+    if (!(r2 > 0.0f)) return;
+    float r = sqrtf(r2), z = F[2] + off, zmax = fmaxf(F[2], z), zmin = fminf(F[2], z);
+    if (H[2] - r > zmax || H[2] + r < zmin) return;
+    z = Clamp1(z, fmaxf(zmin, H[2] - r), fminf(zmax, H[2] + r));
+    if (fabsf(z - F[2]) < 0.001f) return;
+    dir[0] = dx; dir[1] = dy; dir[2] = z - H[2];
+    float d = Norm3(dir);
+    if (d < fabsf(a - b) + 0.02f || d < 0.05f) return;
+    // arah tekukan lutut: dari pose animasi; kalau kaki hampir lurus, pakai arah terakhir
+    float k = Dot3(up, dir) * a;
+    for (int i = 0; i < 3; i++) bend[i] = up[i] * a - dir[i] * k;
+    if (Norm3(bend) > a * 0.15f) memcpy(pole, bend, 12);
+    else {
+        k = Dot3(pole, dir);
+        for (int i = 0; i < 3; i++) bend[i] = pole[i] - dir[i] * k;
+        if (Norm3(bend) <= 0.001f) {
+            Cross3(hips, dir, bend);
+            if (Norm3(bend) <= 1e-4f) { bend[0] = bend[1] = 0.0f; bend[2] = 1.0f; }
+        }
+    }
+    float ca = Clamp1((a * a + d * d - b * b) / (2.0f * a * d), -1.0f, 1.0f), sa = sqrtf(1.0f - ca * ca);
+    float nk[3], nu[3], nl[3];
+    for (int i = 0; i < 3; i++) { nu[i] = dir[i] * ca + bend[i] * sa; nk[i] = H[i] + nu[i] * a; }
+    nl[0] = F[0] - nk[0]; nl[1] = F[1] - nk[1]; nl[2] = z - nk[2];
+    Norm3(nu);
+    Norm3(nl);
+    RotateBone(mt, up, nu);
+    RotateBone(mc, lo, nl);
+    memcpy(K, nk, 12);
+    if (toe >= 0) ((float*)(mats + toe * 64))[14] += z - F[2];
+    F[2] = z;
+}
+static bool GroundAt(float x, float y, float top, float bottom, bool cars, float* z, float* normal) {
+    float p[3] = {x, y, top}, cp[16] = {0};
+    void* ent = NULL;
+    if (!g_VertLine(p, bottom, cp, &ent, true, cars, false, true, false, false, NULL) || cp[6] < 0.7f) return false; // terlalu curam
+    *z = cp[2];
+    if (normal) memcpy(normal, cp + 4, 12);
+    return true;
+}
+static void h_PedAfterTest(char* ped) {
+    o_PedAfterTest(ped);
+    uint64_t flags = *(uint64_t*)(ped + 0x584);
+    if (!(flags & 1)) return;                                    // tidak berpijak
+    if ((flags & 0x100) && *(void**)(ped + 0x708)) return;       // di kendaraan
+    if (*(int*)(ped + 0x54C) == 55 || !*(void**)(ped + 0x20)) return; // mati / belum dimuat
+    const char* cm = *(char**)(g_cameraIK + 0x18);
+    const char* pm = *(char**)(ped + 0x18);
+    const float* cam = (const float*)(cm ? cm + 0x30 : g_cameraIK + 8);
+    const float* pos = (const float*)(pm ? pm + 0x30 : ped + 8);
+    float dv[3] = {pos[0] - cam[0], pos[1] - cam[1], pos[2] - cam[2]}, dist2 = Dot3(dv, dv);
+    if (dist2 > 625.0f) return;                                  // penuh sampai 15 m, memudar sampai 25 m
+    float fade = dist2 > 225.0f ? (25.0f - sqrtf(dist2)) * 0.1f : 1.0f;
+    void* hier = g_HierFromClump(*(void**)(ped + 0x20));
+    char* mats = hier ? g_HierMatrices(hier) : NULL;
+    if (!mats) return;
+    static const int kBones[4][2] = {{41, 51}, {42, 52}, {43, 53}, {44, 54}}; // paha, betis, telapak, jari (kiri, kanan)
+    int bone[4][2], root = g_HAnimIndex(hier, 0);
+    for (int i = 0; i < 8; i++) bone[i >> 1][i & 1] = g_HAnimIndex(hier, kBones[i >> 1][i & 1]);
+    if ((root | bone[0][0] | bone[0][1]) < 0) return;
+#define BONE_POS(i) ((float*)(mats + (i) * 64 + 0x30))
+    const float* rp = BONE_POS(root);
+    float start[3] = {rp[0], rp[1], rp[2] + 0.25f}, cp[16] = {0};
+    void* ent = NULL;
+    if (!g_VertLine(start, rp[2] - 2.0f, cp, &ent, true, true, false, true, false, false, NULL)) return;
+    bool cars = ent && (((uint8_t*)ent)[0x5A] & 7) == 2;
+    float base = cp[2], hips[3];
+    const float *hl = BONE_POS(bone[0][0]), *hr = BONE_POS(bone[0][1]);
+    for (int i = 0; i < 3; i++) hips[i] = hl[i] - hr[i];
+    if (Norm3(hips) < 1e-4f) { hips[0] = hips[1] = 0.0f; hips[2] = 1.0f; }
+
+    uint32_t now = *g_timeMs;
+    IkState* st = &g_ik[0];
+    for (int i = 0; i < IK_PEDS; i++) {
+        if (g_ik[i].ped == ped) { st = &g_ik[i]; break; }
+        if ((int32_t)(g_ik[i].time - st->time) < 0) st = &g_ik[i]; // paling lama tidak dipakai
+    }
+    if (st->ped != ped || now - st->time > 1000) { memset(st, 0, sizeof *st); st->ped = ped; }
+    st->time = now;
+
+    bool duck = flags & 0x4000000;
+    float maxUp = duck ? 0.05f : 0.35f, maxDown = duck ? 0.4f : 0.2f, top = base + maxUp, bottom = base - maxDown;
+    float gz[2] = {0, 0}, n[2][3] = {{0, 0, 1}, {0, 0, 1}}, w[2] = {0, 0};
+    bool ok[2] = {false, false};
+    for (int i = 0; i < 2; i++)
+        if (bone[2][i] >= 0) { const float* f = BONE_POS(bone[2][i]); ok[i] = GroundAt(f[0], f[1], top, bottom, cars, &gz[i], n[i]); }
+    float low = ok[0] && ok[1] ? fmaxf(fminf(gz[0], gz[1]), base) : base;
+    for (int i = 0; i < 2; i++) {
+        if ((bone[0][i] | bone[1][i] | bone[2][i]) < 0) continue;
+        const float* f = BONE_POS(bone[2][i]);
+        w[i] = 1.0f - Clamp1((f[2] - low - 0.12f) * 4.0f, 0.0f, 1.0f); // kaki yang sedang diangkat dibiarkan
+        if (w[i] <= 0.0f || !ok[i]) continue;
+        float tx, ty;
+        if (bone[3][i] >= 0) { const float* t = BONE_POS(bone[3][i]); tx = t[0] - f[0]; ty = t[1] - f[1]; }
+        else { tx = -hips[1]; ty = hips[0]; }
+        float l = sqrtf(tx * tx + ty * ty);
+        if (l <= 0.001f) continue;
+        tx *= 0.09f / l; ty *= 0.09f / l;
+        float slope = (tx * n[i][0] + ty * n[i][1]) / n[i][2], mid = gz[i], z;
+        // tumit lalu ujung kaki: kalau di sana ada undakan (bukan sekadar lereng), pakai yang lebih tinggi
+        if (GroundAt(f[0] - tx, f[1] - ty, top, bottom, cars, &z, NULL) && z > gz[i] && z > mid + slope + 0.03f) gz[i] = z;
+        if (GroundAt(f[0] + tx, f[1] + ty, top, bottom, cars, &z, NULL) && z > gz[i] && z > mid - slope + 0.03f) gz[i] = z;
+    }
+    if (ok[0] && ok[1]) low = fmaxf(fminf(gz[0], gz[1]), base);
+    float t = Clamp1(*g_stepIK * 0.3f, 0.0f, 1.0f);
+    for (int i = 0; i < 2; i++) {
+        float want = ok[i] ? fade * w[i] * Clamp1(gz[i] - low, -maxDown, maxUp) : 0.0f;
+        st->off[i] += t * (want - st->off[i]);
+        SolveLeg(mats, bone[0][i], bone[1][i], bone[2][i], bone[3][i], st->off[i], hips, st->pole[i]);
+    }
+#undef BONE_POS
+}
+
+static void InstallPedsIK(void* h) {
+    g_VertLine = (bool (*)(const float*, float, void*, void**, bool, bool, bool, bool, bool, bool, void*))
+        Sym(h, "_ZN6CWorld19ProcessVerticalLineERK7CVectorfR9CColPointRP7CEntitybbbbbbP15CStoredCollPoly");
+    g_cameraIK = (char*)Sym(h, "TheCamera");
+    g_stepIK = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+    if (!g_timeMs) g_timeMs = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    if (!g_HierFromClump) g_HierFromClump = (void* (*)(void*))Sym(h, "_Z29GetAnimHierarchyFromSkinClumpP7RpClump");
+    if (!g_HierMatrices) g_HierMatrices = (char* (*)(void*))Sym(h, "_Z30RpHAnimHierarchyGetMatrixArrayP16RpHAnimHierarchy");
+    if (!g_HAnimIndex) g_HAnimIndex = (int (*)(void*, int))Sym(h, "_Z17RpHAnimIDGetIndexP16RpHAnimHierarchyi");
+    const uint32_t old[4] = {0xD10403FF, 0x6D063BEF, 0x6D0733ED, 0x6D082BEB};
+    if (g_VertLine && g_cameraIK && g_stepIK && g_timeMs && g_HierFromClump && g_HierMatrices && g_HAnimIndex)
+        HookHead("J1 kaki ped mengikuti permukaan", 0x59C254, old, (void*)h_PedAfterTest, (void**)&o_PedAfterTest);
+    else g_skip++;
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -6339,6 +6515,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch17(h);
     // --- Batch 43 (v1.46): fitur visual & bidik dari JPatch
     InstallJPatchBatch18(h);
+    // --- Batch 44 (v1.47): kaki ped mengikuti permukaan dari JPatch
+    InstallPedsIK(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -6348,5 +6526,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 46, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 47, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
