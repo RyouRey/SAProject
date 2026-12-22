@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.10
+# FixPatch (mod AML) v1.11
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.10 lengkap: `selesai: 50 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.11 lengkap: `selesai: 51 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -96,6 +96,11 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 |---|---|---|
 | C5 | Kereta yang tersimpan di garasi membuat game crash saat garasi dibuka | kereta itu dibuang dari garasi (tercatat di log) |
 | V11 | LOD muncul terlalu dekat saat mengendalikan kendaraan RC (misi Supply Lines, mobil RC) | tes area & ketinggian memakai kendaraan RC, bukan CJ |
+
+## Fix batch 12 (v1.11)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V12 | Kamera WASTED amblas ke tanah: seluruh adegan dilihat dari bawah peta (layar warna kabut) | titik punggung ped diangkat di atas permukaan bila tertanam |
 
 Catatan: "jendela mobil hilang di sudut tertentu" saat draw distance tinggi diatur oleh `alpha_limit` LimitAdjustment.
 

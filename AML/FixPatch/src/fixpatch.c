@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.10"
+#define FIXPATCH_VERSION "1.11"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -143,6 +143,7 @@ static bool CoordOk(const float* v) { return v[0] > -100000.0f && v[0] < 100000.
 
 typedef bool (*PLOS_t)(const float*, const float*, void*, void**, bool, bool, bool, bool, bool, bool, bool, bool);
 static PLOS_t o_ProcessLineOfSight;
+static void* g_rawLOS;
 static bool h_ProcessLineOfSight(const float* s, const float* e, void* cp, void** ent, bool b1, bool b2, bool b3, bool b4,
                                  bool b5, bool b6, bool b7, bool b8) {
     if (!CoordOk(s) || !CoordOk(e)) {
@@ -504,6 +505,22 @@ __attribute__((visibility("hidden"))) void* fp_lod_focus(void) {
     return veh ? veh : ped;
 }
 
+// ---------------------------------------------------------------- V12: kamera WASTED amblas ke tanah
+// Tulang punggung ped yang mati bisa sedikit di bawah collision tanah, jadi garis kamera dari punggung langsung
+// menabrak tanah dan seluruh adegan WASTED dilihat dari bawah peta. Fix (SilentPatch): bila ada permukaan sampai
+// 0.25 m di atas punggung, titik punggung untuk kamera diangkat 0.1 m di atas permukaan itu.
+static void** g_ignoreEntity;
+__attribute__((visibility("hidden"))) void fp_dead_spine(void* ped, float* pos) {
+    PLOS_t los = o_ProcessLineOfSight ? o_ProcessLineOfSight : (PLOS_t)g_rawLOS;
+    if (!los || !g_ignoreEntity) return;
+    float start[3] = {pos[0], pos[1], pos[2] + 0.25f};
+    uint8_t cp[64];
+    void* hit = NULL;
+    *g_ignoreEntity = ped;
+    if (los(start, pos, cp, &hit, true, false, false, true, false, false, true, false)) pos[2] = ((float*)cp)[2] + 0.1f;
+    *g_ignoreEntity = NULL;
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -545,6 +562,8 @@ void fp_pr_stub(void);
 uintptr_t fp_sc_cont, fp_lod_none, fp_lod_ret;
 void fp_sc_stub(void);
 void fp_lod_stub(void);
+uintptr_t fp_ds_bone, fp_ds_ret;
+void fp_ds_stub(void);
 
 __asm__(
     ".text\n"
@@ -1060,6 +1079,26 @@ __asm__(
     "1: ldrb w8, [x20, #0x4b]\n"
     "  adrp x16, fp_lod_ret\n"
     "  ldr x16, [x16, :lo12:fp_lod_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_ds_stub\n"
+    ".globl fp_ds_stub\n"
+    "fp_ds_stub:\n"
+    // CCam::ProcessPedsDeadBaby: GetBonePosition(SPINE1) lalu fp_dead_spine(ped, &posisi). x1 = &posisi.
+    "  sub sp, sp, #16\n"
+    "  stp x8, x1, [sp]\n"
+    "  mov x0, x8\n"
+    "  orr w2, wzr, #0x3\n"
+    "  orr w3, wzr, #0x1\n"
+    "  adrp x16, fp_ds_bone\n"
+    "  ldr x16, [x16, :lo12:fp_ds_bone]\n"
+    "  blr x16\n"
+    "  ldp x0, x1, [sp]\n"
+    "  bl fp_dead_spine\n"
+    "  add sp, sp, #16\n"
+    "  adrp x16, fp_ds_ret\n"
+    "  ldr x16, [x16, :lo12:fp_ds_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1377,6 +1416,16 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         if (g_FindPlayerPed && g_FindPlayerVehicle) PatchJump("V11 LOD dengan kendaraan RC", 0x4F4AD8, old, (void*)fp_lod_stub);
         else g_skip++;
     }
+    // --- Batch 12
+    {   // V12 kamera WASTED amblas ke tanah
+        g_rawLOS = anchor; // CWorld::ProcessLineOfSight asli (dipakai bila hook C1 tidak terpasang)
+        g_ignoreEntity = (void**)Sym(h, "_ZN6CWorld13pIgnoreEntityE");
+        fp_ds_bone = (uintptr_t)Sym(h, "_ZN4CPed15GetBonePositionER5RwV3djb");
+        fp_ds_ret = g_base + 0x4A8744;
+        const uint32_t old[4] = {0x320007E2, 0x320003E3, 0xAA0803E0, 0x97F5CE70};
+        if (g_ignoreEntity && fp_ds_bone) PatchJump("V12 kamera WASTED tidak amblas", 0x4A8734, old, (void*)fp_ds_stub);
+        else g_skip++;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1386,5 +1435,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 10, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 11, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
