@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.68"
+#define FIXPATCH_VERSION "1.69"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6131,6 +6131,7 @@ static void h_GyRocket(char* cam, const float* target, float a, float b, float c
     GyFirst(cam);
     o_GyRocket(cam, target, a, b, c, heat);
 }
+static void (*g_mgPull)(char*, char*); // bidikan menempel (batch 65)
 static void h_GyCam3(char* cam, const float* target, float a, float b, float c) { // orang ketiga
     char* ped = (char*)g_FindPlayerPed(-1);
     float yaw, pitch;
@@ -6139,6 +6140,7 @@ static void h_GyCam3(char* cam, const float* target, float a, float b, float c) 
         *(float*)(cam + 0x94) += yaw;
         *(float*)(cam + 0x84) += pitch;
     }
+    if (ped && g_mgPull) g_mgPull(cam, ped);
     o_GyCam3(cam, target, a, b, c);
 }
 
@@ -6147,6 +6149,10 @@ static const uint16_t* h_GyText(void* self, const char* key) {
     if (key && key[0] == 'F' && key[1] == 'P' && key[2] == '_' && key[3] == 'G' && key[4] == 'Y') {
         if (key[5] == 'R') return (const uint16_t*)kGyText[0];
         if (key[5] >= '1' && key[5] <= '0' + kGyMax) return (const uint16_t*)kGyText[key[5] - '0'];
+    }
+    if (key && key[0] == 'F' && key[1] == 'P' && key[2] == '_') { // batch 65
+        if (!strcmp(key + 3, "AIM")) return (const uint16_t*)u"Aim Assist";
+        if (!strcmp(key + 3, "QKE")) return (const uint16_t*)u"Earthquakes";
     }
     return o_GyText(self, key);
 }
@@ -6158,8 +6164,10 @@ static void GySlotSetup(void) {
     if (s->value < 0 || s->value > kGyMax) s->value = 0;
 }
 static void (*o_GyControls)(char*);
+static void (*g_mgRow)(char*); // batch 65
 static void h_GyControls(char* scr) { // ControlsScreen: tambah satu baris, tepat di atas "kembalikan ke bawaan"
     o_GyControls(scr);
+    if (g_mgRow) g_mgRow(scr);
     if (!GyHas()) return;
     GySlotSetup();
     char* r = (char*)g_gyNew(0x28);
@@ -6440,7 +6448,8 @@ static void (*o_FpTimer)(void);
 static void (*g_rqFrame)(void); // batch 50
 static void (*g_scFrame)(void); // batch 57
 static void (*g_vbFrame)(void); // getar HP (batch 62)
-static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_vbFrame) g_vbFrame(); }
+static void (*g_qkFrame)(void); // gempa (batch 65)
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_qkFrame) g_qkFrame(); if (g_vbFrame) g_vbFrame(); }
 
 // Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
 static bool FpPatchOne(const FpSite* s) {
@@ -8410,6 +8419,176 @@ static void InstallBlurLaser(void* h) {
     else { LOGW("LEWATI LZ1 titik laser"); g_skip++; }
 }
 
+// ================================================================ Batch 65: bidikan menempel & gempa
+// Dua fitur yang ditinggalkan di game: CPed::UseFreeAimMagnetize selalu "tidak", dan CWeather::Earthquake dibaca mobil & ped
+// tapi tidak pernah diisi. Setelannya memakai slot yang tidak dibaca siapa pun (MS_CinematicCam 21, MS_XBOXControlScheme 34).
+// Nilai 0 = nyala supaya file setelan lama (berisi 0) langsung memakai bawaan.
+enum { kMgSlot = 34, kQkSlot = 21 };
+static const char* const kOnOffKeys[] = {"FEM_ON", "FEM_OFF", ""};
+static void SlotOnOff(int slot, const char* name) {
+    GySetting* s = &g_gySet[slot];
+    s->name = name; s->values = kOnOffKeys;
+    s->def = s->min = 0; s->max = 1; s->type = 0; s->visible = true;
+    if (s->value < 0 || s->value > 1) s->value = 0;
+}
+static void SlotRow(char* scr, int slot, const char* name) { // satu baris tepat di atas "kembalikan ke bawaan"
+    SlotOnOff(slot, name);
+    char* r = (char*)g_gyNew(0x28);
+    if (!r) return;
+    memset(r, 0, 0x28);
+    *(uintptr_t*)r = g_gyRowVt;
+    *(const char**)(r + 8) = name;
+    *(int*)(r + 0x10) = slot;
+    g_gyAddItem(scr, r);
+    const int n = *(int*)(scr + 0x24);
+    void** list = *(void***)(scr + 0x28);
+    if (n >= 2) { void* t = list[n - 1]; list[n - 1] = list[n - 2]; list[n - 2] = t; }
+}
+static void MgRow(char* scr) { SlotRow(scr, kMgSlot, "FP_AIM"); }
+static void (*o_QkDisplay)(char*);
+static void h_QkDisplay(char* scr) { o_QkDisplay(scr); SlotRow(scr, kQkSlot, "FP_QKE"); }
+
+// --- MG1 bidikan bebas ditarik pelan ke orang hidup di dekat crosshair. Hanya menyamping sampai crosshair menyentuh badannya,
+// dan naik/turun kalau sudah lewat kepala/kaki, jadi bidikan ke kepala tidak diganggu. Usapan jari jauh lebih kuat dari tarikannya.
+static void** g_mgPool;
+static bool (*g_mgFriend)(const void*);
+static float MgWrap(float a) { return a > 3.14159265f ? a - 6.2831853f : a < -3.14159265f ? a + 6.2831853f : a; }
+// selisih sudut yang masih perlu ditutup (0 = sudah di badan), untuk satu calon. false = di luar jendela
+static bool MgError(const float* cam, const V3S* dir, const float* ped, float* yaw, float* pitch) {
+    const float x = ped[0] - cam[0], y = ped[1] - cam[1], z = ped[2] - cam[2], flat = sqrtf(x * x + y * y);
+    if (flat < 2) return false;
+    const float half = 0.2f / flat, window = 0.06f; // jendela 3,4 derajat di luar badan
+    float e = MgWrap(atan2f(y, x) - atan2f(dir->y, dir->x));
+    e = e > half ? e - half : e < -half ? e + half : 0;
+    const float aim = atan2f(dir->z, sqrtf(dir->x * dir->x + dir->y * dir->y));
+    const float top = atan2f(z + 0.85f, flat), low = atan2f(z - 0.85f, flat);
+    const float v = aim > top ? top - aim : aim < low ? low - aim : 0;
+    if (fabsf(e) > window || fabsf(v) > window) return false;
+    *yaw = e; *pitch = v;
+    return true;
+}
+static void MgPull(char* cam, char* ped) {
+    if (g_gySet[kMgSlot].value || *g_sbCut) return;
+    const int gun = *(int*)(ped + 0x730 + *(int8_t*)(ped + 0x8DC) * 32);
+    if (gun < 22 || gun > 34 || *(void**)(ped + 0x8E0)) return;
+    const char* data = *(char**)(ped + 0x540);
+    const char* task = g_lzTask(*(void**)(ped + 0x538));
+    const float *c = LzMat(g_lzCam), *me = LzMat(ped);
+    char** pool = (char**)*g_mgPool;
+    if (!data || !(data[0x48] & 8) || (task && task[0x16]) || !c || !me || !pool || !pool[0]) return;
+    const char* info = g_lzInfo(gun, 1);
+    const float reach = fminf(info ? *(const float*)(info + 8) : 50, 70);
+    const V3S gunAt = {me[12], me[13], me[14] + 0.7f};
+    V3S from, to;
+    g_lzFind3rd(g_lzCam, 50, gunAt, &from, &to);
+    const V3S dir = {to.x - from.x, to.y - from.y, to.z - from.z};
+    const float* best = NULL;
+    float by = 0, bp = 0, bs = 1e9f;
+    for (int i = 0, n = *(int*)((char*)pool + 0x10); i < n; i++) {
+        if (((int8_t*)pool[1])[i] < 0) continue;
+        char* p = pool[0] + (size_t)i * 0x9C8;
+        if (p == ped || *(float*)(p + 0x6AC) <= 0 || ((p[0x585] & 1) && *(void**)(p + 0x708))) continue; // mati / di kendaraan
+        const float* m = LzMat(p);
+        float y, v;
+        if (!m || (m[12] - me[12]) * (m[12] - me[12]) + (m[13] - me[13]) * (m[13] - me[13]) > reach * reach) continue;
+        if (!MgError(c + 12, &dir, m + 12, &y, &v)) continue;
+        const float s = fabsf(y) + fabsf(v);
+        if (s >= bs || g_mgFriend(p)) continue;
+        best = m + 12; bs = s; by = y; bp = v;
+    }
+    if (!best || bs == 0) return;
+    float hit[16];
+    void* who = NULL;
+    const V3S chest = {best[0], best[1], best[2] + 0.3f};
+    if (g_lzLos(&gunAt, &chest, hit, &who, true, true, false, true, false, false, false, true)) return; // terhalang
+    const float dt = fminf(*g_sbStep / 50, 0.1f), most = 0.18f * dt; // paling cepat 10 derajat per detik
+    const float ky = fminf(fmaxf(by * 5 * dt, -most), most), kp = fminf(fmaxf(bp * 5 * dt, -most), most);
+    if (isfinite(ky) && isfinite(kp)) { *(float*)(cam + 0x94) += ky; *(float*)(cam + 0x84) += kp; }
+}
+
+// --- QK1 gempa kecil sesekali: mobil bergoyang (jalur bawaan CWeather::Earthquake), kamera & HP bergetar, suara gemuruh.
+static float* g_qkForce;
+static uint32_t* g_qkMs;
+static int *g_qkArea, *g_qkDur;
+static bool (*g_qkMission)(void);
+static void (*g_qkShake)(void*, float);
+static void (*g_qkPad)(void*, int16_t, uint8_t, uint32_t);
+static void (*g_qkSound)(void*, int);
+static void* g_qkWeather;
+static float QkRnd(float a, float b) { return a + (b - a) * ((float)rand() / (float)RAND_MAX); }
+static void QkRumble(void) { // suara guntur jauh, kerasnya dari lama kilat
+    const int was = *g_qkDur;
+    *g_qkDur = 20;
+    g_qkSound(g_qkWeather, 0x8D);
+    *g_qkDur = was;
+}
+static void QkFrame(void) {
+    static uint32_t last, beat, noise;
+    static int wait = -1, left, total, off = -1;
+    static float peak;
+    const uint32_t now = *g_qkMs;
+    const int dt = now - last < 1000 ? (int)(now - last) : 0;
+    last = now;
+    if (wait < 0) wait = (int)QkRnd(10, 25) * 60000;
+    const int set = g_gySet[kQkSlot].value;
+    if (off == 1 && !set) wait = 15000; // baru dinyalakan dari menu: contoh pertama 15 detik kemudian
+    off = set;
+    const bool calm = set || *g_sbCut || *g_qkArea || !g_lzPed(-1);
+    if (left > 0) {
+        left = calm ? 0 : left - dt;
+        if (left <= 0) { *g_qkForce = 0; wait = (int)QkRnd(30, 70) * 60000; return; }
+        const float u = 1 - (float)left / (float)total, env = fminf(u / 0.15f, 1) * fminf((1 - u) / 0.45f, 1);
+        *g_qkForce = peak * env * (o_FpTimer ? g_fp[V_K].f : 1);
+        if (now - beat > 120) {
+            beat = now;
+            g_qkShake(g_lzCam, 0.05f + 0.22f * env * QkRnd(0.6f, 1));
+            g_qkPad(g_vbPad, (int16_t)400, (uint8_t)(40 + 140 * env), 0);
+        }
+        if (now - noise > 2600 && env > 0.3f) { noise = now; QkRumble(); }
+        return;
+    }
+    if (calm || !dt) return;
+    if ((wait -= dt) > 0) return;
+    char* ped = g_lzPed(-1);
+    if (g_qkMission() || *(float*)(ped + 0x6AC) <= 0) { wait = 30000; return; }
+    left = total = (int)(QkRnd(5, 10) * 1000);
+    peak = QkRnd(0.05f, 0.1f);
+    noise = now;
+    QkRumble();
+    LOGI("QK1 gempa %d detik", total / 1000);
+}
+
+static void InstallMagnetQuake(void* h) {
+    g_mgPool = (void**)Sym(h, "_ZN6CPools11ms_pPedPoolE");
+    g_mgFriend = (bool (*)(const void*))Sym(h, "_ZN10CPedGroups16IsInPlayersGroupEPK4CPed");
+    GySetup* setup = (GySetup*)Sym(h, "setupValues");
+    const bool menu = o_GyText && o_GyControls && setup; // teks & baris menunya menumpang batch 46
+    if (menu) {
+        const struct { int slot; const char* name; } add[] = {{kMgSlot, "FP_AIM"}, {kQkSlot, "FP_QKE"}};
+        for (int i = 0; i < 2; i++) {
+            GySetup* s = &setup[add[i].slot];
+            s->def = s->min = 0; s->max = 1; s->type = 0; s->name = add[i].name; s->values = kOnOffKeys; s->force = false;
+            if (g_gySet[add[i].slot].name) SlotOnOff(add[i].slot, add[i].name);
+        }
+    }
+    const bool aim = g_lzLos && g_lzFind3rd && g_lzTask && g_lzInfo && g_lzCam && g_sbCut && g_sbStep;
+    if (menu && aim && o_GyCam3 && g_mgPool && g_mgFriend) { g_mgPull = MgPull; g_mgRow = MgRow; g_ok++; LOGI("OK MG1 bidikan menempel"); }
+    else { LOGW("LEWATI MG1 bidikan menempel"); g_skip++; }
+    g_qkForce = (float*)Sym(h, "_ZN8CWeather10EarthquakeE");
+    g_qkDur = (int*)Sym(h, "_ZN8CWeather17LightningDurationE");
+    g_qkWeather = Sym(h, "_ZN8CWeather20m_WeatherAudioEntityE");
+    g_qkSound = (void (*)(void*, int))Sym(h, "_ZN21CAEWeatherAudioEntity13AddAudioEventEi");
+    g_qkMs = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    g_qkArea = (int*)Sym(h, "_ZN5CGame8currAreaE");
+    g_qkMission = (bool (*)(void))Sym(h, "_ZN11CTheScripts18IsPlayerOnAMissionEv");
+    g_qkShake = (void (*)(void*, float))Sym(h, "_Z13CamShakeNoPosP7CCameraf");
+    g_qkPad = (void (*)(void*, int16_t, uint8_t, uint32_t))Sym(h, "_ZN4CPad10StartShakeEshj");
+    if (menu && o_FpTimer && g_qkForce && g_qkDur && g_qkWeather && g_qkSound && g_qkMs && g_qkArea && g_qkMission && g_qkShake && g_qkPad &&
+        g_vbPad && g_lzPed && g_lzCam && g_sbCut) {
+        if (HookSlot("QK1 gempa: baris di layar Display", 0x848808, 0x363560, (void*)h_QkDisplay, (void**)&o_QkDisplay)) g_qkFrame = QkFrame;
+    } else { LOGW("LEWATI QK1 gempa"); g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -9010,6 +9189,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallUnused(h);
     InstallGrass(h);
     InstallBlurLaser(h);
+    InstallMagnetQuake(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -9019,5 +9199,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 68, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 69, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

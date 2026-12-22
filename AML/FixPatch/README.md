@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.68
+# FixPatch (mod AML) v1.69
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.68 lengkap: `selesai: 453 fix terpasang, 0 dilewati`, atau 462 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `445 fix terpasang, 1 dilewati` (454 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.69 lengkap: `selesai: 455 fix terpasang, 0 dilewati`, atau 464 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `447 fix terpasang, 1 dilewati` (456 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -831,3 +831,14 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 
 - SB1 hanya jalan di Visual Effects tingkat tertinggi (di bawah itu gamenya memakai shader lain). Untuk mobil dan motor/sepeda; pesawat, helikopter, perahu, dan kereta tidak ikut, sama dengan PC. Mati saat cutscene dan di kamera yang melarangnya.
 - LZ1 untuk sniper, M4, AK-47, dan MP5. Orang ketiga: mengikuti crosshair, bukan tengah layar seperti fungsi aslinya. Saat target terkunci: di badan target. Tidak muncul kalau tidak ada yang kena dalam jangkauan senjata. Ukuran di layar tetap walau teropong diperbesar.
+
+## Batch 65 (v1.69, bidikan menempel & gempa)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| MG1 | `CPed::UseFreeAimMagnetize` selalu "tidak", tarikan bidikannya hanya untuk joypad dan tidak pernah punya target | bidik bebas orang ketiga ditarik pelan ke orang hidup di dekat crosshair |
+| QK1 | Mobil & ped membaca `CWeather::Earthquake`, tidak ada yang mengisinya | gempa kecil 5-10 detik sesekali: mobil bergoyang, kamera & HP bergetar, suara gemuruh |
+
+- Keduanya punya baris menu: **Aim Assist** di Controls, **Earthquakes** di Display. Bawaannya nyala, tersimpan bersama setelan game (slot `MS_XBOXControlScheme` dan `MS_CinematicCam`, tidak dibaca siapa pun).
+- MG1: pistol sampai sniper. Jendela 3,4 derajat di luar badan, paling cepat 10 derajat per detik, hanya kalau tidak terhalang. Menyamping saja selama crosshair setinggi badan, jadi bidikan ke kepala tidak ditarik turun. Tidak berlaku untuk anggota geng CJ, orang mati, dan orang di kendaraan.
+- QK1: pertama setelah 10-25 menit main, berikutnya tiap 30-70 menit. Tidak pernah dimulai saat misi, dan tidak ada di dalam gedung atau saat cutscene. Untuk mencoba: Earthquakes Off, kembali main sebentar, lalu On; gempa datang 15 detik kemudian.
