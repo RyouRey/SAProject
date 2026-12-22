@@ -26,9 +26,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaExtractor.h>
 #include <time.h>
 
-#define FIXPATCH_VERSION "1.40"
+#define FIXPATCH_VERSION "1.41"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -4514,6 +4518,459 @@ static void InstallJPatchBatch15(void) {
     }
 }
 
+// ================================================================ Batch 38: Mixtape dari JPatch (RusJJ)
+// Stasiun 12 (User Track Player, dimatikan di mobile) memutar lagu milik pemain dari folder Mixtape.
+// Mekanisme sama dengan JPatch: ID lagu mulai 0x4D580000, dipilih acak oleh pengatur radio, dibaca lewat objek
+// decoder pengganti CAEMP3Decoder yang isinya MediaCodec Android di thread sendiri, dan ditahan dulu di
+// CAEStreamThread::Service sampai cukup lagu yang didekode supaya tidak ada jeda. Semua hanya dipasang kalau foldernya berisi.
+#define MIX_ID 0x4D580000u
+#define MIX_RATE 44100
+#define MIX_CAP (MIX_RATE * 12)      // sampel mono yang disimpan di depan
+#define MIX_BUF_MS 1671              // satu buffer stream game: 0x24000 byte mono 16-bit
+static char** mix_files;
+static int32_t* mix_pos;             // posisi terakhir tiap lagu (ms)
+static int* mix_bag;
+static int mix_n, mix_bagPos;
+static int mix_resume = -1;          // lagu yang dilanjutkan setelah pindah stasiun / keluar mobil
+static int64_t mix_resumeT;
+static pthread_mutex_t mix_pickLock = PTHREAD_MUTEX_INITIALIZER;
+
+static int64_t MixNow(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static int MixIdx(uint32_t id) { return (id >= MIX_ID && id - MIX_ID < (uint32_t)mix_n) ? (int)(id - MIX_ID) : -1; }
+
+typedef struct {
+    int idx, fd;
+    int64_t startMs, lenMs, created;
+    bool wrap, ready, eos, fail, quit;       // dilindungi lock
+    int16_t* ring; int rd, cnt;
+    pthread_mutex_t lock; pthread_cond_t cv;
+    pthread_t th; bool hasTh;
+    AMediaExtractor* ex; AMediaCodec* co;
+    int srcRate, srcCh, enc;                 // enc: 2 = 16-bit, 3 = 8-bit, 4 = float, 21 = 24-bit, 22 = 32-bit
+    float prev; double phase; bool havePrev;
+} MixStream;
+
+static void MixPush(MixStream* s, const int16_t* p, int n) {
+    pthread_mutex_lock(&s->lock);
+    while (n > 0 && !s->quit) {
+        int room = MIX_CAP - s->cnt;
+        if (room <= 0) { pthread_cond_wait(&s->cv, &s->lock); continue; }
+        int wr = (s->rd + s->cnt) % MIX_CAP, k = n < room ? n : room;
+        if (k > MIX_CAP - wr) k = MIX_CAP - wr;
+        memcpy(s->ring + wr, p, (size_t)k * 2);
+        s->cnt += k; p += k; n -= k;
+    }
+    pthread_mutex_unlock(&s->lock);
+}
+static float MixSample(const uint8_t* p, int enc) {
+    switch (enc) {
+        case 3: return ((float)p[0] - 128.0f) * 256.0f;
+        case 4: { float f; memcpy(&f, p, 4); return f * 32767.0f; }
+        case 21: return (float)((int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24) >> 8) / 256.0f;
+        case 22: { int32_t v; memcpy(&v, p, 4); return (float)v / 65536.0f; }
+        default: { int16_t v; memcpy(&v, p, 2); return (float)v; }
+    }
+}
+// Campur ke mono (stream radio game mono) dan ubah ke 44100 Hz.
+static void MixPcm(MixStream* s, const uint8_t* p, size_t bytes) {
+    int bps = s->enc == 3 ? 1 : s->enc == 21 ? 3 : (s->enc == 4 || s->enc == 22) ? 4 : 2;
+    int ch = s->srcCh > 0 ? s->srcCh : 1, fr = bps * ch;
+    double step = (double)s->srcRate / MIX_RATE;
+    int16_t out[2048]; int o = 0;
+    for (; bytes >= (size_t)fr; bytes -= fr, p += fr) {
+        float v = 0;
+        for (int c = 0; c < ch; c++) v += MixSample(p + c * bps, s->enc);
+        v /= (float)ch;
+        if (!s->havePrev) { s->prev = v; s->havePrev = true; s->phase = 1.0; }
+        while (s->phase <= 1.0) {
+            float y = s->prev + (v - s->prev) * (float)s->phase;
+            out[o++] = (int16_t)(y > 32767.0f ? 32767.0f : y < -32768.0f ? -32768.0f : y);
+            if (o == 2048) { MixPush(s, out, o); o = 0; }
+            s->phase += step;
+        }
+        s->phase -= 1.0;
+        s->prev = v;
+    }
+    if (o) MixPush(s, out, o);
+}
+static void MixReadFormat(MixStream* s, AMediaFormat* f) {
+    int32_t v;
+    if (AMediaFormat_getInt32(f, "sample-rate", &v) && v > 0) s->srcRate = v;
+    if (AMediaFormat_getInt32(f, "channel-count", &v) && v > 0) s->srcCh = v;
+    if (AMediaFormat_getInt32(f, "pcm-encoding", &v) && v > 0) s->enc = v;
+}
+static bool MixOpen(MixStream* s) {
+    s->fd = open(mix_files[s->idx], O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (s->fd < 0 || fstat(s->fd, &st) != 0) return false;
+    s->ex = AMediaExtractor_new();
+    if (!s->ex || AMediaExtractor_setDataSourceFd(s->ex, s->fd, 0, st.st_size) != AMEDIA_OK) return false;
+    size_t n = AMediaExtractor_getTrackCount(s->ex);
+    for (size_t i = 0; i < n; i++) {
+        AMediaFormat* f = AMediaExtractor_getTrackFormat(s->ex, i);
+        const char* mime = NULL;
+        if (f && AMediaFormat_getString(f, "mime", &mime) && mime && !strncmp(mime, "audio/", 6)) {
+            int64_t us = 0;
+            MixReadFormat(s, f);
+            if (AMediaFormat_getInt64(f, "durationUs", &us) && us > 0) s->lenMs = us / 1000 > 700 ? us / 1000 - 500 : 200;
+            AMediaExtractor_selectTrack(s->ex, i);
+            s->co = AMediaCodec_createDecoderByType(mime);
+            bool ok = s->co && AMediaCodec_configure(s->co, f, NULL, NULL, 0) == AMEDIA_OK && AMediaCodec_start(s->co) == AMEDIA_OK;
+            AMediaFormat_delete(f);
+            return ok;
+        }
+        if (f) AMediaFormat_delete(f);
+    }
+    return false;
+}
+static bool MixQuit(MixStream* s) { pthread_mutex_lock(&s->lock); bool q = s->quit; pthread_mutex_unlock(&s->lock); return q; }
+static void* MixWorker(void* arg) {
+    MixStream* s = (MixStream*)arg;
+    bool ok = MixOpen(s);
+    pthread_mutex_lock(&s->lock);
+    if (ok && s->wrap && s->lenMs > 0) s->startMs %= s->lenMs;
+    if (!ok) s->startMs = 0;
+    int64_t start = s->startMs;
+    s->ready = ok; s->fail = !ok; s->eos = !ok;
+    pthread_cond_broadcast(&s->cv);
+    pthread_mutex_unlock(&s->lock);
+    if (!ok) { LOGW("T1 Mixtape: tidak bisa memutar %s", mix_files[s->idx]); return NULL; }
+    if (start > 0) AMediaExtractor_seekTo(s->ex, start * 1000, AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
+    bool inEnd = false;
+    int64_t last = MixNow();
+    while (!MixQuit(s)) {
+        if (!inEnd) {
+            ssize_t i = AMediaCodec_dequeueInputBuffer(s->co, 2000);
+            if (i >= 0) {
+                size_t cap = 0;
+                uint8_t* b = AMediaCodec_getInputBuffer(s->co, (size_t)i, &cap);
+                ssize_t n = b ? AMediaExtractor_readSampleData(s->ex, b, cap) : -1;
+                if (n < 0) { AMediaCodec_queueInputBuffer(s->co, (size_t)i, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM); inEnd = true; }
+                else {
+                    int64_t ts = AMediaExtractor_getSampleTime(s->ex);
+                    AMediaCodec_queueInputBuffer(s->co, (size_t)i, 0, (size_t)n, ts > 0 ? (uint64_t)ts : 0, 0);
+                    AMediaExtractor_advance(s->ex);
+                }
+            }
+        }
+        AMediaCodecBufferInfo bi;
+        ssize_t o = AMediaCodec_dequeueOutputBuffer(s->co, &bi, 5000);
+        if (o >= 0) {
+            size_t cap = 0;
+            uint8_t* b = AMediaCodec_getOutputBuffer(s->co, (size_t)o, &cap);
+            if (b && bi.size > 0) MixPcm(s, b + bi.offset, (size_t)bi.size);
+            AMediaCodec_releaseOutputBuffer(s->co, (size_t)o, false);
+            last = MixNow();
+            if (bi.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) break;
+        } else if (o == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            AMediaFormat* f = AMediaCodec_getOutputFormat(s->co);
+            if (f) { s->enc = 2; MixReadFormat(s, f); AMediaFormat_delete(f); }   // tanpa pcm-encoding = 16-bit
+        } else if (o != AMEDIACODEC_INFO_TRY_AGAIN_LATER && o != AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) break;  // error codec
+        else if (MixNow() - last > 4000) break;                                                               // codec macet
+    }
+    pthread_mutex_lock(&s->lock);
+    s->eos = true;
+    pthread_cond_broadcast(&s->cv);
+    pthread_mutex_unlock(&s->lock);
+    return NULL;
+}
+static MixStream* MixNew(int idx, int64_t start, bool wrap) {
+    MixStream* s = (MixStream*)calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->idx = idx; s->fd = -1; s->startMs = start > 0 ? start : 0; s->wrap = wrap; s->lenMs = 200; s->created = MixNow();
+    s->srcRate = MIX_RATE; s->srcCh = 2; s->enc = 2;
+    pthread_mutex_init(&s->lock, NULL);
+    pthread_cond_init(&s->cv, NULL);
+    s->ring = (int16_t*)malloc((size_t)MIX_CAP * 2);
+    s->hasTh = s->ring && pthread_create(&s->th, NULL, MixWorker, s) == 0;
+    if (!s->hasTh) s->fail = s->eos = true;
+    return s;
+}
+static void MixFree(MixStream* s) {
+    if (!s) return;
+    pthread_mutex_lock(&s->lock);
+    s->quit = true;
+    pthread_cond_broadcast(&s->cv);
+    pthread_mutex_unlock(&s->lock);
+    if (s->hasTh) pthread_join(s->th, NULL);
+    if (s->co) { AMediaCodec_stop(s->co); AMediaCodec_delete(s->co); }
+    if (s->ex) AMediaExtractor_delete(s->ex);
+    if (s->fd >= 0) close(s->fd);
+    pthread_cond_destroy(&s->cv);
+    pthread_mutex_destroy(&s->lock);
+    free(s->ring);
+    free(s);
+}
+
+// Objek decoder (menggantikan CAEMP3Decoder, ukuran asli 0x80; dua kolom pertama milik CAEStreamingDecoder).
+typedef struct { const void* const* vt; uint8_t* ds; MixStream* s; int64_t used; } MixDec;
+static void (*g_StreamDecD2)(void*);
+static void* (*g_opNew)(size_t);
+static void* (*g_opNewArr)(size_t);
+static void (*g_opDel)(void*);
+static bool MixD_Init(MixDec* d) {
+    if (!d->s) return false;
+    pthread_mutex_lock(&d->s->lock);
+    bool f = d->s->fail;
+    pthread_mutex_unlock(&d->s->lock);
+    return !f;
+}
+static int64_t MixD_PlayTime(MixDec* d) { return d->s ? d->s->startMs + d->used * 1000 / MIX_RATE : -1; }
+static size_t MixD_Fill(MixDec* d, void* buf, size_t bytes, int* eof) {
+    MixStream* s = d->s;
+    int n = (int)(bytes / 2), got = 0;
+    *eof = 1;
+    if (!s) return 0;
+    pthread_mutex_lock(&s->lock);
+    while (got < n && s->cnt > 0) {
+        int k = MIX_CAP - s->rd;
+        if (k > s->cnt) k = s->cnt;
+        if (k > n - got) k = n - got;
+        memcpy((int16_t*)buf + got, s->ring + s->rd, (size_t)k * 2);
+        s->rd = (s->rd + k) % MIX_CAP; s->cnt -= k; got += k;
+    }
+    bool end = s->eos && s->cnt == 0;
+    pthread_cond_broadcast(&s->cv);
+    pthread_mutex_unlock(&s->lock);
+    d->used += got;
+    *eof = end;
+    if (!end && got < n) memset((int16_t*)buf + got, 0, (size_t)(n - got) * 2);   // dekode belum sempat: diam sebentar
+    int64_t pos = end ? 0 : MixD_PlayTime(d) - MIX_BUF_MS;
+    __atomic_store_n(&mix_pos[s->idx], (int32_t)(pos > 0 ? pos : 0), __ATOMIC_RELAXED);
+    int me = s->idx;
+    __atomic_compare_exchange_n(&mix_resume, &me, -1, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    return (size_t)(end ? got : n) * 2;
+}
+static int64_t MixD_Length(MixDec* d) {
+    if (!d->s) return -1;
+    pthread_mutex_lock(&d->s->lock);
+    int64_t l = d->s->ready ? d->s->lenMs : 200;
+    pthread_mutex_unlock(&d->s->lock);
+    return l > 0 ? l : 200;
+}
+static void MixD_Cursor(MixDec* d, unsigned long ms) { (void)ms; d->used = 0; }   // posisi awal sudah diatur saat dibuka
+static int64_t MixD_Rate(MixDec* d) { (void)d; return MIX_RATE; }
+static void* MixD_D2(MixDec* d) { MixFree(d->s); d->s = NULL; g_StreamDecD2(d); return d; }
+static void MixD_D0(MixDec* d) { MixD_D2(d); g_opDel(d); }
+static int MixD_Id(MixDec* d) { return d->ds ? *(int*)(d->ds + 0x28) : -1; }
+static void* MixD_Header(MixDec* d) { return d->ds ? *(void**)d->ds : NULL; }
+static const void* const mix_vt[] = {
+    (void*)MixD_Init, (void*)MixD_Fill, (void*)MixD_Length, (void*)MixD_PlayTime, (void*)MixD_Cursor,
+    (void*)MixD_Rate, (void*)MixD_D2, (void*)MixD_D0, (void*)MixD_Id, (void*)MixD_Header,
+};
+
+// CAEMP3TrackLoader::GetDataStream & konstruktor CAEMP3Decoder
+static MixStream* mix_pre;           // hanya disentuh thread stream
+static bool mix_nextFirst;           // lagu berikutnya sama dengan yang sekarang: decoder pertama yang dibuat bukan untuk mix_pre
+static void (*g_DataStreamC2)(void*, int, char*, int, unsigned, bool);
+static void* (*o_GetDataStream)(void*, uint32_t);
+static void (*o_Mp3DecC1)(void*, void*, bool);
+static void* h_GetDataStream(void* self, uint32_t id) {
+    int i = MixIdx(id);
+    if (i < 0) return o_GetDataStream(self, id);
+    struct stat st;
+    unsigned size = stat(mix_files[i], &st) == 0 && st.st_size < 0x7FFFFFF ? (unsigned)st.st_size : 0x7FFFFFF;
+    if (size < 0x12000) size = 0x12000;     // di bawah ini game menganggapnya stream pendek
+    char* name = (char*)g_opNewArr(strlen(mix_files[i]) + 1);
+    strcpy(name, mix_files[i]);
+    void* ds = g_opNew(0x40);
+    memset(ds, 0, 0x40);
+    g_DataStreamC2(ds, (int)id, name, 0, size, false);
+    return ds;
+}
+static void h_Mp3DecC1(void* self, void* ds, bool b) {
+    int i = ds ? MixIdx(*(uint32_t*)((uint8_t*)ds + 0x28)) : -1;
+    if (i < 0) { o_Mp3DecC1(self, ds, b); return; }
+    MixDec* d = (MixDec*)self;
+    memset(self, 0, 0x80);
+    d->vt = mix_vt;
+    d->ds = (uint8_t*)ds;
+    if (mix_nextFirst) mix_nextFirst = false;
+    else if (mix_pre && mix_pre->idx == i) { d->s = mix_pre; mix_pre = NULL; }
+    if (!d->s) d->s = MixNew(i, 0, false);
+}
+// CAEStreamThread::Service: permintaan lagu Mixtape ditahan sampai 4 detik pertama sudah didekode
+static uint32_t (*g_ChPlayingTrack)(void*);
+static void (*o_StreamService)(uint8_t*);
+static void h_StreamService(uint8_t* t) {
+    uint32_t id = *(uint32_t*)(t + 0x38);
+    void* ch = *(void**)(t + 0x20);
+    int i = MixIdx(id);
+    mix_nextFirst = false;
+    if (t[0x32] && i < 0 && mix_pre) { MixFree(mix_pre); mix_pre = NULL; }
+    if (i >= 0 && t[0x32] && ch && g_ChPlayingTrack(ch) != id) {
+        if (mix_pre && mix_pre->idx == i) {
+            if (t[0x36]) { t[0x32] = 0; o_StreamService(t); return; }   // dihentikan sebelum sempat main
+        } else {
+            MixFree(mix_pre);
+            int r = __atomic_exchange_n(&mix_resume, -1, __ATOMIC_ACQ_REL);
+            if (r == i && MixNow() - mix_resumeT < 5000) mix_pre = MixNew(i, __atomic_load_n(&mix_pos[i], __ATOMIC_RELAXED), false);
+            else mix_pre = MixNew(i, *(int32_t*)(t + 0x3C), true);
+        }
+        MixStream* s = mix_pre;
+        if (s) {
+            pthread_mutex_lock(&s->lock);
+            bool go = s->fail || s->eos || (s->ready && s->cnt >= MIX_RATE * 4) || MixNow() - s->created > 8000;
+            pthread_mutex_unlock(&s->lock);
+            if (!go) { t[0x32] = 0; o_StreamService(t); t[0x32] = 1; return; }
+        }
+    }
+    mix_nextFirst = i >= 0 && t[0x32] && *(uint32_t*)(t + 0x40) == id;
+    o_StreamService(t);
+    mix_nextFirst = false;
+}
+
+// Pemilihan lagu: diacak seperti mengocok kartu, semua lagu kebagian sebelum ada yang diulang.
+static uint32_t (*g_HwActiveTrack)(void*);
+static void* g_AudioHw;
+static int MixPick(int prevId) {
+    int prev = MixIdx((uint32_t)prevId);
+    pthread_mutex_lock(&mix_pickLock);
+    if (mix_bagPos >= mix_n) {
+        for (int i = mix_n - 1; i > 0; i--) { int j = rand() % (i + 1), x = mix_bag[i]; mix_bag[i] = mix_bag[j]; mix_bag[j] = x; }
+        mix_bagPos = 0;
+    }
+    if (mix_n > 1 && mix_bag[mix_bagPos] == prev) {
+        int j = mix_bagPos + 1 < mix_n ? mix_bagPos + 1 : 0, x = mix_bag[mix_bagPos];
+        mix_bag[mix_bagPos] = mix_bag[j]; mix_bag[j] = x;
+    }
+    int r = mix_bag[mix_bagPos++];
+    pthread_mutex_unlock(&mix_pickLock);
+    return (int)(MIX_ID + (uint32_t)r);
+}
+static uint8_t (*o_QueueUp)(void*, int8_t, int8_t*, int8_t, int32_t*);
+static uint8_t h_QueueUp(void* self, int8_t st, int8_t* cnt, int8_t type, int32_t* set) {
+    if (st != 12 || type != 4) return o_QueueUp(self, st, cnt, type, set);
+    int k = *cnt;
+    int id = MixPick(k > 0 ? set[k - 1] : -1);
+    set[k] = id;
+    ((uint8_t*)set)[0x2C + k] = 7;                    // RADIO_TRACK_TYPE_USER
+    ((uint8_t*)set)[0x33 + k] = (uint8_t)(id & 0x7F);
+    *cnt = (int8_t)(k + 1);
+    return 1;
+}
+static int (*o_ChooseAdvert)(void*, int8_t);
+static int h_ChooseAdvert(void* self, int8_t st) {    // stasiun 12 tidak punya iklan: isi dengan lagu lain
+    return st == 12 ? MixPick((int)g_HwActiveTrack(g_AudioHw)) : o_ChooseAdvert(self, st);
+}
+static uint32_t* g_radioNow;
+static uint8_t (*o_TrackStation)(uint8_t*, int8_t, uint8_t);
+static uint8_t h_TrackStation(uint8_t* self, int8_t st, uint8_t skip) {
+    if (st == 12 && *(int32_t*)(self + 0x320) >= 0) {
+        for (int i = 0; i < 3; i++) {                 // daftar lama (dari save / file yang sudah dihapus): mulai baru
+            int32_t id = *(int32_t*)(self + 0x328 + i * 4);
+            if (id >= 0 && MixIdx((uint32_t)id) < 0) return 0;
+        }
+        self[0x338] = 0xFF;                           // lanjut dari posisi saat ditinggal, berapa lama pun
+        *(uint32_t*)(self + 0x320) = *g_radioNow;
+        mix_resumeT = MixNow();
+        __atomic_store_n(&mix_resume, MixIdx(*(uint32_t*)(self + 0x328)), __ATOMIC_RELEASE);
+    }
+    return o_TrackStation(self, st, skip);
+}
+// Ikon di layar Audio dan nama stasiun
+static uint8_t* (*g_TexGet)(const char*);
+static void (*o_RadioSelC2)(uint8_t*);
+static void h_RadioSelC2(uint8_t* self) {
+    o_RadioSelC2(self);
+    uint8_t* tex = g_TexGet("radio_TPLAYER");
+    if (!tex) tex = *(uint8_t**)(self + 0x28);
+    if (tex) { ++*(int32_t*)(tex + 0x64); *(uint8_t**)(self + 0x80) = tex; }
+}
+static const uint16_t mix_name[] = {'M', 'i', 'x', 't', 'a', 'p', 'e', 0};
+static const uint16_t* (*o_TextGet)(void*, const char*);
+static const uint16_t* h_TextGet(void* self, const char* key) {
+    if (key && key[0] == 'F' && !strcmp(key, "FEA_MP3")) return mix_name;
+    return o_TextGet(self, key);
+}
+
+static int MixCmp(const void* a, const void* b) { return strcasecmp(*(char* const*)a, *(char* const*)b); }
+static void MixScan(const char* dir) {
+    static const char* const ext[] = {".mp3", ".ogg", ".m4a", ".wav", ".flac", ".opus", ".aac"};
+    for (char tmp[400], *p = (snprintf(tmp, sizeof tmp, "%s", dir), tmp + 1);; p++) {
+        if (*p && *p != '/') continue;
+        char c = *p; *p = 0; mkdir(tmp, 0777); *p = c;
+        if (!c) break;
+    }
+    DIR* d = opendir(dir);
+    if (!d) { LOGI("T1 Mixtape: %s tidak bisa dibuka", dir); return; }
+    int before = mix_n;
+    for (struct dirent* e; mix_n < 2000 && (e = readdir(d));) {
+        const char* dot = strrchr(e->d_name, '.');
+        if (!dot || e->d_name[0] == '.') continue;
+        for (size_t k = 0; k < sizeof ext / sizeof *ext; k++) if (!strcasecmp(dot, ext[k])) {
+            char** nf = (char**)realloc(mix_files, sizeof(char*) * (size_t)(mix_n + 1));
+            size_t len = strlen(dir) + strlen(e->d_name) + 2;
+            char* path = (char*)malloc(len);
+            if (nf) mix_files = nf;
+            if (!nf || !path) { free(path); break; }
+            snprintf(path, len, "%s/%s", dir, e->d_name);
+            mix_files[mix_n++] = path;
+            break;
+        }
+    }
+    closedir(d);
+    LOGI("T1 Mixtape: %s berisi %d lagu", dir, mix_n - before);
+}
+static void InstallMixtape(void* h) {
+    char pkg[128] = {0}, dir[400];
+    FILE* f = fopen("/proc/self/cmdline", "r");
+    if (f) { fread(pkg, 1, sizeof pkg - 1, f); fclose(f); }
+    char* c = strchr(pkg, ':');
+    if (c) *c = 0;
+    int user = (int)(getuid() / 100000);
+    snprintf(dir, sizeof dir, "/storage/emulated/%d/Android/data/%s/files/Mixtape", user, pkg);
+    MixScan(dir);
+    snprintf(dir, sizeof dir, "/storage/emulated/%d/Android/media/%s/Mixtape", user, pkg);
+    MixScan(dir);
+    if (!mix_n) { LOGI("T1 Mixtape: belum ada lagu, stasiun Mixtape tidak dipasang"); return; }
+    qsort(mix_files, (size_t)mix_n, sizeof *mix_files, MixCmp);
+    mix_pos = (int32_t*)calloc((size_t)mix_n, sizeof *mix_pos);
+    mix_bag = (int*)malloc(sizeof(int) * (size_t)mix_n);
+    if (!mix_pos || !mix_bag) { g_skip++; return; }
+    for (int i = 0; i < mix_n; i++) mix_bag[i] = i;
+    mix_bagPos = mix_n;     // dikocok saat pertama dipakai
+    srand((unsigned)time(NULL) ^ (unsigned)MixNow());
+    g_StreamDecD2 = (void (*)(void*))Sym(h, "_ZN19CAEStreamingDecoderD2Ev");
+    g_DataStreamC2 = (void (*)(void*, int, char*, int, unsigned, bool))Sym(h, "_ZN13CAEDataStreamC2EiPciib");
+    g_ChPlayingTrack = (uint32_t (*)(void*))Sym(h, "_ZN19CAEStreamingChannel17GetPlayingTrackIDEv");
+    g_HwActiveTrack = (uint32_t (*)(void*))Sym(h, "_ZN16CAEAudioHardware16GetActiveTrackIDEv");
+    g_AudioHw = Sym(h, "AEAudioHardware");
+    g_radioNow = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
+    g_TexGet = (uint8_t* (*)(const char*))Sym(h, "_ZN22TextureDatabaseRuntime10GetTextureEPKc");
+    // new/delete yang dipakai game sendiri (dari GOT), karena game yang menghapus objeknya
+    g_opNew = *(void* (**)(size_t))(g_base + 0x8409C0);
+    g_opNewArr = *(void* (**)(size_t))(g_base + 0x847A90);
+    g_opDel = *(void (**)(void*))(g_base + 0x841580);
+    if (!g_StreamDecD2 || !g_DataStreamC2 || !g_ChPlayingTrack || !g_HwActiveTrack || !g_AudioHw || !g_radioNow || !g_TexGet ||
+        !g_opNew || !g_opNewArr || !g_opDel) { g_skip++; return; }
+    const uint32_t oldS[4] = {0xA9BB67FA, 0xA9015FF8, 0xA90257F6, 0xA9034FF4};
+    const uint32_t oldQ[4] = {0xF81C0FF7, 0xA90157F6, 0xA9024FF4, 0xA9037BFD};
+    const uint32_t oldT[4] = {0xD10183FF, 0xFD000BE8, 0xF9000FF9, 0xA9025FF8};
+    const uint32_t oldA[4] = {0xD10383FF, 0xA9086FFC, 0xA90967FA, 0xA90A5FF8};
+    // Stasiun 12 baru dibuka (patch terakhir) kalau semua hook terpasang.
+    if (HookSlot("T1 Mixtape: file lagu", 0x840358, 0x33990C, (void*)h_GetDataStream, (void**)&o_GetDataStream) &&
+        HookSlot("T1 Mixtape: decoder", 0x843040, 0x338F98, (void*)h_Mp3DecC1, (void**)&o_Mp3DecC1) &&
+        HookHead("T1 Mixtape: thread stream", 0x486CFC, oldS, (void*)h_StreamService, (void**)&o_StreamService) &&
+        HookHead("T1 Mixtape: antrean lagu", 0x47CCC4, oldQ, (void*)h_QueueUp, (void**)&o_QueueUp) &&
+        HookHead("T1 Mixtape: lanjut lagu", 0x47DEFC, oldT, (void*)h_TrackStation, (void**)&o_TrackStation) &&
+        HookHead("T1 Mixtape: tanpa iklan", 0x47F954, oldA, (void*)h_ChooseAdvert, (void**)&o_ChooseAdvert) &&
+        HookSlot("T1 Mixtape: nama stasiun", 0x83DC48, 0x66DB9C, (void*)h_TextGet, (void**)&o_TextGet) &&
+        HookSlot("T1 Mixtape: ikon", 0x83E6C8, 0x36396C, (void*)h_RadioSelC2, (void**)&o_RadioSelC2)) {
+        static const Word w[] = {
+            {0x47C9F8, 0x7100313F, 0x7103F93F},   // CheckForStationRetune: 12 tidak dilompati
+            {0x47F3AC, 0x7100311F, 0x7103F91F},   // DisplayRadioStationName
+            {0x47F0E0, 0x7100315F, 0x7103F95F},   // RetuneRadio: 12 tidak diubah jadi radio mati
+            {0x364628, 0xF1002EFF, 0xF10032FF},   // layar Audio: 12 ikon
+            {0x3646E0, 0x7100303F, 0x7100343F},   // layar Audio: ikon ke-12 bisa disentuh
+        };
+        if (PatchWords("T1 Mixtape: stasiun dibuka", w, 5)) {
+            *(const char**)(g_base + 0x85E0E8) = "FEA_MP3";   // tabel nama di layar Audio
+            LOGI("T1 Mixtape: %d lagu siap", mix_n);
+        }
+    }
+}
+
 
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
@@ -5080,6 +5537,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch14(h);
     // --- Batch 37 (v1.40): tweak opsional dari JPatch
     InstallJPatchBatch15();
+    // --- Batch 38 (v1.41): Mixtape dari JPatch
+    InstallMixtape(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -5089,5 +5548,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 40, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 41, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

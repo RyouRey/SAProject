@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.40
+# FixPatch (mod AML) v1.41
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.40 lengkap: `selesai: 270 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `262 fix terpasang, 1 dilewati` (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.41 lengkap: `selesai: 270 fix terpasang, 0 dilewati`, atau 279 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `262 fix terpasang, 1 dilewati` (271 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -402,3 +402,19 @@ Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
 | P2 | tanpa hambatan udara ekstra (`NoExtraAirResistanceFlag`) | `CCullZones::DoExtraAirResistanceForPlayer` selalu false |
 
 Sudah ada sebelumnya, tidak dipasang dua kali: `DoubleReflectionsRenderSize` (bagian dari R5), `FixPlanesGenerationCoords` (G8), `WESTP` (A2).
+
+## Batch 38 (v1.41, Mixtape dari JPatch)
+
+Stasiun radio berisi lagu sendiri. Taruh file `.mp3 .ogg .m4a .wav .flac .opus .aac` di salah satu folder ini (dibuat otomatis saat game dijalankan), lalu buka ulang game:
+
+- `Android/media/<paket game>/Mixtape` (paling gampang dibuka file manager)
+- `Android/data/<paket game>/files/Mixtape`
+
+Stasiun "Mixtape" muncul di antara Master Sounds/WCTR dan radio mati, juga di layar Audio. Kalau folder kosong, tidak ada yang dipasang.
+
+| | Bagian | Cara |
+|---|---|---|
+| T1 | file & decoder | `GetDataStream` & konstruktor `CAEMP3Decoder` (GOT): ID lagu 0x4D580000+n memakai decoder pengganti dari MediaCodec di thread sendiri, dicampur ke mono 44100 Hz seperti stream radio game |
+| T1 | tanpa tersendat | awal `CAEStreamThread::Service`: lagu ditahan sampai 4 detik pertama selesai didekode |
+| T1 | urutan & lanjut | awal `QueueUpTracksForStation`, `ChooseAdvertIndex`, `TrackRadioStation`: acak tanpa mengulang sebelum semua lagu kebagian, tanpa iklan, dan lanjut dari posisi terakhir |
+| T1 | stasiun dibuka | `CheckForStationRetune`, `RetuneRadio`, `DisplayRadioStationName`, layar Audio (5 kata) tidak lagi melompati stasiun 12; nama & ikon lewat `CText::Get` dan `RadioSelection` |
