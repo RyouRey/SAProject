@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.24"
+#define FIXPATCH_VERSION "1.25"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2325,6 +2325,133 @@ static void InstallJPatchBatch2(void* h) {
     }
 }
 
+// ================================================================ Batch 25: rendering dari JPatch (RusJJ)
+// --- R8 PS2CoronaRotation: sudut putar corona = argumen ke-6 (yang dikali 20), argumen ke-6 dikembalikan.
+void fp_ps2cor_stub(void);
+uintptr_t fp_ps2cor_orig;
+__asm__(
+    ".text\n"
+    ".hidden fp_ps2cor_stub\n"
+    ".globl fp_ps2cor_stub\n"
+    "fp_ps2cor_stub:\n"
+    "  fmov s6, s5\n"
+    "  movz w16, #0xcccd\n"
+    "  movk w16, #0x3d4c, lsl #16\n" // 0.05
+    "  fmov s5, w16\n"
+    "  fmul s5, s6, s5\n"
+    "  adrp x16, fp_ps2cor_orig\n"
+    "  ldr x16, [x16, :lo12:fp_ps2cor_orig]\n"
+    "  br x16\n");
+
+// --- R9 FixWrongCarDetailsColor: warna material bagian mobil dikembalikan setelah dirender
+static void (*o_ObjEntityRender)(void*);
+static uint8_t* g_matColList; // daftar {alamat warna, ?, nilai asli} 0x18 byte, diisi SetEditableMaterialsCB
+static void h_ObjEntityRender(char* obj) {
+    o_ObjEntityRender(obj);
+    if (*(int16_t*)(obj + 0x1AE) == -1) return;
+    if (!(obj[0x1A4] & 0x80)) return;
+    if ((uint8_t)obj[0x1A0] != 3) return;
+    uint8_t* rw = *(uint8_t**)(obj + 0x20);
+    if (!rw || rw[0] != 1) return; // atomic
+    uint8_t* e = g_matColList;
+    while (*(uint64_t**)e) {
+        **(uint64_t**)e = *(uint64_t*)(e + 0x10);
+        e += 0x18;
+    }
+    *(void**)g_matColList = NULL;
+}
+
+// --- R10 FixGreenTextures: tekstur detail bawaan tidak dipasang sebagai detail (hijau)
+static void (*o_SetDetailTex)(void*, uint32_t);
+static char* g_detailTextures; // TextureDatabaseRuntime::detailTextures
+static int* g_rasterExtOffset;
+static int* g_textureDetail;
+static void h_SetDetailTex(void* tex, uint32_t unk) {
+    if (!tex) { o_SetDetailTex(NULL, 0); return; }
+    char* p1 = *(char**)(g_detailTextures + 8);
+    char* p2 = p1 ? *(char**)(p1 + 0x68) : NULL;
+    char* p3 = p2 ? *(char**)p2 : NULL;
+    void* first = p3 ? *(void**)(p3 + *g_rasterExtOffset) : NULL;
+    if (first == tex) { *g_textureDetail = 0; o_SetDetailTex(NULL, 0); return; }
+    o_SetDetailTex(tex, unk);
+    *g_textureDetail = 1;
+}
+
+// --- R11 DirectionalSunLight: arah cahaya matahari mengikuti posisi matahari
+static void (*o_GameProcess)(void);
+static float* g_dirnLightToSun;
+static float* g_vectorToSun;
+static int* g_curStored;
+static void h_GameProcess(void) {
+    o_GameProcess();
+    const float* v = g_vectorToSun + (size_t)*g_curStored * 3;
+    g_dirnLightToSun[0] = v[0];
+    g_dirnLightToSun[1] = v[1];
+    g_dirnLightToSun[2] = fabsf(v[2]);
+}
+
+static void InstallJPatchBatch3(void* h) {
+    {   // R1 FixClassicCJShadow: bayangan CJ real-time tidak dimatikan di setelan bayangan klasik
+        static const Word w[] = {{0x6DCFF0, 0x71000D1F, 0x14000009}};
+        PatchWords("R1 bayangan CJ di setelan klasik", w, 1);
+    }
+    {   // R2 MoveShadowsToTheGround
+        static const Word w[] = {
+            {0x6DFCF8, 0xB0000309, 0x52A79EC9}, {0x6DFD14, 0xBD45492D, 0x1E27012D},
+            {0x6E162C, 0xF00002EE, 0x52A79ECE}, {0x6E1738, 0xBD4549C1, 0x1E2701C1},
+        };
+        PatchWords("R2 bayangan menempel ke tanah", w, 4);
+    }
+    {   // R3 BuffDistForLightCoronas: corona lampu terlihat lebih jauh
+        static const Word w[] = {
+            {0x6C7A68, 0xD0000389, 0xF0000389}, {0x6C7A78, 0xBD419520, 0xBD4C1520}, {0x432DF8, 0xBD4BB108, 0xBD4C1508},
+            {0x6864C0, 0xF000058A, 0x900005AA}, {0x6864E8, 0xBD40B541, 0xBD4C1541}, {0x686434, 0xF000058A, 0x900005AA},
+            {0x68645C, 0xBD40B541, 0xBD4C1541}, {0x695F18, 0xF0000509, 0x1E22100B}, {0x695F3C, 0xBD4F6D29, 0x1E204089},
+            {0x69601C, 0x4EA91D21, 0x1E2B0921}, {0x67ADC0, 0xF00005E8, 0x90000608}, {0x67ADD0, 0xBD409903, 0xBD4C1503},
+            {0x67B0B4, 0xD00005E9, 0xF00005E9}, {0x67B0C8, 0xBD40992B, 0xBD4C152B}, {0x67C1AC, 0xB00005E8, 0xD00005E8},
+            {0x67C1B4, 0xBD409901, 0xBD4C1501},
+        };
+        PatchWords("R3 jarak corona lampu", w, 16);
+    }
+    {   // R4 FixSecondSiren
+        static const Word w[] = {{0x6B41E8, 0x37380068, 0xD503201F}, {0x6B4214, 0x9250F908, 0xD503201F}};
+        PatchWords("R4 sirene kedua", w, 2);
+    }
+    {   // R5 FixReflectionsCenter
+        static const Word w[] = {{0x6E9508, 0x34000268, 0xD503201F}, {0x6E8F60, 0x321703E9, 0x52808009}};
+        PatchWords("R5 pantulan cermin di tengah", w, 2);
+    }
+    {   // R6 FixPedSpecInShaders
+        static const Word w[] = {{0x263810, 0x110602E8, 0x2A1703E8}, {0x264A94, 0x34000516, 0x14000028}};
+        PatchWords("R6 specular ped di shader", w, 2);
+    }
+    {   // R7 FixCoronasStretching
+        static const Word w[] = {{0x6C6120, 0x1E220824, 0x1E204044}};
+        PatchWords("R7 corona tidak melar", w, 1);
+    }
+    PatchBL("R8 putaran corona ala PS2", 0x6C6158, 0x97EDAA0E, (void*)fp_ps2cor_stub, (void**)&fp_ps2cor_orig);
+    g_matColList = (uint8_t*)(g_base + 0xC32718);
+    PatchBL("R9 warna detail bagian mobil", 0x53E17C, 0x97F37A51, (void*)h_ObjEntityRender, (void**)&o_ObjEntityRender);
+    {   // R10
+        g_detailTextures = (char*)Sym(h, "_ZN22TextureDatabaseRuntime14detailTexturesE");
+        g_rasterExtOffset = (int*)Sym(h, "RasterExtOffset");
+        g_textureDetail = (int*)Sym(h, "textureDetail");
+        static const Word w[] = {{0x2418B8, 0xB9000109, 0xD503201F}};
+        if (g_detailTextures && g_rasterExtOffset && g_textureDetail &&
+            HookSlot("R10 tekstur hijau", 0x8482F8, 0x24FF28, (void*)h_SetDetailTex, (void**)&o_SetDetailTex))
+            PatchWords("R10 tekstur hijau: flag detail", w, 1);
+        else g_skip++;
+    }
+    {   // R11
+        g_dirnLightToSun = (float*)Sym(h, "_ZN10CTimeCycle19m_vecDirnLightToSunE");
+        g_vectorToSun = (float*)Sym(h, "_ZN10CTimeCycle13m_VectorToSunE");
+        g_curStored = (int*)Sym(h, "_ZN10CTimeCycle20m_CurrentStoredValueE");
+        if (g_dirnLightToSun && g_vectorToSun && g_curStored)
+            HookSlot("R11 arah cahaya matahari", 0x840198, 0x4D62D4, (void*)h_GameProcess, (void**)&o_GameProcess);
+        else g_skip++;
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -2862,6 +2989,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch(h);
     // --- Batch 24 (v1.24): crash & audio dari JPatch
     InstallJPatchBatch2(h);
+    // --- Batch 25 (v1.25): rendering dari JPatch
+    InstallJPatchBatch3(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -2871,5 +3000,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 24, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 25, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.24
+# FixPatch (mod AML) v1.25
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.24 lengkap: `selesai: 114 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.25 lengkap: `selesai: 126 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -202,6 +202,21 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | C3 | Kebocoran memori tekstur efek (`FixFXLeak`) | tekstur FX dihancurkan saat `FxInfoManager` dibongkar |
 | C4 | Model kolisi sering dibongkar-muat (`CollisionCacheSizeBump`) | cache model kolisi 50 menjadi 128 entri |
 | A1 | Radio/suara mulai dari awal setelah pause (`FixAudioPauseRestart`) | saat pause, sumber suara dijeda langsung (`OALSource::Pause`), tidak di-fade lalu dihentikan |
+
+## Fix batch 25 (v1.25, rendering dari JPatch)
+| Kode | Masalah / fitur | Perbaikan |
+|---|---|---|
+| R1 | CJ tanpa bayangan real-time di setelan bayangan rendah (`FixClassicCJShadow`) | cek tingkat bayangan di `DoShadowThisFrame` dilompati |
+| R2 | Bayangan statis & bayangan objek melayang (`MoveShadowsToTheGround`) | jarak angkat bayangan diganti nilai kecil tetap |
+| R3 | Corona lampu jalan/kendaraan cepat hilang (`BuffDistForLightCoronas`) | jarak corona lampu entitas, lampu lalu lintas, mobil, motor, lampu sorot heli diperbesar |
+| R4 | Sirene kedua kendaraan darurat tidak terdengar (`FixSecondSiren`) | dua cek di `ProcessSirenAndHorn` dibuang |
+| R5 | Pantulan cermin/kaca bergeser dari tengah (`FixReflectionsCenter`) | ukuran buffer pantulan 1024 dan geseran pusat dibuang |
+| R6 | Specular ped salah di shader (`FixPedSpecInShaders`) | indeks sumber shader pixel & vertex diperbaiki |
+| R7 | Corona melar mengikuti rasio layar (`FixCoronasStretching`) | lebar corona tidak dikali rasio layar lagi |
+| R8 | Corona tidak berputar seperti versi PS2 (`PS2CoronaRotation`) | nilai sudut corona dipakai sebagai rotasi sprite |
+| R9 | Warna detail bagian mobil yang lepas salah (`FixWrongCarDetailsColor`) | warna material dikembalikan setelah bagian mobil dirender |
+| R10 | Tekstur hijau (`FixGreenTextures`) | tekstur detail bawaan tidak dipasang sebagai tekstur detail |
+| R11 | Arah cahaya matahari tidak mengikuti posisi matahari (`DirectionalSunLight`) | setelah `CGame::Process`, arah cahaya disalin dari vektor matahari timecyc |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
