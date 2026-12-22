@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.16
+# FixPatch (mod AML) v1.17
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.16 lengkap: `selesai: 68 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.17 lengkap: `selesai: 71 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -134,6 +134,13 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | Kode | Masalah | Perbaikan |
 |---|---|---|
 | A8 | Kalimat suara yang tersimpan di konteks salah atau tidak terhubung, jadi tidak pernah terdengar: ped VBFYST2 (ngobrol, kabur, diselamatkan, kaget), VWMOTR1 saat dirampok, pemilik toko saat ada tembakan & mobil terbakar, CJ membajak mobil pengemudi wanita, FAM3, LAPDM1 saat menangkap, obrolan pacar & pemilik toko, sorakan CJ saat merebut wilayah, ejekan geng ke Triad/Rifa/Da Nang | tabel suara dibetulkan saat dimuat (log menulis jumlah yang dipindah & dihubungkan) |
+
+## Fix batch 18 (v1.17, suara)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| A9 | CJ diam saat menjawab obrolan cuaca di mood selain CD/CF | jawaban cuaca memakai mood CD (kecuali saat mood CF) |
+| A10 | CJ tidak pernah membalas polisi saat dikejar di bintang 1 | CJ menjawab kalimat SOLO polisi (jalan kaki, 3,5 detik kemudian, peluang 0,6) |
+| A11 | Polisi tidak pernah berteriak minta dilindungi / menyuruh menyerah | polisi dianggap punya teman bila lebih dari satu polisi mengejar |
 
 Catatan: "jendela mobil hilang di sudut tertentu" saat draw distance tinggi diatur oleh `alpha_limit` LimitAdjustment.
 

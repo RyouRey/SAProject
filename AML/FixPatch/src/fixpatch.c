@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.16"
+#define FIXPATCH_VERSION "1.17"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -726,6 +726,39 @@ static void FixSpeechTables(void* h) {
     g_ok++;
 }
 
+// ---------------------------------------------------------------- A9: CJ diam saat menjawab obrolan cuaca
+// Jawaban cuaca CJ hanya direkam di mood CD dan CF, dan cadangan mood (GetNextMoodToUse) tidak pernah ke CD, jadi
+// di mood lain CJ diam. Fix (SilentPatch): untuk jawaban cuaca, mood selain CF memakai CD.
+__attribute__((visibility("hidden"))) int fp_cj_mood(int ctx, int mood) {
+    if ((ctx == 67 || ctx == 68) && mood != 3) return 2; // PLY_WEATHER_DISL/LIKE_REPLY: bukan MOOD_CF -> MOOD_CD
+    return mood;
+}
+
+// ---------------------------------------------------------------- A10: CJ tidak pernah membalas polisi di bintang 1
+// Kalimat CJ saat dikejar (CHASED) hanya menjawab kalimat SOLO polisi di tugas membunuh, padahal di bintang 1 polisi
+// menangkap (CTaskComplexArrestPed), yang juga mengucapkan SOLO tanpa dijawab. Fix (SilentPatch): CJ menjawab di sini
+// juga, hanya saat jalan kaki, 3,5 detik kemudian, dengan peluang 0,6.
+__attribute__((visibility("hidden"))) void fp_arrest_solo(uint8_t* task, int said) {
+    uint8_t* target = *(uint8_t**)(task + 0x20);
+    if ((int16_t)said >= 0 && target && !(target[0x585] & 1)) g_Say(target, 44, 3500, 0.6f, 0, 0, 0); // CHASED
+}
+
+// ---------------------------------------------------------------- A11: polisi tidak pernah meminta dilindungi/menyerah
+// CTaskComplexKillPedOnFootArmed mengucapkan COVER_ME dan SURROUNDED hanya untuk ped dalam grup, dan polisi tidak
+// dalam grup. Fix (SilentPatch): polisi dianggap punya teman untuk diteriaki bila lebih dari satu polisi mengejar.
+// Hanya di 4 tempat itu (alamat kembali dicek); hasilnya hanya dites null di sana.
+static void* (*o_GetPedsGroup)(void*);
+static uint8_t* (*g_FindPlayerWanted)(int);
+static void* h_GetPedsGroup(void* ped) {
+    uintptr_t ra = (uintptr_t)__builtin_return_address(0) - g_base;
+    void* r = o_GetPedsGroup(ped);
+    if ((ra == 0x5E62DC || ra == 0x5E70C8 || ra == 0x5E7A98 || ra == 0x5E7B98) && ped && *(int32_t*)((uint8_t*)ped + 0x720) == 6) {
+        uint8_t* w = g_FindPlayerWanted(-1);
+        return (w && w[0x18] > 1) ? (r ? r : ped) : NULL; // m_nCopsInPursuit
+    }
+    return r;
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -783,6 +816,9 @@ uintptr_t fp_ab_say, fp_ab_ret, fp_ab_none, fp_at_isplayer, fp_at_ret7, fp_at_sa
 void fp_ab_stub(void);
 void fp_at_stub(void);
 void fp_kp_stub(void);
+uintptr_t fp_md_back, fp_md_mood, fp_md_x22, fp_md_ret, fp_as_say, fp_as_ret;
+void fp_md_stub(void);
+void fp_as_stub(void);
 
 __asm__(
     ".text\n"
@@ -1515,6 +1551,47 @@ __asm__(
     "  mov w1, w24\n"
     "  adrp x16, fp_kp_ret\n"
     "  ldr x16, [x16, :lo12:fp_kp_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_md_stub\n"
+    ".globl fp_md_stub\n"
+    "fp_md_stub:\n"
+    // CAEPedSpeechAudioEntity::GetSoundAndBankIDs: mood CJ lewat fp_cj_mood(w21 = konteks PLY, mood).
+    "  cmp w21, #0x6f\n"
+    "  b.le 1f\n"
+    "  adrp x16, fp_md_back\n"
+    "  ldr x16, [x16, :lo12:fp_md_back]\n"
+    "  br x16\n"
+    "1:\n"
+    "  adrp x16, fp_md_mood\n"
+    "  ldr x16, [x16, :lo12:fp_md_mood]\n"
+    "  blr x16\n"
+    "  mov w1, w0\n"
+    "  mov w0, w21\n"
+    "  bl fp_cj_mood\n"
+    "  adrp x22, fp_md_x22\n"
+    "  ldr x22, [x22, :lo12:fp_md_x22]\n"
+    "  adrp x16, fp_md_ret\n"
+    "  ldr x16, [x16, :lo12:fp_md_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_as_stub\n"
+    ".globl fp_as_stub\n"
+    "fp_as_stub:\n"
+    // CTaskComplexArrestPed::ControlSubTask: Say(SOLO) lalu fp_arrest_solo(task x19, hasil Say).
+    "  mov w3, wzr\n"
+    "  mov w4, wzr\n"
+    "  mov w5, wzr\n"
+    "  adrp x16, fp_as_say\n"
+    "  ldr x16, [x16, :lo12:fp_as_say]\n"
+    "  blr x16\n"
+    "  mov w1, w0\n"
+    "  mov x0, x19\n"
+    "  bl fp_arrest_solo\n"
+    "  adrp x16, fp_as_ret\n"
+    "  ldr x16, [x16, :lo12:fp_as_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1938,6 +2015,28 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     }
     // --- Batch 17 (suara)
     FixSpeechTables(h); // A8
+    // --- Batch 18 (suara)
+    {   // A9 jawaban cuaca CJ di mood lain
+        fp_md_back = g_base + 0x4762B0;
+        fp_md_mood = (uintptr_t)Sym(h, "_ZN23CAEPedSpeechAudioEntity16GetCurrentCJMoodEv");
+        fp_md_x22 = g_base + 0x850000; // hasil adrp asli di 0x476418
+        fp_md_ret = g_base + 0x47641C;
+        const uint32_t old[4] = {0x7101BEBF, 0x54FFF50C, 0x94000730, 0xD0001ED6};
+        if (fp_md_mood) PatchJump("A9 jawaban cuaca CJ di semua mood", 0x47640C, old, (void*)fp_md_stub);
+        else g_skip++;
+    }
+    {   // A10 CJ membalas polisi di bintang 1
+        fp_as_say = (uintptr_t)g_Say;
+        fp_as_ret = g_base + 0x659CE4;
+        const uint32_t old[4] = {0x2A1F03E3, 0x2A1F03E4, 0x2A1F03E5, 0x97EF300C};
+        if (g_Say) PatchJump("A10 CJ membalas polisi di bintang 1", 0x659CD4, old, (void*)fp_as_stub);
+        else g_skip++;
+    }
+    {   // A11 polisi meminta dilindungi & menyuruh menyerah
+        g_FindPlayerWanted = (uint8_t* (*)(int))Sym(h, "_Z16FindPlayerWantedi");
+        if (g_FindPlayerWanted) HookSlot("A11 kalimat polisi COVER_ME/SURROUNDED", 0x83E288, 0x5AE408, (void*)h_GetPedsGroup, (void**)&o_GetPedsGroup);
+        else g_skip++;
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1947,5 +2046,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 16, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 17, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
