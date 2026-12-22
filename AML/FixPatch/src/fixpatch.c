@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.12"
+#define FIXPATCH_VERSION "1.13"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -521,6 +521,75 @@ __attribute__((visibility("hidden"))) void fp_dead_spine(void* ped, float* pos) 
     *g_ignoreEntity = NULL;
 }
 
+// ---------------------------------------------------------------- G25: mobil yang diperbaiki tidak kembali seperti semula
+// Dipanggil di akhir CAutomobile::Fix (respray, cheat, skrip), menggantikan reset 3 bouncing panel aslinya.
+// Fix (SilentPatch): pintu, bumper, panel & bagian misc kembali ke frame model (bukan hanya rotasinya dinolkan, yang
+// membengkokkan bagian yang di model memang miring, mis. bumper depan Rumpo); kait derek Towtruck/Tractor (bouncing
+// panel 0) tetap ada; roda tengah Rhino disembunyikan lagi.
+static void* (*g_GetFirstObject)(void*);
+__attribute__((visibility("hidden"))) void fp_fix_after(uint8_t* car) {
+    int model = *(int16_t*)(car + 0x32);
+    void** nodes = (void**)(car + 0x800);
+    uint8_t* mi = (uint8_t*)g_modelInfo[model];
+    void* clump = mi ? *(void**)(mi + 0x40) : NULL;
+    for (int i = 8; i < 25; i++) { // CAR_DOOR_RF .. CAR_MISC_E
+        void* mf = (nodes[i] && clump) ? g_GetFrameFromId(clump, i) : NULL;
+        if (!mf) continue;
+        memcpy((uint8_t*)nodes[i] + 0x20, (uint8_t*)mf + 0x20, 0x40);
+        *(uint32_t*)((uint8_t*)nodes[i] + 0x2C) &= ~0x20003u; // RwMatrixUpdate
+        Dirty(nodes[i]);
+    }
+    bool keepHitch = (model == 525 && nodes[21]) || (model == 531 && nodes[17]); // TOWTRUCK misc_b, TRACTOR boot
+    if (!keepHitch) *(int16_t*)(car + 0x8C8) = -1;
+    *(int16_t*)(car + 0x8E8) = -1;
+    *(int16_t*)(car + 0x908) = -1;
+    if (model == 432 && g_GetFirstObject) { // RHINO: roda tengah (WHEEL_RM, WHEEL_LM)
+        for (int k = 0; k < 2; k++) {
+            void* f = nodes[k ? 6 : 3];
+            uint8_t* obj = f ? (uint8_t*)g_GetFirstObject(f) : NULL;
+            if (obj) obj[2] = 0; // rwObjectSetFlags(obj, 0)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- G26: New Game tanpa pemadam, car generator IPL, stunt jump
+// Pickup (termasuk pemadam api), car generator dan stunt jump dari IPL teks hanya dibaca sekali saat game pertama
+// dimuat, tapi New Game dari game yang sedang jalan menghapus semuanya. Fix (SilentPatch): barisnya disimpan saat
+// IPL dibaca, lalu dibaca ulang di New Game (CCranes::InitCranes dari CGame::ReInitGameObjectVariables, cabang
+// bukan-load). Load tetap mengambilnya dari save.
+typedef struct { char* line; int arg; } IplLine;
+static IplLine* g_ipl[3];
+static int g_iplN[3], g_iplCap[3];
+static bool g_iplReloading;
+uintptr_t fp_lp_fn, fp_lc_fn, fp_ls_fn;
+__attribute__((visibility("hidden"))) void fp_ipl_capture(int kind, const char* line, int arg) {
+    if (g_iplReloading || !line) return;
+    if (g_iplN[kind] == g_iplCap[kind]) {
+        int cap = g_iplCap[kind] ? g_iplCap[kind] * 2 : 64;
+        IplLine* n = (IplLine*)realloc(g_ipl[kind], cap * sizeof(IplLine));
+        if (!n) return;
+        g_ipl[kind] = n;
+        g_iplCap[kind] = cap;
+    }
+    char* c = strdup(line);
+    if (!c) return;
+    g_ipl[kind][g_iplN[kind]].line = c;
+    g_ipl[kind][g_iplN[kind]].arg = arg;
+    g_iplN[kind]++;
+}
+static void (*o_InitCranes)(void);
+static void h_InitCranes(void) {
+    if ((uintptr_t)__builtin_return_address(0) == g_base + 0x4D5EA8) { // dari ReInitGameObjectVariables (New Game)
+        g_iplReloading = true;
+        for (int i = 0; i < g_iplN[0]; i++) ((void (*)(const char*))fp_lp_fn)(g_ipl[0][i].line);
+        for (int i = 0; i < g_iplN[1]; i++) ((void (*)(const char*, int))fp_lc_fn)(g_ipl[1][i].line, g_ipl[1][i].arg);
+        for (int i = 0; i < g_iplN[2]; i++) ((void (*)(const char*))fp_ls_fn)(g_ipl[2][i].line);
+        g_iplReloading = false;
+        LOGI("G26: New Game membaca ulang %d pickup, %d car generator, %d stunt jump", g_iplN[0], g_iplN[1], g_iplN[2]);
+    }
+    o_InitCranes();
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -567,6 +636,11 @@ void fp_ds_stub(void);
 uintptr_t fp_hm_onmission, fp_hm_isplayer, fp_hm_skip, fp_hm_ret;
 void fp_cop_stub(void);
 void fp_hm_stub(void);
+uintptr_t fp_fx_ret, fp_lp_ret, fp_lp_x1, fp_lc_ret, fp_ls_ret, fp_ls_x1;
+void fp_fx_stub(void);
+void fp_lp_stub(void);
+void fp_lc_stub(void);
+void fp_ls_stub(void);
 
 __asm__(
     ".text\n"
@@ -1143,6 +1217,85 @@ __asm__(
     "2: ldrb w8, [x20, #0x548]\n"
     "  adrp x16, fp_hm_ret\n"
     "  ldr x16, [x16, :lo12:fp_hm_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_fx_stub\n"
+    ".globl fp_fx_stub\n"
+    "fp_fx_stub:\n"
+    // CAutomobile::Fix (akhir): ganti reset bouncing panel asli dengan fp_fix_after(this).
+    "  mov x0, x19\n"
+    "  bl fp_fix_after\n"
+    "  adrp x16, fp_fx_ret\n"
+    "  ldr x16, [x16, :lo12:fp_fx_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_lp_stub\n"
+    ".globl fp_lp_stub\n"
+    "fp_lp_stub:\n"
+    // CFileLoader::LoadPickup (awal): simpan baris IPL, lalu prolog asli (adrp diganti alamat jadi).
+    "  stp x29, x30, [sp, #-32]!\n"
+    "  mov x29, sp\n"
+    "  stp x0, x1, [sp, #16]\n"
+    "  mov x1, x0\n"
+    "  mov w0, #0\n"
+    "  ldr w2, [sp, #24]\n"
+    "  bl fp_ipl_capture\n"
+    "  ldp x0, x1, [sp, #16]\n"
+    "  ldp x29, x30, [sp], #32\n"
+    "  sub sp, sp, #0x20\n"
+    "  stp x29, x30, [sp, #0x10]\n"
+    "  add x29, sp, #0x10\n"
+    "  adrp x1, fp_lp_x1\n"
+    "  ldr x1, [x1, :lo12:fp_lp_x1]\n"
+    "  adrp x16, fp_lp_ret\n"
+    "  ldr x16, [x16, :lo12:fp_lp_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_lc_stub\n"
+    ".globl fp_lc_stub\n"
+    "fp_lc_stub:\n"
+    // CFileLoader::LoadCarGenerator(const char*, int) (awal): simpan baris IPL & argumennya, lalu prolog asli.
+    "  stp x29, x30, [sp, #-32]!\n"
+    "  mov x29, sp\n"
+    "  stp x0, x1, [sp, #16]\n"
+    "  mov x1, x0\n"
+    "  mov w0, #1\n"
+    "  ldr w2, [sp, #24]\n"
+    "  bl fp_ipl_capture\n"
+    "  ldp x0, x1, [sp, #16]\n"
+    "  ldp x29, x30, [sp], #32\n"
+    "  sub sp, sp, #0x80\n"
+    "  str x19, [sp, #0x60]\n"
+    "  stp x29, x30, [sp, #0x70]\n"
+    "  add x29, sp, #0x70\n"
+    "  adrp x16, fp_lc_ret\n"
+    "  ldr x16, [x16, :lo12:fp_lc_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_ls_stub\n"
+    ".globl fp_ls_stub\n"
+    "fp_ls_stub:\n"
+    // CFileLoader::LoadStuntJump (awal): simpan baris IPL, lalu prolog asli (adrp diganti alamat jadi).
+    "  stp x29, x30, [sp, #-32]!\n"
+    "  mov x29, sp\n"
+    "  stp x0, x1, [sp, #16]\n"
+    "  mov x1, x0\n"
+    "  mov w0, #2\n"
+    "  ldr w2, [sp, #24]\n"
+    "  bl fp_ipl_capture\n"
+    "  ldp x0, x1, [sp, #16]\n"
+    "  ldp x29, x30, [sp], #32\n"
+    "  sub sp, sp, #0xe0\n"
+    "  stp x29, x30, [sp, #0xd0]\n"
+    "  add x29, sp, #0xd0\n"
+    "  adrp x1, fp_ls_x1\n"
+    "  ldr x1, [x1, :lo12:fp_ls_x1]\n"
+    "  adrp x16, fp_ls_ret\n"
+    "  ldr x16, [x16, :lo12:fp_ls_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1495,6 +1648,31 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         const Word w[] = {{0x617E78, 0x7101951F, 0x7100351F}};
         PatchWords("G24 pintu belakang van", w, 1);
     }
+    // --- Batch 14
+    {   // G25 mobil yang diperbaiki kembali seperti semula
+        if (!g_FrameUpdate) g_FrameUpdate = (void* (*)(void*))Sym(h, "_Z20RwFrameUpdateObjectsP7RwFrame");
+        if (!g_GetFrameFromId) g_GetFrameFromId = (void* (*)(void*, int))Sym(h, "_ZN15CClumpModelInfo14GetFrameFromIdEP7RpClumpi");
+        g_GetFirstObject = (void* (*)(void*))Sym(h, "_Z14GetFirstObjectP7RwFrame");
+        fp_fx_ret = g_base + 0x67E038;
+        const uint32_t old[4] = {0x32003FE8, 0x79119268, 0x7911D268, 0x79121268};
+        if (g_modelInfo && g_GetFrameFromId && g_FrameUpdate) PatchJump("G25 mobil yang diperbaiki kembali utuh", 0x67E028, old, (void*)fp_fx_stub);
+        else g_skip++;
+    }
+    {   // G26 New Game: pickup, car generator dan stunt jump IPL
+        fp_lp_fn = g_base + 0x556E14; fp_lc_fn = g_base + 0x556EA8; fp_ls_fn = g_base + 0x556F2C;
+        fp_lp_ret = g_base + 0x556E24; fp_lp_x1 = g_base + 0x757000;
+        fp_lc_ret = g_base + 0x556EB8;
+        fp_ls_ret = g_base + 0x556F3C; fp_ls_x1 = g_base + 0x762000;
+        const uint32_t oldP[4] = {0xD10083FF, 0xA9017BFD, 0x910043FD, 0xB0001001};
+        const uint32_t oldC[4] = {0xD10203FF, 0xF90033F3, 0xA9077BFD, 0x9101C3FD};
+        const uint32_t oldS[4] = {0xD10383FF, 0xA90D7BFD, 0x910343FD, 0x90001061};
+        // semua harus terpasang; kalau salah satu gagal, pembacaan ulang tidak dipasang
+        bool ok = PatchJump("G26 New Game: simpan pickup IPL", 0x556E14, oldP, (void*)fp_lp_stub);
+        ok = PatchJump("G26 New Game: simpan car generator IPL", 0x556EA8, oldC, (void*)fp_lc_stub) && ok;
+        ok = PatchJump("G26 New Game: simpan stunt jump IPL", 0x556F2C, oldS, (void*)fp_ls_stub) && ok;
+        if (ok) HookSlot("G26 New Game: baca ulang IPL", 0x83E938, 0x690878, (void*)h_InitCranes, (void**)&o_InitCranes);
+        else { LOGW("LEWATI G26 baca ulang: penyimpan baris tidak lengkap"); g_skip++; }
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1504,5 +1682,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 12, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 13, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
