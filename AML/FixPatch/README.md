@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.65
+# FixPatch (mod AML) v1.66
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.65 lengkap: `selesai: 447 fix terpasang, 0 dilewati`, atau 456 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `439 fix terpasang, 1 dilewati` (448 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.66 lengkap: `selesai: 449 fix terpasang, 0 dilewati`, atau 458 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `441 fix terpasang, 1 dilewati` (450 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -792,3 +792,19 @@ Dicek dan tidak perlu di Android: `FinishAnimFallOutCB`, `CTaskComplexCarSlowBeD
 Sumber: [gtasa_vita](https://github.com/XirXes/gtasa_vita) (MIT, Andy "TheFloW" Nguyen dkk.) untuk HD1 & RV1, [Framerate Vigilante](https://github.com/GTAmodding/FramerateVigilante) (MIT, Junior_Djjr dkk.) untuk HF51. Kode ditulis ulang.
 
 Isi lain Framerate Vigilante sudah tercakup (HF3, HF4, HF6, HF7, HF8, HF10, HF19, HF24, HF30, G10, G15, H14) atau sudah benar di Android (kecepatan renang & menyelam, sirene memakai ketukan layar). Isi lain gtasa_vita sudah tercakup (X1 bobot vertex, G9 roda pendarat, N3 bidik bebas, H20 cheat, F2, X23, U0, AU1, RM3) atau khusus Vita/gamepad. [opensa-plugin](https://github.com/shadergz/opensa-plugin) hanya kerangka hook, tidak berisi fix.
+
+## Batch 62 (v1.66, fitur yang ada di gamenya tapi tidak pernah dijalankan)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| PF1 | Kabut di atas air: kodenya utuh, tidak pernah digambar | muncul sekitar jam 5-7 pagi di San Fierro dan saat hujan di pedesaan |
+| PF2 | Gumpalan kabut melayang saat San Fierro berkabut: sama | muncul saat cuaca berkabut di San Fierro |
+| PF3 | Awan tebal yang bisa ditembus pesawat: sama | muncul mulai ketinggian 220 m |
+| VB1 | Setelan "Vibration Feedback" tidak berfungsi (pustaka getarnya dibuang dari versi 64-bit) | HP bergetar saat tabrakan, ledakan, tembakan, petir, dan perintah skrip; lama & kuatnya dari gamenya |
+
+- PF1-PF3 hanya jalan kalau Visual Effects di menu Display ada di dua tingkat teratas (syarat yang sama dengan burung).
+- PF1: PC memakai 26 lapis tipis, di sini 7 lapis yang lebih tebal; hasil akhirnya sama (40%) tapi kerja GPU seperempatnya. PF2: 1,5x lebih tebal dari PC karena layar game di Android 16 bit.
+- HF49 (v1.64) baru berguna sekarang: sebelumnya kabut yang diperbaikinya tidak pernah digambar.
+- VB1 dimatikan lewat setelan "Vibration Feedback". Log menulis `VB1 getar HP siap` saat getaran pertama. Butuh izin VIBRATE di APK (aslinya sudah ada).
+
+Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.

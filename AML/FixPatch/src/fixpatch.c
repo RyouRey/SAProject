@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.65"
+#define FIXPATCH_VERSION "1.66"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6439,7 +6439,8 @@ static void FpUpdate(float ts, float full) {
 static void (*o_FpTimer)(void);
 static void (*g_rqFrame)(void); // batch 50
 static void (*g_scFrame)(void); // batch 57
-static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); }
+static void (*g_vbFrame)(void); // getar HP (batch 62)
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_vbFrame) g_vbFrame(); }
 
 // Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
 static bool FpPatchOne(const FpSite* s) {
@@ -7771,6 +7772,205 @@ static void InstallVita(void* h) {
     else { LOGW("LEWATI RV1 Resume"); g_skip++; }
 }
 
+// ================================================================ Batch 62: fitur yang ada di gamenya tapi tidak pernah dijalankan
+// --- PF1-PF3 efek PC yang kodenya utuh di libGTASA tapi tidak dipanggil RenderEffects versi Android: kabut di atas air,
+// gumpalan kabut San Fierro, awan tebal di ketinggian. Tempatnya sama dengan PC: sesudah meriam air.
+static void (*o_WaterCannons)(void);
+static void (*g_pfWaterFog)(void);
+static void (*g_pfFog)(void);
+static void (*g_pfClouds)(void);
+static int* g_pfVisuals;      // setelan Visual Effects: 0-3, sama dengan syarat burung (>= 2)
+static int* g_pfDensity;      // lapisan kabut air
+static uint8_t* g_pfFogCol;   // warna tiap lapisan
+static float* g_pfFoggy;      // CWeather::Foggyness_SF
+static float* g_pfWind;       // langkah awan per frame
+static void** g_pfCloudTex;   // [1] = cloudmasked
+static char* g_pfVc;          // CClouds::ms_vc, teksturnya di 0x1518
+static bool PfTex(void* const* t) { return *t && **(void***)t; } // tekstur ada dan punya raster
+static void h_WaterCannons(void) {
+    o_WaterCannons();
+    if (*g_pfVisuals < 2) return;
+    if (g_pfWaterFog) g_pfWaterFog();
+    if (g_pfFog && *g_pfFoggy > 0 && PfTex(&g_pfCloudTex[1])) {
+        const float was = *g_pfFoggy;
+        *g_pfFoggy = was * 1.5f; // layar 16 bit membulatkan alpha tipisnya jadi hilang
+        g_pfFog();
+        *g_pfFoggy = was;
+    }
+    if (g_pfClouds && PfTex((void* const*)(g_pfVc + 0x1518))) {
+        *g_pfWind = o_FpTimer ? 0.1f * g_fp[V_K].f : 0.1f;
+        g_pfClouds();
+    }
+}
+
+// --- VB1 getar HP. Setelan "Vibration Feedback" ada di menu dan gamenya mengisi lama & kuat getar (tabrakan, ledakan,
+// tembakan, petir, skrip), tapi pustaka getarnya dibuang dari versi 64-bit: tidak ada yang membaca. Di sini dibaca tiap
+// frame lalu dikirim ke Vibrator Android dari thread sendiri, supaya game tidak menunggu.
+static char* g_vbPad;                 // CPad::Pads[0]: ShakeDur (ms, int16) di 0x10E, ShakeFreq (0-255) di 0x112
+static JNIEnv* (*g_vbEnv)(void);
+static JavaVM* g_vbVm;
+static pthread_mutex_t g_vbLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_vbCond = PTHREAD_COND_INITIALIZER;
+static int g_vbMs = -1, g_vbAmp;      // permintaan terakhir: -1 = tidak ada, 0 = berhenti
+static atomic_bool g_vbDead;
+static bool VbBad(JNIEnv* e, const void* p) {
+    if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); return true; }
+    return !p;
+}
+static void* VbThread(void* arg) {
+    (void)arg;
+    JNIEnv* e = NULL;
+    const char* why = "thread";
+    jobject vib = NULL, attr = NULL;
+    jclass fx = NULL;
+    jmethodID mCancel = NULL, mOld = NULL, mNew = NULL, mShot = NULL;
+    bool strength = false;
+    if ((*g_vbVm)->AttachCurrentThread(g_vbVm, &e, NULL) != JNI_OK) { atomic_store(&g_vbDead, true); return NULL; }
+    do {
+        why = "aplikasi";
+        jclass at = (*e)->FindClass(e, "android/app/ActivityThread");
+        if (VbBad(e, at)) break;
+        jmethodID cur = (*e)->GetStaticMethodID(e, at, "currentApplication", "()Landroid/app/Application;");
+        if (VbBad(e, cur)) break;
+        jobject app = (*e)->CallStaticObjectMethod(e, at, cur);
+        if (VbBad(e, app)) break;
+        why = "layanan getar";
+        jclass ctx = (*e)->FindClass(e, "android/content/Context");
+        if (VbBad(e, ctx)) break;
+        jmethodID get = (*e)->GetMethodID(e, ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+        if (VbBad(e, get)) break;
+        jstring name = (*e)->NewStringUTF(e, "vibrator");
+        if (VbBad(e, name)) break;
+        vib = (*e)->CallObjectMethod(e, app, get, name);
+        if (VbBad(e, vib)) break;
+        jclass vc = (*e)->FindClass(e, "android/os/Vibrator");
+        if (VbBad(e, vc)) break;
+        jmethodID has = (*e)->GetMethodID(e, vc, "hasVibrator", "()Z");
+        if (VbBad(e, has)) break;
+        const bool motor = (*e)->CallBooleanMethod(e, vib, has);
+        if (VbBad(e, vib)) break;
+        if (!motor) { why = "HP tanpa motor getar"; break; }
+        mCancel = (*e)->GetMethodID(e, vc, "cancel", "()V");
+        if (VbBad(e, mCancel)) break;
+        mOld = (*e)->GetMethodID(e, vc, "vibrate", "(J)V");
+        if (VbBad(e, mOld)) break;
+        why = NULL;
+        // Android 8+: kuat getar bisa diatur, dan ditandai sebagai getar game
+        fx = (*e)->FindClass(e, "android/os/VibrationEffect");
+        if (VbBad(e, fx)) { fx = NULL; break; }
+        mShot = (*e)->GetStaticMethodID(e, fx, "createOneShot", "(JI)Landroid/os/VibrationEffect;");
+        if (VbBad(e, mShot)) { fx = NULL; break; }
+        mNew = (*e)->GetMethodID(e, vc, "vibrate", "(Landroid/os/VibrationEffect;Landroid/media/AudioAttributes;)V");
+        if (VbBad(e, mNew)) { fx = NULL; break; }
+        jmethodID ctl = (*e)->GetMethodID(e, vc, "hasAmplitudeControl", "()Z");
+        if (!VbBad(e, ctl)) strength = (*e)->CallBooleanMethod(e, vib, ctl);
+        if (VbBad(e, vib)) strength = false;
+        jclass bc = (*e)->FindClass(e, "android/media/AudioAttributes$Builder");
+        if (VbBad(e, bc)) break;
+        jmethodID init = (*e)->GetMethodID(e, bc, "<init>", "()V");
+        if (VbBad(e, init)) break;
+        jmethodID usage = (*e)->GetMethodID(e, bc, "setUsage", "(I)Landroid/media/AudioAttributes$Builder;");
+        if (VbBad(e, usage)) break;
+        jmethodID build = (*e)->GetMethodID(e, bc, "build", "()Landroid/media/AudioAttributes;");
+        if (VbBad(e, build)) break;
+        jobject b = (*e)->NewObject(e, bc, init);
+        if (VbBad(e, b)) break;
+        (*e)->CallObjectMethod(e, b, usage, 14); // USAGE_GAME
+        if (VbBad(e, b)) break;
+        attr = (*e)->CallObjectMethod(e, b, build);
+        if (VbBad(e, attr)) attr = NULL;
+    } while (0);
+    if (why) LOGW("VB1 getar HP tidak bisa dipakai: %s", why);
+    else LOGI("VB1 getar HP siap (%s)", fx ? strength ? "kuat getar bisa diatur" : "kuat getar tetap" : "cara lama");
+    while (!why) {
+        pthread_mutex_lock(&g_vbLock);
+        while (g_vbMs < 0) pthread_cond_wait(&g_vbCond, &g_vbLock);
+        const int ms = g_vbMs, amp = g_vbAmp;
+        g_vbMs = -1;
+        pthread_mutex_unlock(&g_vbLock);
+        if ((*e)->PushLocalFrame(e, 8)) { (*e)->ExceptionClear(e); why = "memori"; break; }
+        if (!ms) (*e)->CallVoidMethod(e, vib, mCancel);
+        else if (fx) {
+            jobject shot = (*e)->CallStaticObjectMethod(e, fx, mShot, (jlong)ms, (jint)(strength ? amp : -1)); // -1 = bawaan
+            if (!(*e)->ExceptionCheck(e) && shot) (*e)->CallVoidMethod(e, vib, mNew, shot, attr);
+        } else (*e)->CallVoidMethod(e, vib, mOld, (jlong)ms);
+        if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); why = "ditolak Android (izin VIBRATE?)"; LOGW("VB1 getar HP berhenti: %s", why); }
+        (*e)->PopLocalFrame(e, NULL);
+    }
+    atomic_store(&g_vbDead, true);
+    (*g_vbVm)->DetachCurrentThread(g_vbVm);
+    return NULL;
+}
+static void VbSend(int ms, int amp) {
+    pthread_mutex_lock(&g_vbLock);
+    g_vbMs = ms; g_vbAmp = amp;
+    pthread_cond_signal(&g_vbCond);
+    pthread_mutex_unlock(&g_vbLock);
+}
+static int64_t VbNow(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+static void VbFrame(void) {
+    static int left;       // sisa getar yang kita tulis sendiri; beda = game meminta yang baru
+    static int64_t end;
+    static bool started;
+    int16_t* dur = (int16_t*)(g_vbPad + 0x10E);
+    uint8_t* freq = (uint8_t*)(g_vbPad + 0x112);
+    if (atomic_load(&g_vbDead)) return;
+    if (*dur == left && !left) return;
+    const int64_t now = VbNow();
+    if (*dur != left) {
+        if (*dur > 0 && *freq) {
+            if (!started) {
+                started = true;
+                JNIEnv* e = g_vbEnv();
+                pthread_t t;
+                if (!e || (*e)->GetJavaVM(e, &g_vbVm) != JNI_OK || pthread_create(&t, NULL, VbThread, NULL)) {
+                    LOGW("VB1 getar HP tidak bisa dimulai");
+                    atomic_store(&g_vbDead, true);
+                    return;
+                }
+                pthread_detach(t);
+            }
+            const int ms = *dur < 20 ? 20 : *dur > 2000 ? 2000 : *dur;
+            VbSend(ms, *freq < 40 ? 40 : *freq);
+            end = now + ms;
+        } else if (now < end) { VbSend(0, 0); end = now; }
+    }
+    left = end > now ? (int)(end - now) : 0;
+    *dur = (int16_t)left;
+    if (!left) *freq = 0;
+}
+
+static void InstallUnused(void* h) {
+    char* set = (char*)Sym(h, "_ZN14MobileSettings8settingsE");
+    g_pfVisuals = set ? (int*)(set + 0x10) : NULL;
+    g_pfWaterFog = (void (*)(void))Sym(h, "_ZN11CWaterLevel14RenderWaterFogEv");
+    g_pfFog = (void (*)(void))Sym(h, "_ZN7CClouds15MovingFogRenderEv");
+    g_pfClouds = (void (*)(void))Sym(h, "_ZN7CClouds22VolumetricCloudsRenderEv");
+    g_pfDensity = (int*)Sym(h, "_ZN11CWaterLevel17m_WaterFogDensityE");
+    g_pfFogCol = (uint8_t*)Sym(h, "_ZN11CWaterLevel13m_WaterFogColE");
+    g_pfFoggy = (float*)Sym(h, "_ZN8CWeather12Foggyness_SFE");
+    g_pfWind = (float*)Sym(h, "_ZN7CClouds32m_fVolumetricCloudWindMoveFactorE");
+    g_pfCloudTex = (void**)Sym(h, "gpCloudTex");
+    g_pfVc = (char*)Sym(h, "_ZN7CClouds5ms_vcE");
+    if (g_pfVisuals && g_pfWaterFog && g_pfFog && g_pfClouds && g_pfDensity && g_pfFogCol && g_pfFoggy && g_pfWind && g_pfCloudTex && g_pfVc) {
+        if (PatchBL("PF1-PF3 kabut air, kabut San Fierro, awan tebal", 0x4D8924, 0x97F528D7, (void*)h_WaterCannons, (void**)&o_WaterCannons)) {
+            // PC: 26 lapis alpha 5. Di sini 7 lapis alpha 18: tebalnya sama (40%), kerja GPU seperempatnya, dan tidak hilang di layar 16 bit
+            *g_pfDensity = 7;
+            g_pfFogCol[3] = 18;
+            *(float*)(g_base + 0xCC69F0) = 255; // pemudar awan: mulai dari "di bawah", supaya tidak berkedip di 2 detik pertama
+        }
+    } else { LOGW("LEWATI PF1-PF3 efek PC"); g_skip++; }
+    char* (*getPad)(int) = (char* (*)(int))Sym(h, "_ZN4CPad6GetPadEi");
+    g_vbPad = getPad ? getPad(0) : NULL;
+    g_vbEnv = (JNIEnv* (*)(void))Sym(h, "_Z24NVThreadGetCurrentJNIEnvv");
+    if (o_FpTimer && g_vbPad && g_vbEnv) { g_vbFrame = VbFrame; g_ok++; LOGI("OK VB1 getar HP"); }
+    else { LOGW("LEWATI VB1 getar HP"); g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -8368,6 +8568,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallSaModernLast(h);
     InstallMta(h);
     InstallVita(h);
+    InstallUnused(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -8377,5 +8578,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 65, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 66, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
