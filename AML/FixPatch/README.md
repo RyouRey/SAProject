@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.19 lengkap: `selesai: 77 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.20 lengkap: `selesai: 82 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -161,6 +161,11 @@ Dicek tapi tidak perlu di Android: pengali cahaya timecyc (sudah benar), simpan 
 | V19 | Bagian mobil yang lepas (pintu, kap) gelap dan hanya terlihat satu sisi | bagian lepas diberi pencahayaan objek dan digambar tanpa culling |
 
 Dicek tapi tidak perlu di Android: crosshair kamera foto geng saat bawa sniper (Android sudah memakai tekstur kamera), ikon senjata hilang di jetpack (khusus driver D3D9 PC).
+
+## Fix batch 21 (v1.20, rendering)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V20 | Semua mobil satu model punya plat nomor sama; motor & kendaraan non-mobil tidak memakai platnya | tiap kendaraan membuat plat sendiri (teks custom skrip atau acak) dan plat itu dipasang di semua material plat model saat dirender, termasuk motor |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

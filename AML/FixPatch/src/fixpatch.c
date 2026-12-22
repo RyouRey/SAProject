@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.19"
+#define FIXPATCH_VERSION "1.20"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1628,6 +1628,18 @@ __asm__(
     "1:\n"
     "  adrp x16, fp_sh_ret\n"
     "  ldr x16, [x16, :lo12:fp_sh_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_pl_stub\n"
+    ".globl fp_pl_stub\n"
+    "fp_pl_stub:\n"
+    // CVehicle::SetModelIndex (TextureCreate inline): fp_plate_create(veh x19, modelinfo x21).
+    "  mov x0, x19\n"
+    "  mov x1, x21\n"
+    "  bl fp_plate_create\n"
+    "  adrp x16, fp_pl_ret\n"
+    "  ldr x16, [x16, :lo12:fp_pl_ret]\n"
     "  br x16\n");
 
 
@@ -1725,6 +1737,72 @@ static void h_EntityRender(void* ent) {
         return;
     }
     o_EntityRender(ent);
+}
+
+
+// V20: tiap kendaraan punya plat nomor sendiri (motor juga), dipasang di semua material "carplate".
+static void* (*g_CreatePlateTex)(char*, uint8_t);
+static void (*g_GeneratePlateText)(char*, int);
+static char* (*g_GetPlateText)(void*);
+static void (*g_SetPlateText)(void*, char*);
+static void* (*g_GeomForAllMats)(void*, void* (*)(void*, void*), void*);
+uintptr_t fp_pl_ret;
+void fp_pl_stub(void);
+__attribute__((visibility("hidden"))) void fp_plate_create(char* veh, char* mi) {
+    char text[9];
+    char* custom = g_GetPlateText(mi);
+    if (custom) { strncpy(text, custom, 8); } else g_GeneratePlateText(text, 8);
+    text[8] = 0;
+    *(void**)(veh + 0x728) = g_CreatePlateTex(text, (uint8_t)mi[0x61]);
+    g_SetPlateText(mi, NULL);
+    mi[0x61] = (char)0xFF; // CARPLATE_DESIGN_DEFAULT
+}
+static struct { void** slot; void* tex; } s_plateSwap[48];
+static int s_plateSwapN;
+struct PlateCtx { void* tex; const char* name; };
+static void* fp_plate_mat(void* mat, void* data) {
+    struct PlateCtx* c = (struct PlateCtx*)data;
+    void** slot = (void**)mat; // RpMaterial::texture
+    char* tex = (char*)*slot;
+    // material plat: nama "carplate", atau nama teks plat model (SetupClump mengganti texture-nya)
+    if (tex && tex != c->tex && s_plateSwapN < 48 &&
+        (strncasecmp(tex + 0x20, "carplate", 9) == 0 || (c->name && strncmp(tex + 0x20, c->name, 32) == 0))) {
+        s_plateSwap[s_plateSwapN].slot = slot;
+        s_plateSwap[s_plateSwapN++].tex = tex;
+        *slot = c->tex;
+    }
+    return mat;
+}
+static void* fp_plate_atomic(void* atomic, void* data) {
+    void* geo = *(void**)((char*)atomic + 0x30);
+    if (geo) g_GeomForAllMats(geo, fp_plate_mat, data);
+    return atomic;
+}
+static void fp_plate_swap(char* veh) {
+    s_plateSwapN = 0;
+    struct PlateCtx c = { *(void**)(veh + 0x728), NULL };
+    void* clump = *(void**)(veh + 0x20);
+    if (!c.tex || !clump) return;
+    char* mi = (char*)g_modelInfo[*(int16_t*)(veh + 0x32)];
+    void** mat = mi ? *(void***)(mi + 0x50) : NULL; // pCustomPlateMaterial
+    if (mat && *mat) c.name = (const char*)*mat + 0x20;
+    g_ClumpForAllAtomics(clump, fp_plate_atomic, &c);
+}
+static void fp_plate_restore(void) {
+    while (s_plateSwapN > 0) { s_plateSwapN--; *s_plateSwap[s_plateSwapN].slot = s_plateSwap[s_plateSwapN].tex; }
+}
+static void h_PlateBefore(void* car, void* mi) { (void)mi; fp_plate_swap((char*)car); }
+static void h_PlateAfter(void* car, void* mi) { (void)car; (void)mi; fp_plate_restore(); }
+static void* o_plB; static void* o_plA;
+static void (*o_SetupRender)(void*);
+static void (*o_ResetAfterRender)(void*);
+static void h_SetupRender(void* veh) {
+    o_SetupRender(veh);
+    if (*(int*)((char*)veh + 0x734) != 0) fp_plate_swap((char*)veh); // mobil lewat h_PlateBefore
+}
+static void h_ResetAfterRender(void* veh) {
+    if (*(int*)((char*)veh + 0x734) != 0) fp_plate_restore();
+    o_ResetAfterRender(veh);
 }
 
 // ---------------------------------------------------------------- pemasangan
@@ -2213,6 +2291,25 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         else g_skip++;
     }
 
+    {   // V20 plat nomor per kendaraan
+        g_CreatePlateTex = (void* (*)(char*, uint8_t))Sym(h, "_ZN18CCustomCarPlateMgr18CreatePlateTextureEPch");
+        g_GeneratePlateText = (void (*)(char*, int))Sym(h, "_ZN18CCustomCarPlateMgr17GeneratePlateTextEPci");
+        g_GetPlateText = (char* (*)(void*))Sym(h, "_ZN17CVehicleModelInfo21GetCustomCarPlateTextEv");
+        g_SetPlateText = (void (*)(void*, char*))Sym(h, "_ZN17CVehicleModelInfo21SetCustomCarPlateTextEPc");
+        g_GeomForAllMats = (void* (*)(void*, void* (*)(void*, void*), void*))Sym(h, "_Z25RpGeometryForAllMaterialsP10RpGeometryPFP10RpMaterialS2_PvES3_");
+        if (!g_ClumpForAllAtomics) g_ClumpForAllAtomics = (void* (*)(void*, void* (*)(void*, void*), void*))Sym(h, "_Z20RpClumpForAllAtomicsP7RpClumpPFP8RpAtomicS2_PvES3_");
+        fp_pl_ret = g_base + 0x6A66AC;
+        const uint32_t old[4] = {0xF903967F, 0xF9402AA8, 0xB4000268, 0xAA1503E0};
+        if (!g_modelInfo) g_modelInfo = (void**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
+        if (g_modelInfo && g_CreatePlateTex && g_GeneratePlateText && g_GetPlateText && g_SetPlateText && g_GeomForAllMats && g_ClumpForAllAtomics &&
+            HookSlot("V20 plat: pasang sebelum render (mobil)", 0x844630, 0x67C5A4, (void*)h_PlateBefore, &o_plB) &&
+            HookSlot("V20 plat: lepas sesudah render (mobil)", 0x844D90, 0x67C5D4, (void*)h_PlateAfter, &o_plA) &&
+            HookSlot("V20 plat: motor & lainnya (SetupRender)", 0x844260, 0x6A5E50, (void*)h_SetupRender, (void**)&o_SetupRender) &&
+            HookSlot("V20 plat: motor & lainnya (ResetAfterRender)", 0x842EF0, 0x6A5F30, (void*)h_ResetAfterRender, (void**)&o_ResetAfterRender))
+            PatchJump("V20 plat nomor tiap kendaraan berbeda", 0x6A6658, old, (void*)fp_pl_stub);
+        else g_skip++;
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -2221,5 +2318,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 19, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 20, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
