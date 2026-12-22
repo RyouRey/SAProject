@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.27
+# FixPatch (mod AML) v1.28
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.27 lengkap: `selesai: 138 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.28 lengkap: `selesai: 148 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -229,6 +229,18 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 |---|---|---|
 | T1 | Bayangan real-time (CJ, ped, kendaraan) tidak jatuh benar di bangunan, tangga, dinding miring (`FixRealTimeShadows`) | `CastShadowEntityXYZ` diganti: segitiga & kotak kolisi entitas di dekat bayangan diproyeksikan lewat kamera bayangan, dipotong di bidang dekat, lalu digambar langsung ke buffer render; cek batas bawah z sektor dibuang |
 | T2 | Bayangan real-time tidak jatuh di objek (`RealTimeShadowsOnObjects`) | setelah daftar bangunan sektor, daftar objek di repeat sector yang sama ikut diproses |
+
+## Fix batch 28 (v1.28, gameplay dari JPatch)
+| Kode | Masalah / fitur | Perbaikan |
+|---|---|---|
+| G1 | Tombol keluar kendaraan tidak bekerja saat CJ sedang menjalankan task tertentu (`FixEnterVehicleTasks`) | setelah tombol keluar ditekan, task aktif dibatalkan bila boleh (kecuali task penting seperti jatuh, mati, masuk/keluar mobil) |
+| G2 | Stealth kill hanya bisa sambil jongkok (`FixUncrouchedStealthKill`) | syarat jongkok dilewati |
+| G3 | CJ bisa mati saat memanjat (`FixClimbDying`) | task memanjat diproses dengan langkah waktu tetap 30 fps |
+| G4 | Jetpack bisa dilepas di udara lalu CJ jatuh (`DisableDropJetPackInAir`) | jetpack hanya dilepas saat CJ berdiri di tanah |
+| G5 | Melayang dengan jetpack harus menahan tombol (`JetpackHovering`) | ketuk dua kali tombol jetpack untuk mengunci/membuka mode melayang |
+| G6 | Peluru terakhir tidak mengeluarkan kilatan moncong (`MuzzleFlashForLastBullet`) | cek sisa amunisi dibuang |
+| G7 | Country rifle tidak bisa membidik seperti senapan lain (`FixCountryRifleAim`) | pengecualian country rifle dibuang |
+| G8 | Kontrol BMX (lompat dengan gas) hilang (`BringBackBMXControls`) | di BMX, tekan gas = sprint/lompat sekali tekan; AI BMX memakai jalur kontrol yang sama |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

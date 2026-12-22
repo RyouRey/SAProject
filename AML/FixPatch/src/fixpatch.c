@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.27"
+#define FIXPATCH_VERSION "1.28"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2758,6 +2758,126 @@ static void InstallJPatchBatch5(void* h) {
     else g_skip++;
 }
 
+// ================================================================ Batch 28: gameplay dari JPatch (RusJJ)
+// --- G1 FixEnterVehicleTasks: tombol keluar kendaraan membatalkan task yang sedang berjalan (bila boleh)
+static bool (*o_ExitJustDown)(void*, bool, void*, bool, void*);
+static void* (*g_FindPlayerPed)(int);
+static void* (*g_GetActiveTask)(void*);
+static bool h_ExitJustDown(void* pad, bool b, void* veh, bool b2, void* pos) {
+    if (!o_ExitJustDown(pad, b, veh, b2, pos)) return false;
+    char* ped = (char*)g_FindPlayerPed(-1);
+    if (!ped) return false;
+    void** task = (void**)g_GetActiveTask(*(char**)(ped + 0x538) + 8);
+    if (!task) return true;
+    int type = ((int (*)(void*))(*(void***)task)[5])(task); // GetTaskType
+    if (type > 0x518) {
+        if (type == 0x5E8 || type == 0x5E9 || type == 0x519) return false;
+    } else if (type >= 700 && type <= 807) {
+        switch (type - 700) {
+        case 0: case 1: case 4: case 5: case 6: case 7: case 12: case 13: case 14: case 15: case 16: case 17: case 18:
+        case 27: case 30: case 107: return false;
+        default: break;
+        }
+    } else if (type == 0x10C) {
+        return true;
+    }
+    if (type >= 800 && type < 835) return false;
+    return ((bool (*)(void*, void*, int, void*))(*(void***)task)[7])(task, ped, 1, NULL); // MakeAbortable(URGENT)
+}
+
+// --- G3 FixClimbDying: memanjat diproses dengan langkah waktu tetap (30 fps)
+static bool (*o_ClimbProcess)(void*, void*);
+static float* g_timeStep;
+static bool h_ClimbProcess(void* task, void* ped) {
+    float old = *g_timeStep;
+    *g_timeStep = 1.6666666f;
+    bool r = o_ClimbProcess(task, ped);
+    *g_timeStep = old;
+    return r;
+}
+
+// --- G4 DisableDropJetPackInAir: jetpack hanya bisa dilepas saat berdiri di tanah
+static void (*o_DropJetPack)(void*, char*);
+static void h_DropJetPack(void* task, char* ped) {
+    if (ped[0x584] & 1) o_DropJetPack(task, ped); // bIsStanding
+}
+
+// --- G5 JetpackHovering: ketuk dua kali tombol jetpack untuk mengunci melayang
+static bool (*g_IsDoubleTapped)(int, bool, int);
+static bool (*g_IsTouched)(int, void*, int);
+static void** g_widgetsJ;
+static bool g_hoverLock;
+static bool fp_JetpackHover(int widget, int unk) {
+    (void)widget; (void)unk;
+    if (g_IsDoubleTapped(30, true, 1)) {
+        char* w = (char*)g_widgetsJ[30];
+        if (w) memset(w + 0x5C, 0, 0x28);
+        g_hoverLock = !g_hoverLock;
+        return g_hoverLock;
+    }
+    return g_IsTouched(30, NULL, 1) != g_hoverLock;
+}
+
+// --- G8 BringBackBMXControls: di BMX, tombol gas menjadi lompat/sprint (ditekan sekali)
+static bool (*o_SprintJustDown)(void*);
+static int16_t (*g_GetAccelerate)(void*);
+static void* (*g_FindPlayerVehicleB)(int, bool);
+static bool g_bmxPrev;
+static bool h_SprintJustDown(void* pad) {
+    char* v = (char*)g_FindPlayerVehicleB(-1, false);
+    if (!v || *(int*)(v + 0x738) != 10) return o_SprintJustDown(pad); // bukan BMX
+    bool cur = g_GetAccelerate(pad) > 0;
+    bool r = cur && !g_bmxPrev;
+    g_bmxPrev = cur;
+    return r;
+}
+
+static void InstallJPatchBatch6(void* h) {
+    g_FindPlayerPed = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    g_GetActiveTask = (void* (*)(void*))Sym(h, "_ZNK12CTaskManager13GetActiveTaskEv");
+    {   // G1
+        static const Word w[] = {{0x4EF23C, 0xB40005D8, 0xD503201F}, {0x4EF274, 0xF9400308, 0x14000020}};
+        if (g_FindPlayerPed && g_GetActiveTask &&
+            PatchBL("G1 keluar kendaraan membatalkan task", 0x4EF414, 0x97F4AC0F, (void*)h_ExitJustDown, (void**)&o_ExitJustDown))
+            PatchWords("G1 keluar kendaraan: cek lama dilewati", w, 2);
+        else g_skip++;
+    }
+    {   // G2 FixUncrouchedStealthKill: stealth kill tanpa harus jongkok
+        static const Word w[] = {{0x65354C, 0xAA1F03F9, 0x14000535}};
+        PatchWords("G2 stealth kill tanpa jongkok", w, 1);
+    }
+    g_timeStep = (float*)Sym(h, "_ZN6CTimer12ms_fTimeStepE");
+    if (g_timeStep) HookSlot("G3 memanjat tidak mati", 0x83A6A0, 0x647E84, (void*)h_ClimbProcess, (void**)&o_ClimbProcess);
+    else g_skip++;
+    HookSlot("G4 jetpack tidak lepas di udara", 0x849738, 0x64BC74, (void*)h_DropJetPack, (void**)&o_DropJetPack);
+    {   // G5
+        g_IsDoubleTapped = (bool (*)(int, bool, int))Sym(h, "_ZN15CTouchInterface14IsDoubleTappedENS_9WidgetIDsEbi");
+        g_IsTouched = (bool (*)(int, void*, int))Sym(h, "_ZN15CTouchInterface9IsTouchedENS_9WidgetIDsEP9CVector2Di");
+        g_widgetsJ = (void**)Sym(h, "_ZN15CTouchInterface10m_pWidgetsE");
+        void* dummy;
+        if (g_IsDoubleTapped && g_IsTouched && g_widgetsJ)
+            PatchBL("G5 jetpack melayang (ketuk dua kali)", 0x4DD104, 0x97F5056F, (void*)fp_JetpackHover, &dummy);
+        else g_skip++;
+    }
+    {   // G6 MuzzleFlashForLastBullet
+        static const Word w[] = {{0x5DFF28, 0x540000A1, 0xD503201F}};
+        PatchWords("G6 kilatan moncong peluru terakhir", w, 1);
+    }
+    {   // G7 FixCountryRifleAim
+        static const Word w[] = {{0x653408, 0x7100879F, 0xD503201F}, {0x65340C, 0x54000060, 0xD503201F}, {0x6539E0, 0x7100879F, 0x7103FF9F}};
+        PatchWords("G7 bidikan country rifle", w, 3);
+    }
+    {   // G8
+        g_GetAccelerate = (int16_t (*)(void*))Sym(h, "_ZN4CPad13GetAccelerateEv");
+        g_FindPlayerVehicleB = (void* (*)(int, bool))Sym(h, "_Z17FindPlayerVehicleib");
+        static const Word w[] = {{0x68B330, 0x34001457, 0x140000A2}};
+        if (g_GetAccelerate && g_FindPlayerVehicleB &&
+            HookSlot("G8 kontrol BMX: lompat", 0x841170, 0x4DF1DC, (void*)h_SprintJustDown, (void**)&o_SprintJustDown))
+            PatchWords("G8 kontrol BMX: AI", w, 1);
+        else g_skip++;
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -3301,6 +3421,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch4(h);
     // --- Batch 27 (v1.27): bayangan real-time dari JPatch
     InstallJPatchBatch5(h);
+    // --- Batch 28 (v1.28): gameplay dari JPatch
+    InstallJPatchBatch6(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -3310,5 +3432,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 27, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 28, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
