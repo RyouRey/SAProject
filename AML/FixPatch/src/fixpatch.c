@@ -28,7 +28,7 @@
 #include <pthread.h>
 #include <time.h>
 
-#define FIXPATCH_VERSION "1.39"
+#define FIXPATCH_VERSION "1.40"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -4500,6 +4500,20 @@ static void InstallJPatchBatch14(void* h) {
     }
 }
 
+// ================================================================ Batch 37: tweak opsional dari JPatch (RusJJ)
+static void InstallJPatchBatch15(void) {
+    {   // P1 Re3_PedSpawnDeoptimize: CGame::Process memanggil CPopulation::Update versi penuh tiap frame (seperti PC/re3),
+        // bukan hanya di sebagian frame. Ped & kendaraan lebih cepat terisi, sedikit lebih berat di CPU.
+        static const Word w[] = {{0x4D6424, 0x54000288, 0xD503201F}};
+        PatchWords("P1 spawn ped tiap frame (Re3_PedSpawnDeoptimize)", w, 1);
+    }
+    {   // P2 NoExtraAirResistanceFlag: CCullZones::DoExtraAirResistanceForPlayer selalu false, zona peta yang
+        // memperlambat kendaraan pemain tidak berlaku lagi.
+        static const Word w[] = {{0x6F4590, 0xD0000AA8, 0x2A1F03E0}, {0x6F4594, 0xF942F508, 0xD65F03C0}};
+        PatchWords("P2 tanpa hambatan udara ekstra (NoExtraAirResistanceFlag)", w, 2);
+    }
+}
+
 
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
@@ -5064,6 +5078,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch13(h);
     // --- Batch 36 (v1.39): audio dari JPatch
     InstallJPatchBatch14(h);
+    // --- Batch 37 (v1.40): tweak opsional dari JPatch
+    InstallJPatchBatch15();
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -5073,5 +5089,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 39, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 40, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

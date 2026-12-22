@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.39
+# FixPatch (mod AML) v1.40
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.39 lengkap: `selesai: 268 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `260 fix terpasang, 1 dilewati` (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.40 lengkap: `selesai: 270 fix terpasang, 0 dilewati`. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `262 fix terpasang, 1 dilewati` (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -393,3 +393,12 @@ Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
 | U0 | MP3 lompat/seek lebih toleran (`FuzzySeek`) | flag mpg123 di `CAEMP3Decoder` 0x20 -> 0x2360 (2 titik) |
 | U1 | gema lingkungan: terowongan, interior, garasi, dll. (`AudioReverb`) | `CAEAudioHardware::Service` & `PlaySound` (GOT): OpenAL EFX EAX reverb, 23 preset diatur dari `GetReverbEnvironmentAndDepth`, tiap suara disambung ke slot efek (kecuali flag 0x200). Kalau OpenAL tidak mendukung, log menulis `U1 gema: ... dimatikan` |
 | U2 | bass radio (`RadioBassEQ`) | `SetBassEnhanceOnOff` dipaksa nyala lagi (2 titik), `SetBassEQ` dicatat, buffer stream mono diolah dua filter peaking (boost 80 Hz & 180 Hz, atau cut 80 Hz) sebelum `OALBuffer` |
+
+## Batch 37 (v1.40, tweak opsional dari JPatch)
+
+| | Tweak | Cara |
+|---|---|---|
+| P1 | ped & kendaraan terisi seperti PC (`Re3_PedSpawnDeoptimize`) | `CPopulation::Update` versi penuh dipanggil tiap frame (NOP 0x4D6424). Sedikit lebih berat di CPU |
+| P2 | tanpa hambatan udara ekstra (`NoExtraAirResistanceFlag`) | `CCullZones::DoExtraAirResistanceForPlayer` selalu false |
+
+Sudah ada sebelumnya, tidak dipasang dua kali: `DoubleReflectionsRenderSize` (bagian dari R5), `FixPlanesGenerationCoords` (G8), `WESTP` (A2).
