@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.17"
+#define FIXPATCH_VERSION "1.18"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -1592,7 +1592,70 @@ __asm__(
     "  bl fp_arrest_solo\n"
     "  adrp x16, fp_as_ret\n"
     "  ldr x16, [x16, :lo12:fp_as_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_hu_stub\n"
+    ".globl fp_hu_stub\n"
+    "fp_hu_stub:\n"
+    // CVehicleModelInfo::SetClump: fp_hunter(mi) lalu ReduceMaterialsInVehicle(mi) seperti asli.
+    "  mov x0, x19\n"
+    "  bl fp_hunter\n"
+    "  mov x0, x19\n"
+    "  adrp x16, fp_hu_reduce\n"
+    "  ldr x16, [x16, :lo12:fp_hu_reduce]\n"
+    "  blr x16\n"
+    "  mov x0, x19\n"
+    "  adrp x16, fp_hu_ret\n"
+    "  ldr x16, [x16, :lo12:fp_hu_ret]\n"
     "  br x16\n");
+
+
+// ---------------------------------------------------------------- batch 19 (rendering)
+// V14: pintu Hunter (door_lf) tidak lagi ditandai bagian kiri, supaya kabin tidak hilang lewat kaca.
+static int (*g_MiAnimFile)(void*);
+static int (*g_AnimBlockIndex)(const char*);
+static void* (*g_ClumpForAllAtomics)(void*, void* (*)(void*, void*), void*);
+static const char* (*g_FrameNodeName)(void*);
+static void (*g_ClearAtomicFlag)(void*, uint16_t);
+uintptr_t fp_hu_reduce, fp_hu_ret;
+void fp_hu_stub(void);
+static void* fp_hu_atomic(void* atomic, void* data) {
+    (void)data;
+    void* frame = *(void**)((char*)atomic + 0x8);
+    const char* name = frame ? g_FrameNodeName(frame) : NULL;
+    if (name && strncmp(name, "door_lf", 7) == 0) g_ClearAtomicFlag(atomic, 4); // VEHICLE_ATOMIC_LEFT
+    return atomic;
+}
+__attribute__((visibility("hidden"))) void fp_hunter(void* mi) {
+    int idx = g_MiAnimFile(mi);
+    if (idx == -1 || idx != g_AnimBlockIndex("rustler")) return;
+    void* clump = *(void**)((char*)mi + 0x40);
+    if (clump) g_ClumpForAllAtomics(clump, fp_hu_atomic, NULL);
+}
+
+// V15: sorot lampu mobil mengembalikan render state seperti semula (jendela tidak hilang dari dalam).
+static int (*g_RsGet)(int, void*);
+static int (*g_RsSet)(int, void*);
+static void (*o_HeadLightBeam)(void*, int, void*, uint8_t);
+static void h_HeadLightBeam(void* veh, int type, void* mat, uint8_t right) {
+    static const int st[] = {6, 7, 8, 10, 11, 12, 20, 29, 30};
+    void* v[9]; int ok[9];
+    for (int i = 0; i < 9; i++) { v[i] = 0; ok[i] = g_RsGet(st[i], &v[i]); }
+    o_HeadLightBeam(veh, type, mat, right);
+    for (int i = 0; i < 9; i++) if (ok[i]) g_RsSet(st[i], v[i]);
+}
+
+// V16: panah checkpoint balapan langsung memakai warnanya (geometri diberi flag modulate).
+static uint32_t* g_userMarkerColor;
+static void* fp_marker_cb(void* atomic, void* data) {
+    (void)data;
+    char* geo = *(char**)((char*)atomic + 0x30);
+    *(uint32_t*)(geo + 0x10) |= 0x40; // rpGEOMETRYMODULATEMATERIALCOLOR
+    char* mat = **(char***)(geo + 0x28);
+    *(uint32_t*)(mat + 0x8) = *g_userMarkerColor;
+    return NULL;
+}
 
 // ---------------------------------------------------------------- pemasangan
 static void* Sym(void* h, const char* s) {
@@ -2038,6 +2101,32 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         else g_skip++;
     }
 
+    // --- Batch 19 (rendering)
+    {   // V14 kabin Hunter
+        g_MiAnimFile = (int (*)(void*))(g_base + 0x460B74); // CVehicleModelInfo::GetAnimFileIndex
+        g_AnimBlockIndex = (int (*)(const char*))Sym(h, "_ZN12CAnimManager22GetAnimationBlockIndexEPKc");
+        g_ClumpForAllAtomics = (void* (*)(void*, void* (*)(void*, void*), void*))Sym(h, "_Z20RpClumpForAllAtomicsP7RpClumpPFP8RpAtomicS2_PvES3_");
+        g_FrameNodeName = (const char* (*)(void*))Sym(h, "_Z16GetFrameNodeNameP7RwFrame");
+        g_ClearAtomicFlag = (void (*)(void*, uint16_t))Sym(h, "_ZN18CVisibilityPlugins15ClearAtomicFlagEP8RpAtomict");
+        fp_hu_reduce = g_base + 0x45E994; // ReduceMaterialsInVehicle
+        fp_hu_ret = g_base + 0x45E230;    // mov x0, x19; bl FindEditableMaterialList
+        const uint32_t old[4] = {0xAA1303E0, 0x940001DA, 0xAA1303E0, 0x9400022E};
+        if (g_AnimBlockIndex && g_ClumpForAllAtomics && g_FrameNodeName && g_ClearAtomicFlag)
+            PatchJump("V14 kabin Hunter tidak hilang lewat kaca pintu", 0x45E228, old, (void*)fp_hu_stub);
+        else g_skip++;
+    }
+    {   // V15 sorot lampu mengembalikan render state
+        g_RsGet = (int (*)(int, void*))Sym(h, "_Z16RwRenderStateGet13RwRenderStatePv");
+        g_RsSet = (int (*)(int, void*))Sym(h, "_Z16RwRenderStateSet13RwRenderStatePv");
+        if (g_RsGet && g_RsSet) HookSlot("V15 jendela mobil tidak hilang saat lampu menyala", 0x840C90, 0x6B4744, (void*)h_HeadLightBeam, (void**)&o_HeadLightBeam);
+        else g_skip++;
+    }
+    {   // V16 warna panah checkpoint
+        g_userMarkerColor = *(uint32_t**)(g_base + 0x84A710); // GOT: C3dMarkers::m_user3dMarkerColor
+        const uint32_t old[4] = {0xF9401808, 0xF0000B29, 0xAA1F03E0, 0xF9401508};
+        PatchJump("V16 warna panah checkpoint balapan", 0x6E3A58, old, (void*)fp_marker_cb);
+    }
+
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
 
@@ -2046,5 +2135,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 17, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 18, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

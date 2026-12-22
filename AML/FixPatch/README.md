@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.17 lengkap: `selesai: 71 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.18 lengkap: `selesai: 74 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -143,6 +143,15 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | A11 | Polisi tidak pernah berteriak minta dilindungi / menyuruh menyerah | polisi dianggap punya teman bila lebih dari satu polisi mengejar |
 
 Catatan: "jendela mobil hilang di sudut tertentu" saat draw distance tinggi diatur oleh `alpha_limit` LimitAdjustment.
+
+## Fix batch 19 (v1.18, rendering)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V14 | Interior kabin Hunter hilang bila dilihat lewat kaca pintunya | atomic `door_lf` kendaraan beranimasi Rustler tidak lagi ditandai bagian kiri |
+| V15 | Jendela mobil hilang dilihat dari dalam saat lampu depan menyala | sorot lampu mengembalikan render state (cull, blend, z, alpha test) seperti semula |
+| V16 | Panah checkpoint balapan salah warna sebelum marker pintu masuk muncul | geometri panah diberi flag modulate warna material |
+
+Dicek tapi tidak perlu di Android: pengali cahaya timecyc (sudah benar), simpan specular lampu mobil (Android sudah menyimpan ambient+specular), refleksi lampu di jalan basah (rumus kedalaman sprite Android berbeda, tidak membagi dengan nol).
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
