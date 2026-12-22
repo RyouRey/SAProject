@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.32"
+#define FIXPATCH_VERSION "1.33"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -3682,6 +3682,163 @@ static void InstallJPatchBatch10(void* h) {
         else g_skip++; }
 }
 
+// ================================================================ Batch 33: fitur lanjutan dari JPatch (RusJJ)
+// --- Y1 NoRadioCuts: lagu radio tidak dipotong (semua track dianggap tidak dihapus, seleksi acak lengkap)
+static bool fp_IsRemovedTrack(int t) { (void)t; return false; }
+// --- Y2 CarColsDat_FixWrongValue: baris carcols.dat dengan angka desimal tetap terbaca
+static int (*o_CarColsScanf)(const char*, const char*, ...);
+static int fp_CarColsScanf(const char* s, const char* fmt, int* a, int* b, int* c) {
+    int r = o_CarColsScanf(s, fmt, a, b, c);
+    if (r == 3) return 3;
+    return o_CarColsScanf(s, "%d.%d %d", a, b, c);
+}
+// --- Y3 SmallerGrenadeCollision: granat, gas air mata, molotov, satchel memakai kolisi bola kecil
+static uint8_t g_grenadeCol[0x40] __attribute__((aligned(16)));
+static void (*o_TempColInit)(void);
+static int (*o_LoadWeaponObject)(const char*);
+static void (*g_ColAllocate)(void*, int, int, int, int, int, bool);
+static void (*g_ColSphereSet)(void*, float, const float*, uint8_t, uint8_t, uint8_t);
+static void (*g_SetColModel)(void*, void*, bool);
+static void h_TempColInit(void) {
+    o_TempColInit();
+    float* f = (float*)g_grenadeCol;
+    const float v[10] = {-0.18f, -0.18f, -0.18f, 0.18f, 0.18f, 0.18f, 0.0f, 0.0f, 0.0f, 0.18f};
+    memcpy(f, v, sizeof v);              // kotak min/max, pusat & jari-jari bola batas
+    g_grenadeCol[0x28] = 0;
+    g_grenadeCol[0x29] &= 0xF8;
+    *(void**)(g_grenadeCol + 0x30) = NULL;
+    g_ColAllocate(g_grenadeCol, 1, 0, 0, 0, 0, false);
+    char* cd = *(char**)(g_grenadeCol + 0x30);
+    if (cd) g_ColSphereSet(*(void**)(cd + 8), f[9] * 0.75f, f + 6, 56, 0, 255);
+}
+static int h_LoadWeaponObject(const char* line) {
+    int id = o_LoadWeaponObject(line);
+    if ((id == 342 || id == 343 || id == 344 || id == 363) && *(void**)(g_grenadeCol + 0x30) && g_rtModelInfo[id])
+        g_SetColModel(g_rtModelInfo[id], g_grenadeCol, false);
+    return id;
+}
+// --- Y4 FixBlinkingDarkBushes: semak tidak berkedip gelap (warna cahaya & alpha shader diset)
+static void (*o_ShaderSelect)(void**, bool);
+static float* g_dirLightDay;
+static void h_ShaderSelect(void** sh, bool b) {
+    o_ShaderSelect(sh, b);
+    void** prog = (void**)sh[0];
+    if (!prog || (~*(uint32_t*)((char*)sh + 0xC) & 0x202)) return;
+    float v[4] = {1.0f, 1.0f, 1.0f, g_GetMatParam(0x1200)[3]};
+    void (*setU)(void*, int, const void*, int) = (void (*)(void*, int, const void*, int))(*(void***)prog)[2];
+    setU(prog, 0, g_dirLightDay, 3);
+    setU(prog, 9, v, 4);
+}
+// --- Y5 FixPoolBallCollision: bola biliar tidak saling menempel
+static int (*o_ObjEntityCollision)(char*, char*, char*);
+static uintptr_t g_poolCaller;
+static int h_ObjEntityCollision(char* a, char* b, char* cp) {
+    uintptr_t ra = (uintptr_t)__builtin_return_address(0) & ~(uintptr_t)1;
+    int r = o_ObjEntityCollision(a, b, cp);
+    if (r != 1) return r;
+    if ((*(uint32_t*)(a + 0x64) & 0x82) != 0x80 || ((uint8_t)b[0x5A] & 7) != 4 || ra != g_poolCaller ||
+        (*(uint32_t*)(b + 0x64) & 0x82) != 0x80) return 1;
+    const float* va = (const float*)(a + 0x68);
+    const float* vb = (const float*)(b + 0x68);
+    const float* n = (const float*)(cp + 0x10);
+    if (va[0] * n[0] + va[1] * n[1] + va[2] * n[2] < 0.0f) return 1;
+    if ((va[0] - vb[0]) * n[0] + (va[1] - vb[1]) * n[1] + (va[2] - vb[2]) * n[2] < 0.0f) return 1;
+    return 0;
+}
+// --- Y6 FourDragonsBravuraCoordFix: Bravura misi Four Dragons muncul di tempat yang benar
+static void* (*o_CreateCarForScript)(int, float, float, float, bool);
+static int (*g_GetVehicleRef)(void*);
+static int g_bravuraRef;
+static bool g_bravuraHeading;
+static void* h_CreateCarForScript(int mi, float x, float y, float z, bool b) {
+    if (mi == 401 && (int)x == 2014 && (int)y == 1035) {
+        void* v = o_CreateCarForScript(401, FB(0x44FF0000), FB(0x447D63D7), FB(0x411D1FF3), b);
+        if (v) g_bravuraRef = g_GetVehicleRef(v);
+        return v;
+    }
+    return o_CreateCarForScript(mi, x, y, z, b);
+}
+static int (*o_Cmd300)(void*, int);
+static int h_Cmd300(void* s, int cmd) {
+    g_bravuraHeading = cmd == 0x175 && g_bravuraRef; // SET_CAR_HEADING
+    int r = o_Cmd300(s, cmd);
+    g_bravuraHeading = false;
+    return r;
+}
+static void (*o_CollectParamsDr)(void*, int16_t);
+static void h_CollectParamsDr(void* s, int16_t n) {
+    o_CollectParamsDr(s, n);
+    if (g_bravuraHeading && g_scriptParams[0] == g_bravuraRef) {
+        ((float*)g_scriptParams)[1] = 180.0f;
+        g_bravuraRef = 0;
+    }
+}
+// --- Y7 FixRedMarkerUnplaceable: penanda merah bisa dipasang di peta (tidak tertutup area tombol)
+static void (*o_PlaceRedMarker)(bool);
+static void (*g_PointerCoords)(int, int*, int*, float*);
+static int* g_lastDevice;
+static char* g_rsGlobal;
+static void h_PlaceRedMarker(bool place) {
+    if (place) {
+        int x = 0, y = 0;
+        g_PointerCoords(*g_lastDevice, &x, &y, NULL);
+        float w = (float)*(int*)(g_rsGlobal + 0x8), hgt = (float)*(int*)(g_rsGlobal + 0xC);
+        if (hgt * 0.88f < (float)y && w + hgt * -0.87f < (float)x) return; // ketukan di pojok tombol
+    }
+    o_PlaceRedMarker(place);
+}
+
+static void InstallJPatchBatch11(void* h) {
+    {   // Y1
+        static const Word w[] = {
+            {0x47CEF4, 0x511C452A, 0x14000033}, {0x47F688, 0x7100159F, 0x1400002C}, {0x47F850, 0x7100157F, 0x1400003B},
+            {0x47FBEC, 0x7100153F, 0x1400002C}, {0x4805F8, 0x7100155F, 0x14000030}, {0x4807A4, 0x511C4510, 0x14000034},
+        };
+        const uint32_t old[4] = {0x51049808, 0x51080409, 0x71001D1F, 0x51083C0A};
+        if (PatchJump("Y1 radio tidak dipotong: track", 0x47B0EC, old, (void*)fp_IsRemovedTrack))
+            PatchWords("Y1 radio tidak dipotong", w, 6);
+    }
+    PatchBL("Y2 carcols.dat angka desimal", 0x557F5C, 0x97F3131D, (void*)fp_CarColsScanf, (void**)&o_CarColsScanf);
+    {   // Y3
+        g_ColAllocate = (void (*)(void*, int, int, int, int, int, bool))Sym(h, "_ZN9CColModel12AllocateDataEiiiiib");
+        g_ColSphereSet = (void (*)(void*, float, const float*, uint8_t, uint8_t, uint8_t))Sym(h, "_ZN10CColSphere3SetEfRK7CVectorhhh");
+        g_SetColModel = (void (*)(void*, void*, bool))Sym(h, "_ZN14CBaseModelInfo11SetColModelEP9CColModelb");
+        const uint32_t oldA[4] = {0xD10283FF, 0x6D022BEB, 0x6D0323E9, 0xF90023FB};
+        const uint32_t oldB[4] = {0xD10203FF, 0xA9064FF4, 0xA9077BFD, 0x9101C3FD};
+        if (g_ColAllocate && g_ColSphereSet && g_SetColModel && g_rtModelInfo &&
+            HookHead("Y3 kolisi granat kecil: model", 0x55C464, oldA, (void*)h_TempColInit, (void**)&o_TempColInit))
+            HookHead("Y3 kolisi granat kecil", 0x554B80, oldB, (void*)h_LoadWeaponObject, (void**)&o_LoadWeaponObject);
+        else g_skip++;
+    }
+    {   // Y4
+        g_dirLightDay = (float*)Sym(h, "DirectionalLightColourFromDay");
+        const uint32_t old[4] = {0xD10143FF, 0xF9000BF7, 0xA90257F6, 0xA9034FF4};
+        if (g_dirLightDay && g_GetMatParam) HookHead("Y4 semak tidak berkedip gelap", 0x253578, old, (void*)h_ShaderSelect, (void**)&o_ShaderSelect);
+        else g_skip++;
+    }
+    g_poolCaller = g_base + 0x4E3360;
+    HookSlot("Y5 bola biliar tidak menempel", 0x830468, 0x4E9A48, (void*)h_ObjEntityCollision, (void**)&o_ObjEntityCollision);
+    {   // Y6
+        g_GetVehicleRef = (int (*)(void*))Sym(h, "_ZN6CPools13GetVehicleRefEP8CVehicle");
+        const uint32_t old[4] = {0xD10243FF, 0xFD0023EA, 0x6D0523E9, 0xA90657F6};
+        if (g_GetVehicleRef && g_scriptParams &&
+            HookSlot("Y6 Bravura Four Dragons: posisi", 0x83ECE8, 0x3AFA70, (void*)h_CreateCarForScript, (void**)&o_CreateCarForScript) &&
+            HookSlot("Y6 Bravura Four Dragons: parameter", 0x843250, 0x3F1FCC, (void*)h_CollectParamsDr, (void**)&o_CollectParamsDr))
+            HookHead("Y6 Bravura Four Dragons: arah", 0x40D7C0, old, (void*)h_Cmd300, (void**)&o_Cmd300);
+        else g_skip++;
+    }
+    {   // Y7
+        g_PointerCoords = (void (*)(int, int*, int*, float*))Sym(h, "_Z25LIB_PointerGetCoordinatesiPiS_Pf");
+        g_lastDevice = (int*)Sym(h, "lastDevice");
+        g_rsGlobal = (char*)Sym(h, "RsGlobal");
+        static const Word w[] = {{0x368D20, 0xB0001E89, 0xF0001E49}, {0x368D24, 0xBD414920, 0xBD48C920}, {0x368D54, 0x1E201863, 0x1E2D1863}};
+        if (g_PointerCoords && g_lastDevice && g_rsGlobal &&
+            PatchBL("Y7 penanda merah di peta", 0x369814, 0x97FFFC23, (void*)h_PlaceRedMarker, (void**)&o_PlaceRedMarker))
+            PatchWords("Y7 penanda merah di peta: batas", w, 3);
+        else g_skip++;
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -4236,6 +4393,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBmx(h);
     // --- Batch 32 (v1.32): fitur dengan hook dari JPatch
     InstallJPatchBatch10(h);
+    // --- Batch 33 (v1.33): fitur lanjutan dari JPatch
+    InstallJPatchBatch11(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -4245,5 +4404,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 32, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 33, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

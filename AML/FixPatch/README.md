@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.32
+# FixPatch (mod AML) v1.33
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.32 lengkap: `selesai: 227 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.33 lengkap: `selesai: 239 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -328,6 +328,20 @@ Tidak dipasang dari kelompok ini: fitur High FPS (tidak berpengaruh di 30 fps), 
 | H21 | ketuk dua kali tombol kamera di kendaraan = kamera sinematik (`CinematicCameraOnDoubleTap`) |
 
 Tidak dipasang: `FixWaterPhysics`, `FixPhysicalPushForce`, `FixCruisingVehiclesSpeed` (hanya berpengaruh di atas 30 fps), `DontKillPedsOnCarJacking` (titik patchnya sudah dipakai fix FixPatch lain).
+
+## Fix batch 33 (v1.33, fitur lanjutan dari JPatch)
+| Kode | Perubahan |
+|---|---|
+| Y1 | lagu radio tidak dipotong; pemilihan lagu, ident, iklan, talk show, obrolan DJ memakai semua pilihan (`NoRadioCuts`) |
+| Y2 | baris `carcols.dat` yang memakai angka desimal tetap terbaca (`CarColsDat_FixWrongValue`) |
+| Y3 | granat, gas air mata, molotov, satchel memakai kolisi bola kecil, tidak tersangkut (`SmallerGrenadeCollision`) |
+| Y4 | semak/tumbuhan tidak berkedip gelap (`FixBlinkingDarkBushes`) |
+| Y5 | bola biliar tidak saling menempel (`FixPoolBallCollision`) |
+| Y6 | Bravura di misi Four Dragons muncul di posisi & arah yang benar (`FourDragonsBravuraCoordFix`) |
+| Y7 | penanda merah bisa dipasang di peta, ketukan di area tombol tidak memasang penanda (`FixRedMarkerUnplaceable`) |
+
+Catatan Y6: JPatch menulis arah ke parameter skrip ketiga, padahal `SET_CAR_HEADING` hanya punya dua; di FixPatch arah ditulis ke parameter kedua (arah kendaraan).
+Belum dipasang: `FixBurglaryHouseMarkers` (mengubah data pintu interior, perlu analisis lebih lanjut).
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:
