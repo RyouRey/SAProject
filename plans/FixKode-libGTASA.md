@@ -77,14 +77,14 @@ Fix berbentuk kode dari mod Android harus di-port ulang, tidak bisa dipakai lang
 
 Format: `kategori | bug | sumber fix | fungsi di decomp | ada di mobile? | status`
 
-| Sumber | Status (FixPatch v1.63) |
+| Sumber | Status (FixPatch v1.64) |
 |---|---|
 | JPatch | selesai, kecuali yang sengaja dilewati (mouse/gamepad, memori streaming, NEON, khusus perangkat) |
 | SilentPatch & sa_modern | crash, gameplay, kendaraan, visual, audio, frame-rate, dan skrip misi sudah digarap |
 | sa_modern, dicek v1.62 | setang Quadbike difix (QB1). Tidak ada di Android: wilayah geng di luar peta, macet di layar hitam, panah awal minigame, kotak bantuan saat Mission Passed, jangkauan `rand()`, jumlah tag geng di simpanan |
 | sa_modern, sisa enam bug (v1.63) | selesai di batch 59: tangga Firela, Good Citizen Bonus, senjata cheat, cat mobil di garasi, satuan kaki, fase bulan |
 | Framerate Vigilante | belum dibuka, kemungkinan besar sudah tercakup batch 48, 49, 57 |
-| gtasa_crashfix, MTA:SA | belum dibuka |
+| gtasa_crashfix, MTA:SA | selesai di batch 60 (v1.64). gtasa_crashfix hanya salinan lama dari berkas crash MTA |
 | gtasa_vita, opensa-plugin | belum dibuka |
 | gta-reversed, TCRF, GTA Wiki | rujukan, bukan daftar fix |
 
@@ -99,7 +99,7 @@ Urutan yang disarankan: **crash → frame-rate → gameplay/AI → sisanya**. Cr
 
 credit: RusJJ (JPatch — batch 23 FixPatch v1.22 memakai titik patch dan mekanisme yang sama dengan JPatch, dibaca dari log AMLSpy dan disassembly libJPatch64.so; kode ditulis ulang, tidak disalin. JPatch berlisensi proprietary freeware; dipakai untuk keperluan pribadi dengan izin. Unduh JPatch hanya dari tautan resminya)
 
-Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML), The Barlow Project Authors (font Barlow Condensed untuk huruf rambu jalan, SIL OFL 1.1)
+Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), tim MTA:SA (mtasa-blue, GPLv3), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML), The Barlow Project Authors (font Barlow Condensed untuk huruf rambu jalan, SIL OFL 1.1)
 
 source:
 SilentPatch (https://github.com/CookiePLMonster/SilentPatch),

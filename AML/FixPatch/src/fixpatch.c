@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.63"
+#define FIXPATCH_VERSION "1.64"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -7547,6 +7547,172 @@ static void InstallSaModernLast(void* h) {
     }
 }
 
+// ================================================================ Batch 60: MTA:SA (mtasa-blue, GPLv3) dan gtasa_crashfix
+// Bug & cara mencegahnya dari catatan MTA, kodenya ditulis ulang untuk 2.10. Penjaga crash hanya mencatat sekali per jenis.
+static void CrashSaid(int id, const char* what) {
+    static uint32_t said;
+    if (said & (1u << id)) return;
+    said |= 1u << id;
+    LOGW("CG%d crash dicegah: %s", id, what);
+}
+static void* (*g_cgPlayer)(int);
+
+// --- CG1/CG2 ped ditarik keluar / mati di mobil yang sudah tidak ada: tugasnya selesai saja.
+typedef void* (*Task_t)(char*, char*);
+static Task_t o_DragOut, o_DieInCar;
+static void* h_DragOut(char* task, char* ped) {
+    if (*(void**)(ped + 0x708)) return o_DragOut(task, ped);
+    CrashSaid(1, "ped ditarik keluar dari mobil yang sudah hilang");
+    return NULL;
+}
+static void* h_DieInCar(char* task, char* ped) {
+    if (*(void**)(ped + 0x708)) return o_DieInCar(task, ped);
+    CrashSaid(2, "ped mati di mobil yang sudah hilang");
+    return NULL;
+}
+// --- CG3 CJ bertanda "di mobil" tanpa mobil: CPlaceName::Process membaca posisi mobilnya.
+static void (*o_PlaceName)(void*);
+static void h_PlaceName(void* self) {
+    char* ped = (char*)g_cgPlayer(-1);
+    if (!ped) return;
+    if ((ped[0x585] & 1) && !*(void**)(ped + 0x708)) { ped[0x585] &= ~1; CrashSaid(3, "CJ bertanda di mobil tanpa mobil"); }
+    o_PlaceName(self);
+}
+// --- CG4 pintu garasi yang tidak punya benda asal (dibuat skrip/mod).
+static void (*o_GarageDoor)(char*);
+static void h_GarageDoor(char* obj) {
+    if (*(void**)(obj + 0x1E8)) o_GarageDoor(obj);
+    else CrashSaid(4, "pintu garasi tanpa benda asal");
+}
+// --- CG5 model kendaraan (mod) tanpa simpul roda.
+static void (*o_WheelPosn)(char*, int, float*, bool);
+static void* (*g_cgFrame)(void*, int);
+static void h_WheelPosn(char* mi, int num, float* pos, bool skip) {
+    void* clump = *(void**)(mi + 0x40);
+    if (clump && g_cgFrame(clump, ((const int*)(g_base + 0x745FDC))[num])) { o_WheelPosn(mi, num, pos, skip); return; }
+    pos[0] = pos[1] = pos[2] = 0;
+    CrashSaid(5, "model kendaraan tanpa simpul roda (wheel_xx_dummy)");
+}
+// --- CG6 suara langkah untuk ped yang belum punya animasi.
+static void (*o_FootSteps)(char*);
+static void* (*g_cgFirstAnim)(void*);
+static void h_FootSteps(char* ped) {
+    void* clump = *(void**)(ped + 0x20);
+    if (clump && g_cgFirstAnim(clump)) o_FootSteps(ped);
+    else CrashSaid(6, "langkah kaki ped tanpa animasi");
+}
+// --- CG7 carcols.dat (mod) berisi nama mobil yang tidak ada: barisnya dibaca ke model kosong.
+static void* (*o_ColModelA)(const char*, int*);
+static void* (*o_ColModelB)(const char*, int*);
+static void* ColModel(void* mi, const char* name) {
+    static char empty[0x1000];
+    if (mi) return mi;
+    LOGW("CG7 carcols.dat: model '%s' tidak ada, dilewati", name);
+    return empty;
+}
+static void* h_ColModelA(const char* name, int* id) { return ColModel(o_ColModelA(name, id), name); }
+static void* h_ColModelB(const char* name, int* id) { return ColModel(o_ColModelB(name, id), name); }
+// --- CG8 posisi kereta di rel yang rusak (NaN/tak hingga/sangat jauh) membuat putaran "kurangi panjang rel" tidak selesai.
+static void (*o_TrainPC)(char*);
+static void h_TrainPC(char* t) {
+    float* pos = (float*)(t + 0x760); // m_fPositionOnTrack; kecepatannya di 0x75C
+    if (!(fabsf(*pos) < 200000.0f)) { *pos = 0; *(float*)(t + 0x75C) = 0; CrashSaid(8, "posisi kereta di rel rusak (game bisa macet)"); }
+    o_TrainPC(t);
+}
+
+// --- XP1 satu ledakan melukai benda yang sama berkali-kali kalau benda itu ada di perbatasan sektor peta (50 m): tiap
+// sektor punya daftarnya sendiri dan tidak ada yang ingat siapa yang sudah kena.
+typedef struct PNode { void* item; struct PNode* next; } PNode; // CPtrNode; CPtrList = penunjuk ke node pertama
+typedef void (*Explode_t)(const float*, float, float, void*, void*, bool, float);
+typedef void (*ExplodeList_t)(PNode**, const float*, float, float, void*, void*, bool, float);
+typedef struct { void* hit[512]; int n; } ExSeen;
+static ExSeen* g_exSeen;
+static Explode_t o_Explode;
+static ExplodeList_t o_ExList[3];
+static void h_Explode(const float* pos, float r, float imp, void* what, void* who, bool quick, float dmg) {
+    ExSeen seen, *up = g_exSeen; // ledakan bisa memicu ledakan lain di dalamnya
+    seen.n = 0;
+    g_exSeen = &seen;
+    o_Explode(pos, r, imp, what, who, quick, dmg);
+    g_exSeen = up;
+}
+static void h_ExList(PNode** list, const float* pos, float r, float imp, void* what, void* who, bool quick, float dmg) {
+    ExSeen* s = g_exSeen;
+    if (!s) { o_ExList[0](list, pos, r, imp, what, who, quick, dmg); return; }
+    for (PNode* n = *list; n;) {
+        void* e = n->item;
+        n = n->next; // seperti aslinya: node berikut diambil dulu
+        bool again = false;
+        for (int i = 0; i < s->n && !again; i++) again = s->hit[i] == e;
+        if (again) continue;
+        if (s->n < 512) s->hit[s->n++] = e;
+        PNode one = {e, NULL}, *head = &one;
+        o_ExList[0](&head, pos, r, imp, what, who, quick, dmg);
+    }
+}
+
+// --- HF48 angka uang di HUD mengejar uang sebenarnya satu langkah per frame. Langkah di luar hitungan 1/30 detik dibatalkan.
+static void (*o_PlayerScore)(char*, int);
+static void h_PlayerScore(char* pl, int id) {
+    int* shown = (int*)(pl + 0xF4);
+    const int was = *shown;
+    o_PlayerScore(pl, id);
+    if (g_fpTick) return;
+    int d = abs(*shown - was);
+    if (d == 1 || d == 42 || d == 123 || d == 1234 || d == 12345) *shown = was;
+}
+// --- HF49 gumpalan kabut (cuaca berkabut) terbawa angin per frame.
+static char* g_fogData; // CClouds::ms_mf: bUsed[50] di 0, fSpeedFactor[50] di 0x4F0
+static void h_FogUpdate(void) {
+    const float k = g_fp[V_K].f;
+    float* speed = (float*)(g_fogData + 0x4F0);
+    float keep[50];
+    bool used[50];
+    for (int i = 0; i < 50; i++) if ((used[i] = g_fogData[i] != 0)) { keep[i] = speed[i]; speed[i] *= k; }
+    ((void (*)(void))(g_base + 0x6C5384))();
+    for (int i = 0; i < 50; i++) if (used[i]) speed[i] = keep[i];
+}
+// --- HF50 pecahan benda (kotak, pagar, papan) hilang lebih cepat: umurnya dihitung per frame.
+static void (*o_BreakUpdate)(char*, float);
+static void h_BreakUpdate(char* b, float ts) {
+    if (g_fpTick) { o_BreakUpdate(b, ts); return; }
+    char* grp = *(char**)(b + 8);
+    int n = *(int*)(b + 4), age = *(int*)(b + 0x10);
+    for (int i = 0; grp && i < n; i++) if (*(int*)(grp + i * 0x80 + 0x78) > 0) ++*(int*)(grp + i * 0x80 + 0x78);
+    o_BreakUpdate(b, ts);
+    *(int*)(b + 0x10) = age;
+}
+
+static void InstallMta(void* h) {
+    g_cgPlayer = (void* (*)(int))Sym(h, "_Z13FindPlayerPedi");
+    g_cgFrame = (void* (*)(void*, int))Sym(h, "_ZN15CClumpModelInfo14GetFrameFromIdEP7RpClumpi");
+    g_cgFirstAnim = (void* (*)(void*))Sym(h, "_Z35RpAnimBlendClumpGetFirstAssociationP7RpClump");
+    HookSlot("CG1 ditarik keluar tanpa mobil", 0x837588, 0x6146D8, (void*)h_DragOut, (void**)&o_DragOut);
+    HookSlot("CG2 mati di mobil tanpa mobil", 0x8346D8, 0x5F0630, (void*)h_DieInCar, (void**)&o_DieInCar);
+    if (g_cgPlayer) PatchBL("CG3 nama wilayah tanpa mobil", 0x504CC8, 0x97FFFF5E, (void*)h_PlaceName, (void**)&o_PlaceName);
+    else g_skip++;
+    HookSlot("CG4 pintu garasi tanpa benda asal", 0x8424C8, 0x3DA994, (void*)h_GarageDoor, (void**)&o_GarageDoor);
+    if (g_cgFrame) HookSlot("CG5 kendaraan tanpa simpul roda", 0x840090, 0x45FB68, (void*)h_WheelPosn, (void**)&o_WheelPosn);
+    else g_skip++;
+    if (g_cgFirstAnim) PatchBL("CG6 langkah kaki tanpa animasi", 0x598CE4, 0x940000E5, (void*)h_FootSteps, (void**)&o_FootSteps);
+    else g_skip++;
+    PatchBL("CG7 carcols.dat dengan mobil yang tidak ada (1)", 0x558144, 0x97F32533, (void*)h_ColModelA, (void**)&o_ColModelA);
+    PatchBL("CG7 carcols.dat dengan mobil yang tidak ada (2)", 0x558238, 0x97F324F6, (void*)h_ColModelB, (void**)&o_ColModelB);
+    HookSlot("CG8 posisi kereta rusak", 0x83D0B0, 0x6A0A20, (void*)h_TrainPC, (void**)&o_TrainPC);
+    // XP1: tanpa hook TriggerExplosion (g_exSeen kosong) daftar sektor berjalan seperti aslinya
+    if (PatchBL("XP1 ledakan: daftar kendaraan", 0x50B05C, 0x94000026, (void*)h_ExList, (void**)&o_ExList[0]) &&
+        PatchBL("XP1 ledakan: daftar ped", 0x50B080, 0x9400001D, (void*)h_ExList, (void**)&o_ExList[1]) &&
+        PatchBL("XP1 ledakan: daftar benda", 0x50B0A4, 0x94000014, (void*)h_ExList, (void**)&o_ExList[2]))
+        HookSlot("XP1 satu ledakan melukai sekali", 0x847A48, 0x50AF60, (void*)h_Explode, (void**)&o_Explode);
+    if (o_FpTimer) {
+        HookSlot("HF48 angka uang di HUD", 0x846998, 0, (void*)h_PlayerScore, (void**)&o_PlayerScore);
+        g_fogData = (char*)Sym(h, "_ZN7CClouds5ms_mfE");
+        if (g_fogData) PatchB("HF49 kabut bergerak", 0x6C5994, 0x17FFFE7C, (void*)h_FogUpdate);
+        else g_skip++;
+        PatchBL("HF50 umur pecahan benda", 0x53B008, 0x97FFFEA3, (void*)h_BreakUpdate, (void**)&o_BreakUpdate);
+    } else { LOGW("LEWATI HF48-HF50: pengatur waktu tidak terpasang"); g_skip++; }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -8142,6 +8308,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallScripts(h);
     InstallQuad(h);
     InstallSaModernLast(h);
+    InstallMta(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -8151,5 +8318,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 63, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 64, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

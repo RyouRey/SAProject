@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.63
+# FixPatch (mod AML) v1.64
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.63 lengkap: `selesai: 428 fix terpasang, 0 dilewati`, atau 437 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `420 fix terpasang, 1 dilewati` (429 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.64 lengkap: `selesai: 444 fix terpasang, 0 dilewati`, atau 453 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `436 fix terpasang, 1 dilewati` (445 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -758,3 +758,25 @@ Dicek di kode 2.10 dan tidak perlu difix di Android:
 | MF1 | Bulan selalu purnama | fase mengikuti tanggal di game: purnama sekitar tanggal 1 dan 31, paling tipis sekitar tanggal 15 |
 
 GC1, CW1, PJ1, ST1 mengikuti SilentPatch (MIT, Silent). MF1 beda cara: PC menggambar bayangan bulan ke alpha layar (aap), tapi layar game di Android (RGB565) tidak punya alpha, jadi bulannya digambar sebagai kisi 24 baris yang gelap di bagian bayangan (`src/moon_phase.inc`). FL1 dibuat sendiri karena kontrolnya layar sentuh.
+
+## Batch 60 (v1.64, dari MTA:SA dan gtasa_crashfix)
+
+Sumber: [mtasa-blue](https://github.com/multitheftauto/mtasa-blue) (GPLv3). [gtasa_crashfix](https://github.com/Whitetigerswt/gtasa_crashfix) adalah salinan lama dari berkas crash MTA, tidak ada isi tambahannya. Kode ditulis ulang.
+
+| | Masalah | Perbaikan |
+|---|---|---|
+| XP1 | Satu ledakan melukai mobil/ped/benda yang sama 2-4 kali kalau ia ada di perbatasan sektor peta (tiap 50 m) | setiap benda kena sekali per ledakan |
+| HF48 | FPS tinggi: angka uang di HUD berputar terlalu cepat | kecepatan 30 FPS |
+| HF49 | FPS tinggi: gumpalan kabut terbang terlalu cepat | kecepatan 30 FPS |
+| HF50 | FPS tinggi: pecahan kotak/pagar hilang terlalu cepat | umur 30 FPS |
+| CG1, CG2 | Crash: ped ditarik keluar / mati di mobil yang sudah hilang | tugasnya diakhiri |
+| CG3 | Crash: CJ bertanda "di mobil" tanpa mobil | tandanya dibuang |
+| CG4 | Crash: pintu garasi tanpa benda asal | dilewati |
+| CG5 | Crash: model kendaraan (mod) tanpa `wheel_xx_dummy` | posisi roda 0 |
+| CG6 | Crash: langkah kaki ped tanpa animasi | dilewati |
+| CG7 | Crash: `carcols.dat` (mod) berisi mobil yang tidak ada | barisnya dilewati, namanya ditulis di log |
+| CG8 | Macet: posisi kereta di rel rusak (NaN/tak hingga) | kereta kembali ke awal rel |
+
+CG1-CG8 hanya penjaga: tidak terasa apa-apa sampai kejadian itu muncul, lalu log menulis `CGn crash dicegah: ...` (sekali per jenis).
+
+Dicek dan tidak perlu di Android: `FinishAnimFallOutCB`, `CTaskComplexCarSlowBeDraggedOut`, `ProcessVerticalLine` (sudah menjaga penunjuk kosong), nama tekstur panjang di `FindTextureCB` dan ukuran roda Skimmer/perahu di `vehicles.ide` (kodenya sudah berbeda/diberi nilai awal), kedalaman menyelam dan kecepatan renang (sudah dibagi langkah waktu), batas "mobil diam 10 frame". Tidak berlaku: semua yang memakai Direct3D 9, dan crash karena server MTA menghapus elemen atau mengganti model saat bermain.
