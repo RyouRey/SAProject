@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.13"
+#define FIXPATCH_VERSION "1.14"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -590,6 +590,31 @@ static void h_InitCranes(void) {
     o_InitCranes();
 }
 
+// ---------------------------------------------------------------- V13: animasi ganti radio menggerakkan seluruh badan CJ
+// CVehicle::ProcessDrivingAnims memutar animasi radio (dibuat untuk duduk di mobil biasa) ke seluruh badan, juga di
+// Kart. Fix (SilentPatch, Wesser, B1ack_Wh1te): tidak ada animasi radio di Kart; di tempat lain hanya kepala dan
+// lengan kanan yang ikut, dan di perahu yang dikemudikan berdiri animasinya tidak parsial.
+static void* (*g_GetAssoc)(void*, unsigned);
+static void* (*g_BlendAnim)(void*, int, int, float);
+__attribute__((visibility("hidden"))) void* fp_radio_anim(void* clump) {
+    if (g_GetAssoc(clump, 95)) return NULL;           // ANIM_STD_CAR_SIT_KART
+    uint8_t* a = (uint8_t*)g_BlendAnim(clump, 0, 189, 4.0f); // ANIM_STD_PED, ANIM_STD_CAR_RADIO
+    if (!a) return NULL;
+    int n = *(int16_t*)(a + 0x18);
+    uint8_t* nodes = *(uint8_t**)(a + 0x20);
+    for (int i = 0; nodes && i < n; i++) {
+        uint8_t* node = nodes + i * 0x20;
+        uint8_t* seq = *(uint8_t**)(node + 0x10);
+        if (!seq || !(seq[4] & 0x10)) continue;          // SEQ_HAS_BONETAG
+        switch (*(int16_t*)seq) {
+        case 5: case 21: case 22: case 23: case 24: case 25: case 26: case 301: break; // kepala, lengan & tangan kanan
+        default: *(void**)(node + 0x10) = NULL; break;
+        }
+    }
+    if (g_GetAssoc(clump, 81)) *(uint16_t*)(a + 0x46) &= ~0x10; // ANIM_STD_BOAT_DRIVE: bukan ABA_FLAG_ISPARTIAL
+    return a;
+}
+
 // ---------------------------------------------------------------- stub asm
 // Alamat kembali diisi saat patch dipasang.
 uintptr_t fp_ret_nitro, fp_gun_out, fp_gun_gang, fp_gun_crim;
@@ -641,6 +666,8 @@ void fp_fx_stub(void);
 void fp_lp_stub(void);
 void fp_lc_stub(void);
 void fp_ls_stub(void);
+uintptr_t fp_ra_ret;
+void fp_ra_stub(void);
 
 __asm__(
     ".text\n"
@@ -1296,6 +1323,16 @@ __asm__(
     "  ldr x1, [x1, :lo12:fp_ls_x1]\n"
     "  adrp x16, fp_ls_ret\n"
     "  ldr x16, [x16, :lo12:fp_ls_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_ra_stub\n"
+    ".globl fp_ra_stub\n"
+    "fp_ra_stub:\n"
+    // CVehicle::ProcessDrivingAnims: BlendAnimation(radio) diganti fp_radio_anim(clump); x0 = clump.
+    "  bl fp_radio_anim\n"
+    "  adrp x16, fp_ra_ret\n"
+    "  ldr x16, [x16, :lo12:fp_ra_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1673,6 +1710,19 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         if (ok) HookSlot("G26 New Game: baca ulang IPL", 0x83E938, 0x690878, (void*)h_InitCranes, (void**)&o_InitCranes);
         else { LOGW("LEWATI G26 baca ulang: penyimpan baris tidak lengkap"); g_skip++; }
     }
+    // --- Batch 15
+    {   // V13 animasi ganti radio
+        g_GetAssoc = (void* (*)(void*, unsigned))Sym(h, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpj");
+        g_BlendAnim = (void* (*)(void*, int, int, float))Sym(h, "_ZN12CAnimManager14BlendAnimationEP7RpClump12AssocGroupId11AnimationIdf");
+        fp_ra_ret = g_base + 0x6AFB30;
+        const uint32_t old[4] = {0x1E221000, 0x528017A2, 0x2A1F03E1, 0x97EDDFD9};
+        if (g_GetAssoc && g_BlendAnim) PatchJump("V13 animasi ganti radio", 0x6AFB20, old, (void*)fp_ra_stub);
+        else g_skip++;
+    }
+    {   // G27 Pay 'n Spray membersihkan mobil sebelum pintunya menutup (respray di dalam tetap membersihkan)
+        const Word w[] = {{0x3D6A24, 0xB906241F, 0xD503201F}};
+        PatchWords("G27 Pay 'n Spray tidak membersihkan lebih awal", w, 1);
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1682,5 +1732,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 13, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 14, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

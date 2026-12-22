@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.13
+# FixPatch (mod AML) v1.14
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.13 lengkap: `selesai: 60 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.14 lengkap: `selesai: 62 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -115,6 +115,12 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 |---|---|---|
 | G25 | Mobil yang diperbaiki (respray, cheat, skrip) tidak kembali seperti semula: bagian yang di model memang miring jadi bengkok, kait derek Towtruck/Tractor hilang, Rhino dapat 2 roda tambahan | bagian mobil kembali ke frame model, kait derek tetap, roda tengah Rhino disembunyikan lagi |
 | G26 | New Game dari game yang sedang jalan tidak punya pemadam api, car generator IPL dan stunt jump | baris IPL-nya disimpan saat pertama dimuat lalu dibaca ulang di New Game (log menulis jumlahnya) |
+
+## Fix batch 15 (v1.14)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| V13 | Animasi ganti radio menggerakkan seluruh badan CJ (juga di Kart) | hanya kepala dan lengan kanan; tidak ada di Kart; di perahu berdiri tidak parsial |
+| G27 | Pay 'n Spray membersihkan mobil sebelum pintunya menutup | mobil dibersihkan di dalam saat respray, seperti seharusnya |
 
 Catatan: "jendela mobil hilang di sudut tertentu" saat draw distance tinggi diatur oleh `alpha_limit` LimitAdjustment.
 
