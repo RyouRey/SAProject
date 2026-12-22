@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.23
+# FixPatch (mod AML) v1.24
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.23 lengkap: `selesai: 107 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.24 lengkap: `selesai: 113 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -193,6 +193,15 @@ untuk fitur yang sama. Kredit dan sumber: `plans/FixKode-libGTASA.md` bagian 7.
 | F6 | Kamera langsung kembali ke belakang CJ / kendaraan (`PCCamera`) | 1 detik setelah kamera digeser, kode auto-follow di FollowPed/FollowCar dimatikan, lalu dipasang lagi; stik tidak menarik kamera saat masuk kendaraan |
 | F7 | Lampu jalan/tiang tidak memberi bayangan cahaya di tanah (`BackPolesLightShadow`, `BuffDistForLightShadows`) | AddLight di `ProcessLightsForEntity` menerima flag nyala, lalu bayangan statis dari data 2dEffect disimpan (jarak 120); jarak bayangan lampu lalu lintas & api 40 menjadi 120 |
 | F8 | CJ tetap menutup pintu walau pemain sudah ingin jalan (`NotForcedToCloseVehDoor`, v1.23) | saat mulai menutup pintu dari luar, gerakan stik jalan (selain tombol bidik) membatalkan animasi tutup pintu |
+
+## Fix batch 24 (v1.24, crash & audio dari JPatch)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| C1 | Crash acak di pipeline RenderWare versi 2.10 (`Fix210Crash`) | selisih alamat super block pipeline dihitung 64-bit, bukan dipotong 32-bit |
+| C2 | Crash saat memuat save (`FixSaveLoadingCrash1`) | model yang belum dimuat diminta & dimuat dulu sebelum `SetModelIndexNoCreate` |
+| C3 | Kebocoran memori tekstur efek (`FixFXLeak`) | tekstur FX dihancurkan saat `FxInfoManager` dibongkar |
+| C4 | Model kolisi sering dibongkar-muat (`CollisionCacheSizeBump`) | cache model kolisi 50 menjadi 128 entri |
+| A1 | Radio/suara mulai dari awal setelah pause (`FixAudioPauseRestart`) | saat pause, sumber suara dijeda langsung (`OALSource::Pause`), tidak di-fade lalu dihentikan |
 
 ## Build
 Termux: `pkg install clang lld && sh build.sh`. PC dengan NDK:

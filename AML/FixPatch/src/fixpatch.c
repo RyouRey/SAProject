@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.23"
+#define FIXPATCH_VERSION "1.24"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2229,6 +2229,102 @@ static void InstallJPatchBatch(void* h) {
     }
 }
 
+// ================================================================ Batch 24: crash & audio dari JPatch (RusJJ)
+// --- C2 FixSaveLoadingCrash1: model dimuat dulu sebelum SetModelIndexNoCreate
+static uint8_t** g_infoForModel; // CStreaming::ms_aInfoForModel (20 byte per model, +0x10 = status)
+static void (*g_RequestModel)(int, int);
+static void (*g_LoadAllRequested)(bool);
+static void (*o_SetMINoCreate)(void*, uint32_t);
+static void h_SetMINoCreate(void* ent, uint32_t mi) {
+    uint8_t* info = (uint8_t*)g_infoForModel + (size_t)mi * 20;
+    if (info[0x10] != 1) { // belum LOADED
+        g_RequestModel((int)mi, 0x10);
+        g_LoadAllRequested(true);
+    }
+    o_SetMINoCreate(ent, mi);
+}
+
+// --- C3 FixFXLeak: tekstur FX dihancurkan saat FxInfoManager dibongkar
+static void (*o_FxInfoDtor)(void*);
+static int (*g_RwTextureDestroy)(void*);
+static void h_FxInfoDtor(char* self) {
+    void** tex = (void**)(self - 0x28);
+    if (*tex) { g_RwTextureDestroy(*tex); *tex = NULL; }
+    o_FxInfoDtor(self);
+}
+
+// --- C4 CollisionCacheSizeBump: cache model kolisi 50 -> 128 entri
+typedef struct CLink { void* data; struct CLink* prev; struct CLink* next; } CLink;
+static char* g_colCache; // CCollision::ms_colModelCache (CLinkList<CColModel*>)
+static void* (*g_newArr)(size_t);
+static int g_colCacheSize = 128;
+static void (*o_ColInit)(void);
+static void h_ColInit(void) {
+    CLink* usedHead = (CLink*)(g_colCache + 0x00);
+    CLink* usedTail = (CLink*)(g_colCache + 0x18);
+    CLink* freeHead = (CLink*)(g_colCache + 0x30);
+    CLink* freeTail = (CLink*)(g_colCache + 0x48);
+    usedHead->next = usedTail;
+    usedTail->prev = usedHead;
+    freeHead->next = freeTail;
+    freeTail->prev = freeHead;
+    int n = g_colCacheSize;
+    CLink* links = (CLink*)g_newArr((size_t)n * sizeof(CLink));
+    *(CLink**)(g_colCache + 0x60) = links;
+    for (int i = n - 1; i >= 0; i--) { // masukkan di depan daftar kosong
+        CLink* l = &links[i];
+        l->next = freeHead->next;
+        freeHead->next->prev = l;
+        l->prev = freeHead;
+        freeHead->next = l;
+    }
+    o_ColInit(); // sisa CCollision::Init (lompat melewati pembuatan cache bawaan)
+}
+
+static void InstallJPatchBatch2(void* h) {
+    {   // C1 Fix210Crash: offset super block pipeline dihitung 64-bit, bukan 32-bit
+        static const Word w[] = {
+            {0x278E50, 0x8B29C108, 0x8B090108}, // add x8, x8, w9, sxtw -> add x8, x8, x9
+            {0x278E60, 0x8B29C108, 0x8B090108},
+            {0x278E70, 0x93407D29, 0xAA0903E9}, // sxtw x9, w9 -> mov x9, x9
+            {0x278B90, 0xB9482308, 0xF9441308}, // ldr w8, [x24, #0x820] -> ldr x8
+            {0x278B94, 0xB9403269, 0xF9401A69}, // ldr w9, [x19, #0x30] -> ldr x9
+            {0x278B9C, 0x4B090101, 0xCB090101}, // sub w1, w8, w9 -> sub x1, x8, x9
+        };
+        PatchWords("C1 crash pipeline RenderWare (Fix210Crash)", w, 6);
+    }
+    g_infoForModel = (uint8_t**)Sym(h, "_ZN10CStreaming16ms_aInfoForModelE");
+    g_RequestModel = (void (*)(int, int))Sym(h, "_ZN10CStreaming12RequestModelEii");
+    g_LoadAllRequested = (void (*)(bool))Sym(h, "_ZN10CStreaming22LoadAllRequestedModelsEb");
+    if (g_infoForModel && g_RequestModel && g_LoadAllRequested)
+        HookSlot("C2 crash memuat save (model belum dimuat)", 0x845F50, 0x4CA7C4, (void*)h_SetMINoCreate, (void**)&o_SetMINoCreate);
+    else g_skip++;
+    g_RwTextureDestroy = (int (*)(void*))Sym(h, "_Z16RwTextureDestroyP9RwTexture");
+    if (g_RwTextureDestroy) HookSlot("C3 kebocoran tekstur FX", 0x841D00, 0x439BA8, (void*)h_FxInfoDtor, (void**)&o_FxInfoDtor);
+    else g_skip++;
+    {   // C4
+        g_colCache = (char*)Sym(h, "_ZN10CCollision16ms_colModelCacheE");
+        g_newArr = (void* (*)(size_t))dlsym(RTLD_DEFAULT, "_Znam"); // operator new[] (dibebaskan delete[] di Shutdown)
+        if (!g_newArr) g_newArr = malloc;
+        static const Word w[] = {{0x39C2C8, 0x52809600, 0x14000026}}; // mov w0, #0x4b0 -> b 0x39C360
+        if (g_colCache && g_newArr &&
+            HookSlot("C4 cache kolisi 128 model", 0x8433E8, 0x39C2C0, (void*)h_ColInit, (void**)&o_ColInit))
+            PatchWords("C4 cache kolisi: lewati cache bawaan", w, 1);
+        else g_skip++;
+    }
+    {   // A1 FixAudioPauseRestart: saat pause, suara dijeda (OALSource::Pause), bukan di-fade lalu dihentikan
+        static const Word ch[] = {
+            {0x46C068, 0xD0001668, 0xF9400660}, // ldr x0, [x19, #8]
+            {0x46C06C, 0x90001F00, 0x97F6BFB5}, // bl OALSource::Pause
+            {0x46C070, 0xF9400661, 0x52800034}, // mov w20, #1
+            {0x46C074, 0xBD4B6D00, 0x1400003C}, // b 0x46C164
+        };
+        PatchWords("A1 suara dijeda saat pause, tidak mulai ulang", ch, 4);
+        static const Word st[] = {{0x4867E4, 0x900015A8, 0x14000009}}; // lewati fade -> langsung Pause
+        PatchWords("A1 radio/stream dijeda saat pause, tidak mulai ulang", st, 1);
+    }
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -2764,6 +2860,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
 
     // --- Batch 23 (v1.22): dari JPatch
     InstallJPatchBatch(h);
+    // --- Batch 24 (v1.24): crash & audio dari JPatch
+    InstallJPatchBatch2(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -2773,5 +2871,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 23, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 24, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
