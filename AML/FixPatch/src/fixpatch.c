@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.24"
+#define FIXPATCH_VERSION "1.25"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2580,19 +2580,16 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         static const Word w[] = {{0x61AE04, 0x1E252847, 0x1E2238A7}}; // z = seat.z + anim.z -> seat.z - anim.z
         PatchWords("W1 masuk motor dari depan tidak amblas", w, 1);
     }
-    {   // W2 jongkok & jetpack di HP 0-1
+    {   // W2 jongkok & jetpack di HP 0-1 (batas 1.0 diganti 0.0, sama dengan JPatch)
         static const Word w[] = {
-            {0x660DCC, 0x1E212000, 0x1E202008}, {0x660DD0, 0x5400022A, 0x5400022C}, // duck: h >= 1 -> h > 0
-            {0x64AD54, 0x1E282000, 0x1E202008}, {0x64AD58, 0x5400066A, 0x5400066C}, // jetpack
+            {0x660DC8, 0x1E2E1001, 0x1E2703E1}, // duck: fmov s1, #1.0 -> fmov s1, wzr (h >= 0)
+            {0x64AD50, 0x1E2E1008, 0x1E2703E8}, // jetpack: fmov s8, #1.0 -> fmov s8, wzr
         };
-        PatchWords("W2 jongkok & jetpack tetap bisa di HP 0-1", w, 4);
+        PatchWords("W2 jongkok & jetpack tetap bisa di HP 0-1", w, 2);
     }
-    {   // W4 bayangan ped tidak hilang (air, masuk kendaraan): pakai bayangan biasa
-        static const Word w[] = {
-            {0x59C5A8, 0x37000B88, 0x3707F6A8}, // di air -> bayangan biasa
-            {0x59C6FC, 0x340000F6, 0x34FFEC16}, // bayangan real-time tidak diizinkan -> bayangan biasa
-        };
-        PatchWords("W4 bayangan ped di air & saat masuk kendaraan", w, 2);
+    {   // W4 bayangan ped di air: cek bIsInWater dibuang (sama dengan JPatch)
+        static const Word w[] = {{0x59C5A8, 0x37000B88, 0xD503201F}}; // tbnz bIsInWater -> nop
+        PatchWords("W4 bayangan ped tidak hilang di air", w, 1);
     }
     if (g_RsGet && g_RsSet) HookSlot("W5 objek tidak hilang di belakang kaca kendaraan", 0x841B68, 0x6FC1A8, (void*)h_RenderAlphaAtomics, (void**)&o_RenderAlphaAtomics);
     else g_skip++;
@@ -2640,5 +2637,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 24, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 25, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }
