@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define FIXPATCH_VERSION "1.11"
+#define FIXPATCH_VERSION "1.12"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -564,6 +564,9 @@ void fp_sc_stub(void);
 void fp_lod_stub(void);
 uintptr_t fp_ds_bone, fp_ds_ret;
 void fp_ds_stub(void);
+uintptr_t fp_hm_onmission, fp_hm_isplayer, fp_hm_skip, fp_hm_ret;
+void fp_cop_stub(void);
+void fp_hm_stub(void);
 
 __asm__(
     ".text\n"
@@ -1099,6 +1102,47 @@ __asm__(
     "  add sp, sp, #16\n"
     "  adrp x16, fp_ds_ret\n"
     "  ldr x16, [x16, :lo12:fp_ds_ret]\n"
+    "  br x16\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_cop_stub\n"
+    ".globl fp_cop_stub\n"
+    "fp_cop_stub:\n"
+    // CRunningScript::GetCorrectPedModelIndexForEmergencyServiceType, lapd1/sfpd1/lvpd1/lapdm1: polisi skrip
+    // memakai COPTYPE_MOTORCYCLE (1) untuk lapdm1 (model 284), COPTYPE_NORMAL (0) untuk lainnya.
+    "  cmp w1, #0x6\n"
+    "  b.ne 1f\n"
+    "  ldr w8, [x2]\n"
+    "  cmp w8, #284\n"
+    "  cset w8, eq\n"
+    "  str w8, [x2]\n"
+    "1: ret\n"
+    "\n"
+    ".p2align 2\n"
+    ".hidden fp_hm_stub\n"
+    ".globl fp_hm_stub\n"
+    "fp_hm_stub:\n"
+    // CPlane::DoPlaneGenerationAndRemoval (Maverick polisi saat kerusuhan): ped dalam grup tidak disuruh kabur
+    // sendiri selama pemain menjalankan misi (x21 = grup ped, x20 = ped).
+    "  cbz x21, 1f\n"
+    "  adrp x16, fp_hm_onmission\n"
+    "  ldr x16, [x16, :lo12:fp_hm_onmission]\n"
+    "  blr x16\n"
+    "  tbz w0, #0, 1f\n"
+    "  adrp x16, fp_hm_skip\n"
+    "  ldr x16, [x16, :lo12:fp_hm_skip]\n"
+    "  br x16\n"
+    "1: mov x0, x20\n"
+    "  adrp x16, fp_hm_isplayer\n"
+    "  ldr x16, [x16, :lo12:fp_hm_isplayer]\n"
+    "  blr x16\n"
+    "  tbz w0, #0, 2f\n"
+    "  adrp x16, fp_hm_skip\n"
+    "  ldr x16, [x16, :lo12:fp_hm_skip]\n"
+    "  br x16\n"
+    "2: ldrb w8, [x20, #0x548]\n"
+    "  adrp x16, fp_hm_ret\n"
+    "  ldr x16, [x16, :lo12:fp_hm_ret]\n"
     "  br x16\n");
 
 // ---------------------------------------------------------------- pemasangan
@@ -1426,6 +1470,31 @@ __attribute__((constructor)) static void FixPatchInit(void) {
         if (g_ignoreEntity && fp_ds_bone) PatchJump("V12 kamera WASTED tidak amblas", 0x4A8734, old, (void*)fp_ds_stub);
         else g_skip++;
     }
+    // --- Batch 13 (gameplay sisa)
+    {   // G21 CREATE_BIRDS tidak membuat burung ("Ice Cold Killa"): parameternya float, jangan dikonversi dari int
+        const Word w[] = {
+            {0x402A18, 0x5E21D800, 0xD503201F}, {0x402A1C, 0x5E21D821, 0xD503201F}, {0x402A20, 0x5E21D842, 0xD503201F},
+            {0x402A24, 0x5E21D863, 0xD503201F}, {0x402A28, 0x5E21D884, 0xD503201F}, {0x402A2C, 0x5E21D8A5, 0xD503201F},
+        };
+        PatchWords("G21 CREATE_BIRDS membuat burung", w, 6);
+    }
+    {   // G22 polisi motor dari skrip (lapdm1) jadi polisi jalan kaki biasa
+        const uint32_t old[4] = {0x7100183F, 0x54000261, 0xB900005F, 0xD65F03C0};
+        PatchJump("G22 polisi motor skrip (lapdm1)", 0x3F72DC, old, (void*)fp_cop_stub);
+    }
+    {   // G23 homie keluar dari grup saat misi di masa kerusuhan
+        fp_hm_onmission = (uintptr_t)Sym(h, "_ZN11CTheScripts18IsPlayerOnAMissionEv");
+        fp_hm_isplayer = (uintptr_t)Sym(h, "_ZNK4CPed8IsPlayerEv");
+        fp_hm_skip = g_base + 0x69D200;
+        fp_hm_ret = g_base + 0x69D150;
+        const uint32_t old[4] = {0xAA1403E0, 0x97EE2D83, 0x370005C0, 0x39552288};
+        if (fp_hm_onmission && fp_hm_isplayer) PatchJump("G23 homie tidak kabur saat kerusuhan", 0x69D140, old, (void*)fp_hm_stub);
+        else g_skip++;
+    }
+    {   // G24 ped melompat ke samping di pintu belakang van: grup animasi dibandingkan dengan 101, bukan VAN - STD (13)
+        const Word w[] = {{0x617E78, 0x7101951F, 0x7100351F}};
+        PatchWords("G24 pintu belakang van", w, 1);
+    }
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -1435,5 +1504,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 11, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 12, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.11
+# FixPatch (mod AML) v1.12
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern; daftar lengk
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.11 lengkap: `selesai: 51 fix terpasang, 0 dilewati`.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.12 lengkap: `selesai: 55 fix terpasang, 0 dilewati`.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -101,6 +101,14 @@ diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ad
 | Kode | Masalah | Perbaikan |
 |---|---|---|
 | V12 | Kamera WASTED amblas ke tanah: seluruh adegan dilihat dari bawah peta (layar warna kabut) | titik punggung ped diangkat di atas permukaan bila tertanam |
+
+## Fix batch 13 (v1.12)
+| Kode | Masalah | Perbaikan |
+|---|---|---|
+| G21 | CREATE_BIRDS tidak membuat burung (misi "Ice Cold Killa") | parameter posisi dibaca sebagai float |
+| G22 | Polisi motor dari skrip (lapdm1) jadi polisi jalan kaki | lapdm1 diberi tipe polisi motor |
+| G23 | Homie keluar dari grup saat misi di masa kerusuhan (Maverick polisi) | anggota grup tidak disuruh kabur sendiri selama misi |
+| G24 | Ped melompat ke samping saat masuk pintu belakang van | tes grup animasi van dibetulkan |
 
 Catatan: "jendela mobil hilang di sudut tertentu" saat draw distance tinggi diatur oleh `alpha_limit` LimitAdjustment.
 
