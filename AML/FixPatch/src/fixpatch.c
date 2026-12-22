@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.57"
+#define FIXPATCH_VERSION "1.58"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -7123,6 +7123,95 @@ static void InstallGangWanted(void) {
     PatchWords("GB1 bintang tidak dikunci saat gang war (AllowGangWarsWantedLvl)", w, 4);
 }
 
+// ================================================================ Batch 54 (v1.58): huruf rambu jalan HQ dari JPatch (RoadsignFontHQ)
+// CCustomRoadsignMgr::CreateRoadsignTexture menyalin huruf 8x16 piksel dari tekstur "roadsignfont" (32x512) dengan ukuran yang ditulis
+// mati. JPatch menghitung ukuran huruf dari lebar tekstur, jadi tekstur pengganti yang lebih besar bisa dipakai. Di sini sama, ditambah:
+// kalau teksturnya masih yang asli, dipakai huruf 32x64 bawaan, dan mipmap yang memang sudah dibuat game dinyalakan supaya tulisan
+// jauh tidak berkedip.
+#include "roadsign_font.inc"
+static void* (*rs_RasterCreate)(int, int, int, int);
+static uint8_t* (*rs_RasterLock)(void*, uint8_t, int);
+static void* (*rs_RasterUnlock)(void*);
+static int (*rs_RasterDestroy)(void*);
+static void* (*rs_TextureCreate)(void*);
+static void* (*rs_TextureSetName)(void*, const char*);
+static void** rs_charset; // CCustomRoadsignMgr::pCharsetTex
+
+static inline int RsW(const void* r) { return *(const int*)((const char*)r + 0x18); }
+static inline int RsH(const void* r) { return *(const int*)((const char*)r + 0x1C); }
+static inline int RsStride(const void* r) { return *(const int*)((const char*)r + 0x24); }
+
+// Satu huruf bawaan; dst sudah di pojok kiri atas huruf. Warna selalu putih, bentuknya di alpha.
+static void RsDrawBuiltin(uint8_t* dst, int stride, unsigned idx) {
+    const uint8_t *p = idx < 94 ? kRsRle + kRsOff[idx] : NULL, *e = idx < 94 ? kRsRle + kRsOff[idx + 1] : NULL;
+    unsigned run = 0;
+    uint32_t px = 0x00FFFFFFu;
+    for (int y = 0; y < 64; y++, dst += stride) {
+        uint32_t* d = (uint32_t*)dst;
+        for (int x = 0; x < 32; x++) {
+            if (!run) {
+                if (p < e) { run = (*p >> 4) + 1u; px = 0x00FFFFFFu | (uint32_t)(*p & 15) * 17u << 24; p++; }
+                else { run = 1; px = 0x00FFFFFFu; }
+            }
+            d[x] = px;
+            run--;
+        }
+    }
+}
+
+static void* fp_CreateRoadsignTexture(char* text, int letters) {
+    void* font = *rs_charset ? *(void**)*rs_charset : NULL;
+    const uint8_t* src = *(uint8_t* const*)(g_base + 0xCC7EE8); // pLockedCharsetRaster
+    // tekstur pengganti: 4 kolom x 32 baris huruf
+    bool custom = font && src && RsW(font) > 32 && RsH(font) >= 64 && !(RsW(font) & (RsW(font) - 1)) && !(RsH(font) & (RsH(font) - 1)) &&
+                  RsStride(font) >= RsW(font) * 4;
+    int cw = custom ? RsW(font) / 4 : 32, ch = custom ? RsH(font) / 32 : 64;
+    static bool said;
+    if (!said) {
+        said = true;
+        if (custom) LOGI("RS1 huruf rambu dari tekstur pengganti %dx%d", RsW(font), RsH(font));
+        else LOGI("RS1 huruf rambu bawaan FixPatch 32x64");
+    }
+    if (letters < 1) return NULL;
+    void* ras = rs_RasterCreate(letters * cw, ch, 32, 0x9504); // 8888 + mipmap otomatis (asli 0x1504: mipmap dibuat tapi tidak dipakai)
+    if (!ras) return NULL;
+    uint8_t* dst = rs_RasterLock(ras, 0, 5);
+    int ds = dst ? RsStride(ras) : 0;
+    if (ds < letters * cw * 4) { rs_RasterDestroy(ras); return NULL; }
+    const uint64_t *col = (const uint64_t*)(g_base + 0x763B30), *row = (const uint64_t*)(g_base + 0x763E20); // tabel letak huruf milik game
+    for (int i = 0; i < letters; i++) {
+        unsigned idx = (uint8_t)text[i] - 33u;
+        uint8_t* d = dst + i * cw * 4;
+        if (!custom) { RsDrawBuiltin(d, ds, idx); continue; }
+        int cx = idx < 94 ? (int)(col[idx] / 32) : 0, cy = idx < 94 ? (int)(row[idx] / 2048) : 26, ss = RsStride(font);
+        for (int y = 0; y < ch; y++) memcpy(d + (size_t)y * ds, src + (size_t)(cy * ch + y) * ss + cx * cw * 4, (size_t)cw * 4);
+    }
+    rs_RasterUnlock(ras);
+    *(uint16_t*)((char*)ras + 0x40) |= 0x200; // rwRASTERDECALZ, sama seperti asli
+    void* tex = rs_TextureCreate(ras);
+    if (!tex) { rs_RasterDestroy(ras); return NULL; }
+    char name[11] = {0};
+    for (int i = 0; i < 10 && text[i]; i++) name[i] = text[i];
+    rs_TextureSetName(tex, name);
+    *(uint16_t*)((char*)tex + 0x60) = 0x3306; // trilinear, tepi tidak berulang
+    return tex;
+}
+
+static void InstallRoadsign(void* h) {
+    rs_RasterCreate = Sym(h, "_Z14RwRasterCreateiiii");
+    rs_RasterLock = Sym(h, "_Z12RwRasterLockP8RwRasterhi");
+    rs_RasterUnlock = Sym(h, "_Z14RwRasterUnlockP8RwRaster");
+    rs_RasterDestroy = Sym(h, "_Z15RwRasterDestroyP8RwRaster");
+    rs_TextureCreate = Sym(h, "_Z15RwTextureCreateP8RwRaster");
+    rs_TextureSetName = Sym(h, "_Z16RwTextureSetNameP9RwTexturePKc");
+    rs_charset = Sym(h, "_ZN18CCustomRoadsignMgr11pCharsetTexE");
+    if (!rs_RasterCreate || !rs_RasterLock || !rs_RasterUnlock || !rs_RasterDestroy || !rs_TextureCreate || !rs_TextureSetName || !rs_charset) {
+        LOGW("LEWATI RS1 huruf rambu jalan HQ: simbol tidak lengkap"); g_skip++; return;
+    }
+    static const uint32_t old[4] = {0xD10183FF, 0xF90013F7, 0xA90357F6, 0xA9044FF4};
+    PatchJump("RS1 huruf rambu jalan HQ (RoadsignFontHQ)", 0x6C9168, old, (void*)fp_CreateRoadsignTexture);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7712,6 +7801,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallTraffic(h);
     InstallBoat();
     InstallGangWanted();
+    InstallRoadsign(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7721,5 +7811,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 57, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 58, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

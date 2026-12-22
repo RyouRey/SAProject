@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.57
+# FixPatch (mod AML) v1.58
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.57 lengkap: `selesai: 411 fix terpasang, 0 dilewati`, atau 420 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `403 fix terpasang, 1 dilewati` (412 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.58 lengkap: `selesai: 412 fix terpasang, 0 dilewati`, atau 421 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `404 fix terpasang, 1 dilewati` (413 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -492,7 +492,7 @@ Nama fungsi yang disandikan di JPatch dibaca dengan menjalankan `OnModLoad`-nya 
 
 `HookSlot` tidak lagi mengunci halaman yang memuat `.data` (penting juga untuk HP dengan halaman 16 KB).
 
-Tidak dipasang: `RoadsignFontHQ` (tekstur font bawaan cuma 32x512, baru berguna kalau teksturnya diganti), `PCBoatsSteering` (menyusul di batch 52), `AllowGangWarsWantedLvl` (menyusul di batch 53).
+Tidak dipasang: `RoadsignFontHQ` (menyusul di batch 54), `PCBoatsSteering` (menyusul di batch 52), `AllowGangWarsWantedLvl` (menyusul di batch 53).
 
 ## Batch 44 (v1.47, kaki ped mengikuti permukaan dari JPatch)
 
@@ -665,3 +665,15 @@ Berlaku untuk semua perahu yang dikemudikan pemain. Skimmer memakai kemudi pesaw
 | Gang war selesai | bintang dihapus, batasnya dipaksa 6 | bintang tetap, batas dari misi tidak diubah |
 
 GB1 (`AllowGangWarsWantedLvl`): empat panggilan di `CPad::Update` dibuang.
+
+## Batch 54 (v1.58, huruf rambu jalan HQ dari JPatch)
+
+| | Asli | JPatch (`RoadsignFontHQ`) | Sekarang |
+|---|---|---|---|
+| Ukuran huruf | selalu 8x16 piksel | mengikuti lebar tekstur `roadsignfont` | mengikuti lebar tekstur; tekstur asli diganti huruf bawaan 32x64 |
+| Tanpa tekstur pengganti | kabur | tetap kabur | tajam |
+| Dilihat dari jauh | mipmap dibuat tapi tidak dipakai | sama | mipmap dipakai |
+
+RS1: `CCustomRoadsignMgr::CreateRoadsignTexture` ditulis ulang. Tekstur pengganti `roadsignfont` (lebar pangkat dua di atas 32, 4 kolom x 32 baris huruf) otomatis didahulukan. Memori sekitar 170 KB per baris tulisan 16 huruf (asli 11 KB).
+
+Huruf bawaan: [Barlow Condensed](https://github.com/jpt/barlow) SemiBold (Copyright 2017 The Barlow Project Authors, SIL OFL 1.1, lihat `src/Barlow-OFL.txt`), lebarnya disesuaikan dengan huruf asli game. Panah dan pesawat digambar sendiri.

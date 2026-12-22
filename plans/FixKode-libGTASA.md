@@ -97,7 +97,7 @@ Urutan yang disarankan: **crash → frame-rate → gameplay/AI → sisanya**. Cr
 
 credit: RusJJ (JPatch — batch 23 FixPatch v1.22 memakai titik patch dan mekanisme yang sama dengan JPatch, dibaca dari log AMLSpy dan disassembly libJPatch64.so; kode ditulis ulang, tidak disalin. JPatch berlisensi proprietary freeware; dipakai untuk keperluan pribadi dengan izin. Unduh JPatch hanya dari tautan resminya)
 
-Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML)
+Thank you very much: Silent / CookiePLMonster (SilentPatch, MIT), Almamu (sa_modern, GPLv3), Almamu (gtasa-android-matching, GPLv3), B1ack_Wh1te (fix pintu belakang van & masuk motor dari depan, lewat SilentPatch), RusJJ (AndroidModLoader / AML), The Barlow Project Authors (font Barlow Condensed untuk huruf rambu jalan, SIL OFL 1.1)
 
 source:
 SilentPatch (https://github.com/CookiePLMonster/SilentPatch),
@@ -105,4 +105,5 @@ sa_modern (https://github.com/Almamu/sa_modern),
 sa_modern wiki — daftar fix (https://github.com/Almamu/sa_modern/wiki),
 gtasa-android-matching (https://github.com/Almamu/gtasa-android-matching),
 JPatch (https://github.com/AndroidModLoader/JPatch),
-AndroidModLoader (https://github.com/RusJJ/AndroidModLoader)
+AndroidModLoader (https://github.com/RusJJ/AndroidModLoader),
+Barlow (https://github.com/jpt/barlow)
