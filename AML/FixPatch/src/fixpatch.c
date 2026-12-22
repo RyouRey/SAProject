@@ -34,7 +34,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.47"
+#define FIXPATCH_VERSION "1.48"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -5938,6 +5938,26 @@ static void InstallPedsIK(void* h) {
     else g_skip++;
 }
 
+// ================================================================ Batch 45: jalan sambil membidik orang pertama dari JPatch (RusJJ)
+// --- R1 1stPersonAimingWalking: di mobile joystick kiri dipakai membidik saat orang pertama (sniper, roket, kamera), jadi
+//     CJ tidak bisa jalan. Joystick kembali untuk jalan; bidikan lewat usap layar seperti biasa.
+static void InstallAimWalk(void* h) {
+    static const Word w[] = {{0x4DCD6C, 0x37000280, 0xD503201F},
+                               {0x4DCE00, 0x37000280, 0xD503201F},
+                               {0x655334, 0x36100088, 0x14000004},
+                               {0x4A4480, 0x36000C00, 0x14000060},
+                               {0x4A433C, 0x36000380, 0x1400001C},
+                               {0x4A55D8, 0x36000080, 0x14000004},
+                               {0x4A5728, 0x36000120, 0x14000009},
+                               {0x4A68C0, 0x360000C0, 0x14000006},
+                               {0x4DFB54, 0x360000A0, 0x14000005},
+                               {0x4DFF40, 0x360000A0, 0x14000005}};
+    int* a = (int*)Sym(h, "ACQUIRED_FREEAIM_STATIC_LIM_A");
+    int* b = (int*)Sym(h, "ACQUIRED_FREEAIM_STATIC_LIM_B");
+    if (!a || !b) { g_skip++; return; }
+    if (PatchWords("R1 jalan sambil membidik orang pertama", w, 10)) *a = *b = 0x7FFFFFFF; // .data, bisa ditulis
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -6517,6 +6537,8 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallJPatchBatch18(h);
     // --- Batch 44 (v1.47): kaki ped mengikuti permukaan dari JPatch
     InstallPedsIK(h);
+    // --- Batch 45 (v1.48): jalan sambil membidik orang pertama dari JPatch
+    InstallAimWalk(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -6526,5 +6548,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 47, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 48, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.47
+# FixPatch (mod AML) v1.48
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.47 lengkap: `selesai: 324 fix terpasang, 0 dilewati`, atau 333 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `316 fix terpasang, 1 dilewati` (325 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.48 lengkap: `selesai: 325 fix terpasang, 0 dilewati`, atau 334 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `317 fix terpasang, 1 dilewati` (326 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -502,7 +502,17 @@ Tidak dipasang: `RoadsignFontHQ` (tekstur font bawaan cuma 32x512, baru berguna 
 
 Berlaku untuk ped yang berpijak, tidak di kendaraan, dan masih hidup. Penuh sampai 15 m dari kamera, memudar sampai 25 m. Kaki yang sedang diangkat saat melangkah dibiarkan. Paling banyak 7 pengecekan tanah per ped per frame.
 
-Belum dikerjakan (bukan bug):
-- Fitur: `1stPersonAimingWalking`, giroskop
-- Optimasi: `OptimiseTextureSearching`, `OptimizeShaderLookup`, `OptimizeRenderTargetMemory`, `OptimizeSkinMatrixUploads`, `LowerThreadsSleeping`, versi NEON
-- Khusus perangkat/APK: `FixHuaweiCrash`, `FixXclipseCrash`, `RemoveSocialClub`
+## Batch 45 (v1.48, jalan sambil membidik dari JPatch)
+
+| | Fitur | Cara |
+|---|---|---|
+| R1 | CJ bisa jalan saat membidik orang pertama: sniper, roket, kamera (`1stPersonAimingWalking`) | joystick kiri tidak lagi dipakai kamera untuk membidik (7 cabang), `GetPedWalk*` & `PlayerControlZeldaWeapon` tidak lagi menolak mode ini |
+
+Bidikan tetap lewat usap layar. Joystick kiri tidak lagi bisa dipakai untuk mengarahkan bidikan di mode ini.
+
+Sisa JPatch yang tidak dikerjakan:
+- Giroskop: butuh setelan nyala/mati & sensitivitas.
+- `LowerThreadsSleeping`: jeda 30 us menjadi 8 us, CPU lebih sibuk tanpa hasil yang terasa.
+- `OptimiseTextureSearching`: hanya mempercepat hitungan nama tekstur saat loading.
+- `OptimizeShaderLookup`, `OptimizeSkinMatrixUploads`, `OptimizeRenderTargetMemory`, versi NEON: menyentuh jalur shader & memori render, hasilnya belum pernah diukur.
+- Khusus perangkat/APK: `FixHuaweiCrash`, `FixXclipseCrash`, `RemoveSocialClub`.
