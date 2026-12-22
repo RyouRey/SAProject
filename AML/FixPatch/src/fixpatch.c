@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.56"
+#define FIXPATCH_VERSION "1.57"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -7113,6 +7113,16 @@ static void InstallBoat(void) {
     FpGroup("PB2 rem & mundur perahu di atas 61 FPS", kBoatBrake, 1);
 }
 
+// ================================================================ Batch 53 (v1.57): bintang saat gang war dari JPatch (AllowGangWarsWantedLvl)
+// Khusus mobile, CPad::Update mengunci bintang di 0 selama gang war (juga saat wilayah CJ baru diserang dan CJ masih jauh), menghapus
+// bintang yang ada, lalu saat selesai menghapusnya lagi dan memasang batas 6. Di PC kode ini tidak ada. Keempat panggilannya dibuang.
+// Kejahatan selama bertempur tetap tidak menambah bintang: itu aturan PC juga (CWanted::ReportCrimeNow).
+static void InstallGangWanted(void) {
+    static const Word w[] = {{0x4DBB8C, 0x97F4FB51, 0xD503201F}, {0x4DBB9C, 0x97F54241, 0xD503201F},
+                             {0x4DBBBC, 0x97F4FB45, 0xD503201F}, {0x4DBBCC, 0x97F54235, 0xD503201F}};
+    PatchWords("GB1 bintang tidak dikunci saat gang war (AllowGangWarsWantedLvl)", w, 4);
+}
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -7701,6 +7711,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallRender(h);
     InstallTraffic(h);
     InstallBoat();
+    InstallGangWanted();
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -7710,5 +7721,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 56, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 57, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

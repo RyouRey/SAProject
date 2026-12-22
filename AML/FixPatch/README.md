@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.56
+# FixPatch (mod AML) v1.57
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.56 lengkap: `selesai: 410 fix terpasang, 0 dilewati`, atau 419 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `402 fix terpasang, 1 dilewati` (411 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.57 lengkap: `selesai: 411 fix terpasang, 0 dilewati`, atau 420 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `403 fix terpasang, 1 dilewati` (412 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -492,7 +492,7 @@ Nama fungsi yang disandikan di JPatch dibaca dengan menjalankan `OnModLoad`-nya 
 
 `HookSlot` tidak lagi mengunci halaman yang memuat `.data` (penting juga untuk HP dengan halaman 16 KB).
 
-Tidak dipasang: `RoadsignFontHQ` (tekstur font bawaan cuma 32x512, baru berguna kalau teksturnya diganti), `PCBoatsSteering` (menyusul di batch 52), `AllowGangWarsWantedLvl` (bintang tetap naik saat gang war, jadi lebih sulit).
+Tidak dipasang: `RoadsignFontHQ` (tekstur font bawaan cuma 32x512, baru berguna kalau teksturnya diganti), `PCBoatsSteering` (menyusul di batch 52), `AllowGangWarsWantedLvl` (menyusul di batch 53).
 
 ## Batch 44 (v1.47, kaki ped mengikuti permukaan dari JPatch)
 
@@ -654,3 +654,14 @@ v1.54-v1.55 memakai pengali sendiri lewat menu Traffic (Heavy 2x, Very Heavy 3x,
 | PB2 | rem & mundur perahu tidak pernah aktif di atas sekitar 61 FPS (kesalahan HF5 di v1.51-v1.54) | pedal tidak dilepas selama tombol ditekan lebih dari setengah | sa_modern |
 
 Berlaku untuk semua perahu yang dikemudikan pemain. Skimmer memakai kemudi pesawat, jadi tidak berubah.
+
+## Batch 53 (v1.57, bintang saat gang war dari JPatch)
+
+| | Mobile asli | Sekarang (seperti PC) |
+|---|---|---|
+| Gang war dimulai, atau wilayah CJ mulai diserang | bintang dihapus & dikunci di 0 | bintang tetap |
+| Wilayah diserang, CJ masih jauh | tidak bisa dapat bintang | bintang naik seperti biasa |
+| Sedang bertempur | bintang 0 | bintang lama tetap ada; kejahatan baru tidak menambah bintang |
+| Gang war selesai | bintang dihapus, batasnya dipaksa 6 | bintang tetap, batas dari misi tidak diubah |
+
+GB1 (`AllowGangWarsWantedLvl`): empat panggilan di `CPad::Update` dibuang.
