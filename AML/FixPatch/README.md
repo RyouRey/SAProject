@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.72
+# FixPatch (mod AML) v1.73
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.72 lengkap: `selesai: 460 fix terpasang, 0 dilewati`, atau 469 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `452 fix terpasang, 1 dilewati` (461 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.73 lengkap: `selesai: 464 fix terpasang, 0 dilewati`, atau 473 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `456 fix terpasang, 1 dilewati` (465 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -864,3 +864,16 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 ## v1.72 (bersama SAUtils)
 
 - SAUtils memindahkan tabel setelan dan tabel widget game sesudah FixPatch dimuat. Giroskop, Aim Assist, Earthquakes, kabut & rumput (membaca Visual Effects), kunci target, mode foto, dan widget kamera sekarang membaca tabel yang sedang dipakai game. Tanpa SAUtils tidak ada bedanya.
+
+## Batch 67 (v1.73, kode yang tidak pernah dipanggil)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| WS1 | `CSpecialFX::AddWeaponStreak` utuh, tidak ada yang memanggil (di PC juga) | jejak tipis abu-abu di belakang ayunan tongkat bisbol, tongkat golf, dan katana |
+| GA1 | `CEventGunAimedAt::AddGunAimedAtEventToVehicleOccupants` tidak pernah dipanggil, dan data keputusan ped mematikan reaksinya di dalam mobil | sopir bereaksi saat mobilnya ditodong |
+| GN1 | `CPostEffects::Grain` kosong; di PC dipakai saat hujan, kacamata malam, dan inframerah | bintik film digambar lagi, kekuatannya sama dengan PC |
+
+- WS1: hanya CJ, dari 0,2 detik sebelum sampai 0,12 detik sesudah pukulannya kena. Semua jejak di game (termasuk ujung sayap pesawat) sekarang sama panjang di fps berapa pun; aslinya dihitung per frame.
+- GA1: CJ berjalan kaki, senjata peluru langsung, mobil/motor/sepeda dalam 25 m dibidik 0,3 detik. Warga di mobil pelan atau berhenti: 60% turun dan angkat tangan, sisanya tancap gas; yang sedang melaju selalu tancap gas. Geng yang tidak berteman turun dan melawan. Penumpang bereaksi setelah sopirnya turun.
+- GA1 tidak berlaku untuk orang dan kendaraan milik misi, polisi, medis, dan pemadam. Sopir yang tidak melihat CJ (misalnya dibidik dari belakang) tidak bereaksi.
+- GN1: bintik hujan muncul dan hilang perlahan, tidak ada di dalam gedung, terowongan, dan Visual Effects terendah. HUD tidak ikut berbintik.

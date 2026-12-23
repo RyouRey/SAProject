@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.72"
+#define FIXPATCH_VERSION "1.73"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6449,7 +6449,8 @@ static void (*g_scFrame)(void); // batch 57
 static void (*g_vbFrame)(void); // getar HP (batch 62)
 static void (*g_qkFrame)(void); // gempa (batch 65)
 static void (*g_phFrame)(void); // mode foto (batch 66)
-static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_phFrame) g_phFrame(); if (g_qkFrame) g_qkFrame(); if (g_vbFrame) g_vbFrame(); }
+static void (*g_gaFrame)(void);
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_phFrame) g_phFrame(); if (g_qkFrame) g_qkFrame(); if (g_vbFrame) g_vbFrame(); if (g_gaFrame) g_gaFrame(); }
 
 // Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
 static bool FpPatchOne(const FpSite* s) {
@@ -8332,15 +8333,16 @@ static char* g_lzCam;
 static void** g_lzIgnore;
 static float* g_lzFov;
 static const float* LzMat(const char* e) { return *(const float* const*)(e + 0x18); }
-static bool LzAim(char* ped, V3S* from, V3S* to) {
+static bool LzAim(char* ped, bool any, V3S* from, V3S* to) { // any = semua senjata api, bukan hanya yang berlaser
     const int8_t slot = *(int8_t*)(ped + 0x8DC);
     if (slot < 0 || slot > 12) return false;
     const int gun = *(int*)(ped + 0x730 + slot * 32);
-    if (gun != 29 && gun != 30 && gun != 31 && gun != 34) return false; // MP5, AK-47, M4, sniper
+    if (any ? gun < 22 || gun > 38 : gun != 29 && gun != 30 && gun != 31 && gun != 34) return false; // laser: MP5, AK-47, M4, sniper
     const int mode = *(uint16_t*)(g_lzCam + *(uint8_t*)(g_lzCam + 0x5F) * 552 + 0x186);
     const float* c = LzMat(g_lzCam);
     if (!c) return false;
     const char* info = g_lzInfo(gun, 1);
+    if (any && (!info || *(const int*)info != 1)) return false; // 1 = peluru langsung kena
     const float range = info ? *(const float*)(info + 8) : 100;
     if (mode == 7 || mode == 34 || mode == 39 || mode == 42) { // sniper & senapan orang pertama: tengah layar
         *from = (V3S){c[12] + c[4] * 0.5f, c[13] + c[5] * 0.5f, c[14] + c[6] * 0.5f};
@@ -8370,7 +8372,7 @@ static bool LzAim(char* ped, V3S* from, V3S* to) {
 static void h_CoronaRender(void) {
     char* ped = g_lzPed(-1);
     V3S from, to;
-    if (ped && !*g_sbCut && LzAim(ped, &from, &to)) {
+    if (ped && !*g_sbCut && LzAim(ped, false, &from, &to)) {
         float hit[16] = {0}; // CColPoint (44 byte), letaknya di depan
         void* who = NULL;
         void* was = *g_lzIgnore;
@@ -8767,9 +8769,12 @@ static void h_PhCam(void* cam) {
     g_phDerive(cam, false, true);
     g_phCopy(cam, false);
 }
+static void (*g_gnDraw)(void); // batch 67: bintik film, digambar di bawah HUD
+static int (*g_gnAlt)(void);
 static void h_Draw2d(void) {
+    if (g_gnDraw) g_gnDraw();
     if (g_phOn) { // hanya memindahkan gambar ke layar; HUD, radar, tombol, teks tidak digambar
-        g_phFlush();
+        if (!g_gnDraw || g_gnAlt()) g_phFlush(); // bintik film bisa sudah memindahkannya
         static const uint8_t state[][2] = {{6, 0}, {8, 0}, {12, 1}, {10, 5}, {11, 6}, {14, 0}, {20, 1}}; // sama dengan aslinya
         for (int i = 0; i < 7; i++) g_grRsSet(state[i][0], (void*)(uintptr_t)state[i][1]);
         return;
@@ -8801,6 +8806,217 @@ static void InstallPhoto(void* h) {
         if (g_AndTouch) g_AndTouch = h_AndTouch; // pembaca 4 jari (K1) memanggilnya langsung
         g_phFrame = PhFrame;
     }
+}
+
+// ================================================================ Batch 67: jejak ayunan, sopir ditodong, bintik film
+// Tiga fitur yang kodenya ada tapi tidak dipakai (lihat plans/FiturTersembunyi-libGTASA.md).
+// --- WS1 jejak ayunan tongkat bisbol, tongkat golf, katana: CSpecialFX::AddWeaponStreak utuh, tidak ada yang memanggilnya.
+// Dipanggil setelah senjata digambar (matriksnya sudah milik frame ini) dan tepat sebelum jejaknya digambar.
+static void (*o_FxRender)(void);
+static void (*o_StreakUpdate)(void);
+static void (*g_wsAdd)(int);
+static char* (*g_wsFight)(void*);
+static const char* g_wsCombo; // CTaskSimpleFight::m_aComboData, 0x88 per jurus; +8 = saat pukulan kena, per serangan
+static bool WsSwing(const char* fight) { // sekitar saat pukulannya kena; ancang-ancang dan gerak pulangnya tidak ikut
+    const char* anim = *(char* const*)(fight + 0x28);
+    const int combo = *(const int8_t*)(fight + 0x38), move = *(const int8_t*)(fight + 0x39);
+    if (!anim || combo < 4 || combo > 15 || move < 0 || move > 4 || fight[0x3B] == 2) return false; // 2 = menangkis
+    const float t = *(const float*)(anim + 0x38) - *(const float*)(g_wsCombo + (combo - 4) * 0x88 + 8 + move * 4);
+    return *(const float*)(anim + 0x30) > 0.5f && t > -0.2f && t < 0.12f;
+}
+static void h_FxRender(void) {
+    char* ped = g_lzPed(-1);
+    if (ped && !*g_sbCut) {
+        const int8_t slot = *(int8_t*)(ped + 0x8DC);
+        const int gun = slot >= 0 && slot <= 12 ? *(int*)(ped + 0x730 + slot * 32) : 0;
+        if ((gun == 2 || gun == 5 || gun == 8) && *(void**)(ped + 0x650) && !(ped[0x585] & 1)) {
+            const char* fight = g_wsFight(*(void**)(ped + 0x538));
+            if (fight && WsSwing(fight)) g_wsAdd(gun);
+        }
+    }
+    o_FxRender();
+}
+// Jejaknya diingat 3 frame, jadi di 60-120 fps panjangnya tinggal seperempat. Digeser 30 kali sedetik; ujungnya tetap tiap frame.
+static void h_StreakUpdate(void) {
+    static float acc;
+    acc += *g_sbStep;
+    if (acc < 1.6f) return;
+    acc = acc > 3.2f ? 0 : acc - 1.6f;
+    o_StreakUpdate();
+}
+
+// --- GA1 sopir bereaksi saat mobilnya ditodong. Peristiwanya (CEventGunAimedAt) dan tugas "keluar mobil lalu angkat tangan"
+// sudah lengkap, tapi AddGunAimedAtEventToVehicleOccupants tidak pernah dipanggil, dan data keputusan ped mematikan reaksinya
+// untuk orang di dalam mobil. Di sini reaksinya dipilih langsung, jadi datanya tidak perlu diubah.
+typedef struct { uintptr_t vt; int time; bool acc, first; int16_t task; int16_t face; char* by; char* pad; } GaEvent;
+_Static_assert(offsetof(GaEvent, task) == 0xE && offsetof(GaEvent, by) == 0x18, "letak data CEventGunAimedAt");
+static void (*g_gaNew)(GaEvent*, char*);
+static void (*g_gaEnd)(GaEvent*);
+static void* (*g_gaAdd)(void*, GaEvent*, bool);
+static bool (*g_gaFriend)(const void*, const void*);
+static void (*g_gaSay)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t);
+static struct { char* ped; int64_t at; } g_gaSeen[8]; // yang baru bereaksi
+static char* GaTarget(char* ped) { // kendaraan di ujung bidikan, paling jauh 25 m
+    V3S from, to;
+    if (!LzAim(ped, true, &from, &to)) return NULL;
+    char* hit = *(char**)(ped + 0x8E0);
+    if (!hit) {
+        float col[16] = {0};
+        void *who = NULL, *was = *g_lzIgnore;
+        *g_lzIgnore = ped;
+        const bool any = g_lzLos(&from, &to, col, &who, true, true, true, true, true, false, false, true);
+        *g_lzIgnore = was;
+        if (!any) return NULL;
+        hit = (char*)who;
+    }
+    if (hit && (hit[0x5A] & 7) == 3) hit = (hit[0x585] & 1) ? *(char**)(hit + 0x708) : NULL; // orangnya yang kena
+    if (!hit || (hit[0x5A] & 7) != 2) return NULL;
+    const float *a = LzMat(ped), *b = LzMat(hit);
+    if (!a || !b) return NULL;
+    const float x = a[12] - b[12], y = a[13] - b[13], z = a[14] - b[14];
+    return x * x + y * y + z * z < 25 * 25 ? hit : NULL;
+}
+static int GaTask(const char* ped, const char* player, const char* car) { // 0 = tidak bereaksi
+    const int type = *(const int*)(ped + 0x720);
+    if (type >= 7 && type <= 16) return g_gaFriend(*(void* const*)(ped + 0x538), player) ? 0 : 1000; // geng: turun dan melawan
+    if (type != 4 && type != 5 && type < 20) return 0; // polisi, medis, pemadam, pemain
+    const float* v = (const float*)(car + 0x68);
+    const bool slow = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 0.12f * 0.12f;
+    return slow && rand() % 100 < 60 ? 601 : 726; // keluar mobil & angkat tangan, atau tancap gas
+}
+static bool GaPed(char* ped, char* player, char* car, int64_t now) {
+    if (!ped || ped == player || (uint8_t)ped[0x548] != 1) return false; // hanya orang acak, bukan milik misi
+    int old = 0;
+    for (int i = 0; i < 8; i++) {
+        if (g_gaSeen[i].ped == ped && now - g_gaSeen[i].at < 10000) return false;
+        if (g_gaSeen[i].at < g_gaSeen[old].at) old = i;
+    }
+    const int task = GaTask(ped, player, car);
+    if (!task) return false;
+    GaEvent ev;
+    memset(&ev, 0, sizeof ev);
+    g_gaNew(&ev, player);
+    ev.task = (int16_t)task; // sudah terisi = data keputusan tidak ditanya
+    const bool ok = g_gaAdd(*(char**)(ped + 0x538) + 0xC8, &ev, false) != NULL; // ditolak kalau tidak melihat pemain
+    g_gaEnd(&ev);
+    if (ok) { g_gaSeen[old].ped = ped; g_gaSeen[old].at = now; }
+    return ok;
+}
+static void GaFrame(void) {
+    static int64_t next;
+    static char* last;
+    static int held;
+    const int64_t now = VbNow();
+    if (now < next) return;
+    next = now + 100;
+    char* player = g_lzPed(-1);
+    char* car = player && !*g_sbCut && !*g_phUser && !*g_phCode && !(player[0x585] & 1) ? GaTarget(player) : NULL;
+    if (car != last) held = 0;
+    last = car;
+    if (!car || ++held < 3) return; // sapuan sekilas tidak dihitung
+    const int type = *(int*)(car + 0x738);
+    if (!(type >= 0 && type <= 2) && type != 9 && type != 10) return; // mobil, truk monster, ATV, motor, sepeda
+    if ((uint8_t)car[0x610] == 2) return;                            // kendaraan misi
+    bool any = GaPed(*(char**)(car + 0x5A0), player, car, now);
+    const int seats = (uint8_t)car[0x5EC] < 8 ? (uint8_t)car[0x5EC] : 8;
+    if (!*(char**)(car + 0x5A0)) for (int i = 0; i < seats; i++) any |= GaPed(*(char**)(car + 0x5A8 + i * 8), player, car, now); // sopirnya sudah turun
+    const int8_t slot = *(int8_t*)(player + 0x8DC);
+    if (any && *(int*)(player + 0x730 + slot * 32) != 23) g_gaSay(player, 176, 0, 1, 0, 0, 0); // "angkat tangan!", kecuali pistol peredam
+}
+
+// --- GN1 bintik film. CPostEffects::Grain di Android kosong; PC menggambarnya saat hujan, kacamata malam, dan inframerah.
+// Tekstur bintiknya dibuat sekali lalu digeser acak 30 kali sedetik (PC mengisi ulang 256x256 tiap frame).
+static void (*g_gnQuad)(float, float, float, float, uint8_t, uint8_t, uint8_t, uint8_t, void*);
+static void (*g_gnUv)(float, float, float, float, float, float, float, float);
+static void (*g_gnUvBack)(void);
+static bool (*g_gnCamDry)(void);
+static bool (*g_gnPedDry)(void);
+static bool (*g_gnOutside)(void);
+static const bool *g_gnNight, *g_gnInfra;
+static const int *g_gnNightPow, *g_gnInfraPow;
+static const float *g_gnRain, *g_gnUnder;
+static int GnAlpha(void) {
+    static float wet; // sama dengan PC: naik/turun 1 per frame 30 fps, paling tinggi 128
+    const float* c = LzMat(g_lzCam);
+    const bool dry = g_gnCamDry() || g_gnPedDry() || *g_gnUnder > 0 || !g_gnOutside() || !c || c[14] > 900;
+    const float goal = dry || *g_pfVisuals < 1 ? 0 : fminf(fmaxf(*g_gnRain, 0), 1) * 128, step = *g_sbStep * 0.6f;
+    wet = wet < goal ? fminf(wet + step, goal) : fmaxf(wet - step * (dry ? 4 : 1), goal);
+    int a = (int)(wet * 0.25f);
+    if (!*g_sbCut) a += (*g_gnNight ? *g_gnNightPow : 0) + (*g_gnInfra ? *g_gnInfraPow : 0);
+    return a < 0 ? 0 : a > 112 ? 112 : a;
+}
+static void* GnTexture(void) {
+    static void* ras;
+    static bool tried;
+    if (tried) return ras;
+    tried = true;
+    void* r = rs_RasterCreate(256, 256, 32, 0x504); // 8888, tekstur biasa
+    uint8_t* px = r ? rs_RasterLock(r, 0, 5) : NULL;
+    const int stride = px ? RsStride(r) : 0;
+    if (stride < 256 * 4) { if (r) rs_RasterDestroy(r); LOGW("GN1 tekstur bintik gagal dibuat"); return NULL; }
+    uint32_t s = 0x9E3779B9u;
+    for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) {
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        memset(px + y * stride + x * 4, (int)(s >> 24), 4);
+    }
+    rs_RasterUnlock(r);
+    return ras = r;
+}
+static void GnDraw(void) {
+    const int a = GnAlpha();
+    if (!a) return;
+    void* ras = GnTexture();
+    if (!ras) return;
+    if (g_gnAlt()) g_phFlush(); // gambar 3D-nya dipindah dulu ke layar, supaya bintiknya di atasnya dan di bawah HUD
+    const float w = (float)g_phW(), h = (float)g_phH(), v = 432 / 256.0f, u = v * w / fmaxf(h, 1); // satu bintik = 1/432 tinggi layar
+    uint32_t s = *g_qkMs / 33 * 2654435761u;
+    s ^= s >> 15;
+    const float x = (float)(s & 255) / 256, y = (float)(s >> 8 & 255) / 256;
+    g_grRsStore();
+    g_grRsBegin();
+    g_grRsSet(1, ras); // di Android ulangan & penghalusan disimpan per tekstur, jadi teksturnya dipasang dulu
+    g_grRsSet(2, (void*)1);
+    g_grRsSet(9, (void*)2);
+    g_gnUv(x, y, x + u, y, x + u, y + v, x, y + v);
+    g_gnQuad(0, 0, w, h, 255, 255, 255, (uint8_t)a, ras);
+    g_gnUvBack();
+    g_grRsRestore();
+}
+
+static void InstallUnused2(void* h) {
+    g_wsAdd = (void (*)(int))Sym(h, "_ZN10CSpecialFX15AddWeaponStreakEi");
+    g_wsFight = (char* (*)(void*))Sym(h, "_ZNK16CPedIntelligence15GetTaskFightingEv");
+    g_wsCombo = (const char*)Sym(h, "_ZN16CTaskSimpleFight12m_aComboDataE");
+    if (g_wsAdd && g_wsFight && g_wsCombo && g_lzPed && g_sbCut && g_sbStep) {
+        PatchBL("WS1 jejak ayunan senjata", 0x4D8978, 0x97F5111E, (void*)h_FxRender, (void**)&o_FxRender);
+        PatchBL("WS1 panjang jejak di fps tinggi", 0x6E4A8C, 0x9400002F, (void*)h_StreakUpdate, (void**)&o_StreakUpdate);
+    } else { LOGW("LEWATI WS1 jejak ayunan senjata"); g_skip += 2; }
+    g_gaNew = (void (*)(GaEvent*, char*))Sym(h, "_ZN16CEventGunAimedAtC1EP4CPed");
+    g_gaEnd = (void (*)(GaEvent*))Sym(h, "_ZN16CEventGunAimedAtD1Ev");
+    g_gaAdd = (void* (*)(void*, GaEvent*, bool))Sym(h, "_ZN11CEventGroup3AddER6CEventb");
+    g_gaFriend = (bool (*)(const void*, const void*))Sym(h, "_ZNK16CPedIntelligence14IsFriendlyWithERK4CPed");
+    g_gaSay = (void (*)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t))Sym(h, "_ZN4CPed3SayEtjfhhh");
+    if (g_gaNew && g_gaEnd && g_gaAdd && g_gaFriend && g_gaSay && o_FpTimer && g_lzLos && g_lzPed && g_lzTask && g_lzInfo && g_lzCam &&
+        g_lzFind3rd && g_lzIgnore && g_sbCut && g_phUser && g_phCode) { g_gaFrame = GaFrame; g_ok++; LOGI("OK GA1 sopir bereaksi saat ditodong"); }
+    else { LOGW("LEWATI GA1 sopir bereaksi saat ditodong"); g_skip++; }
+    g_gnAlt = (int (*)(void))Sym(h, "_Z21emu_IsAltRenderTargetv");
+    *(void**)&g_gnQuad = Sym(h, "_ZN12CPostEffects8DrawQuadEffffhhhhP8RwRaster");
+    *(void**)&g_gnUv = Sym(h, "_ZN12CPostEffects14DrawQuadSetUVsEffffffff");
+    g_gnUvBack = (void (*)(void))Sym(h, "_ZN12CPostEffects21DrawQuadSetDefaultUVsEv");
+    g_gnCamDry = (bool (*)(void))Sym(h, "_ZN10CCullZones9CamNoRainEv");
+    g_gnPedDry = (bool (*)(void))Sym(h, "_ZN10CCullZones12PlayerNoRainEv");
+    g_gnOutside = (bool (*)(void))Sym(h, "_ZN5CGame25CanSeeOutSideFromCurrAreaEv");
+    g_gnNight = (const bool*)Sym(h, "_ZN12CPostEffects14m_bNightVisionE");
+    g_gnInfra = (const bool*)Sym(h, "_ZN12CPostEffects17m_bInfraredVisionE");
+    g_gnNightPow = (const int*)Sym(h, "_ZN12CPostEffects26m_NightVisionGrainStrengthE");
+    g_gnInfraPow = (const int*)Sym(h, "_ZN12CPostEffects29m_InfraredVisionGrainStrengthE");
+    g_gnRain = (const float*)Sym(h, "_ZN8CWeather4RainE");
+    g_gnUnder = (const float*)Sym(h, "_ZN8CWeather14UnderWaternessE");
+    if (o_Draw2d && g_gnAlt && g_gnQuad && g_gnUv && g_gnUvBack && g_gnCamDry && g_gnPedDry && g_gnOutside && g_gnNight && g_gnInfra &&
+        g_gnNightPow && g_gnInfraPow && g_gnRain && g_gnUnder && g_phFlush && g_phW && g_phH && g_qkMs && g_lzCam && g_sbStep && g_sbCut &&
+        g_grRsStore && g_grRsBegin && g_grRsRestore && g_grRsSet && rs_RasterCreate && rs_RasterLock && rs_RasterUnlock && rs_RasterDestroy) {
+        g_gnDraw = GnDraw; g_ok++; LOGI("OK GN1 bintik film");
+    } else { LOGW("LEWATI GN1 bintik film"); g_skip++; }
 }
 
 static void* Sym(void* h, const char* s) {
@@ -9405,6 +9621,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallBlurLaser(h);
     InstallMagnetQuake(h);
     InstallPhoto(h);
+    InstallUnused2(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -9414,5 +9631,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 72, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 73, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

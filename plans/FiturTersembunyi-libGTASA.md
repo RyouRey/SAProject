@@ -5,6 +5,7 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Sudah diaktifkan (FixPatch)
 | Fitur | Versi |
 |---|---|
+| Jejak ayunan senjata, sopir bereaksi saat ditodong, bintik film | v1.73 (WS1, GA1, GN1) |
 | Mode foto | v1.70, v1.71 (PM1) |
 | Bidikan menempel, gempa | v1.69 (MG1, QK1) |
 | Blur saat ngebut & nitro, titik laser merah | v1.68 (SB1, LZ1) |
@@ -18,15 +19,12 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 | Fitur | Yang masih ada | Yang kurang | Ukuran |
 |---|---|---|---|
 | Gelombang panas, riak bawah air | `CPostEffects::Render` (jalur PC) | menyalin layar cara PC, harus ditulis ulang untuk Android | besar (dilewati) |
-| Bintik film saat hujan, kacamata malam, dan inframerah | setelan skrip dan kekuatan hujan | `CPostEffects::Grain` kosong (1 instruksi), gambarnya ditulis ulang | kecil |
 
 ## Kode utuh yang tidak pernah dipanggil
 Dicari dengan peta pemanggil seluruh `libGTASA.so`: 17.088 fungsi, 4.797 tidak pernah dicapai. Sebagian besar pustaka (gambar, suara, zlib), menu PC lama, dan fungsi yang isinya sudah disalin ke pemanggilnya. Setelah itu disaring, yang berguna untuk game:
 
 | Fitur | Fungsi | PC | Yang kurang | Ukuran |
 |---|---|---|---|---|
-| Jejak ayunan tongkat bisbol, tongkat golf, katana | `CSpecialFX::AddWeaponStreak` | tidak dipakai | panggil saat senjata diayun | kecil |
-| Isi mobil ikut bereaksi saat ditodong | `CEventGunAimedAt::AddGunAimedAtEventToVehicleOccupants` | tidak ada di gta-reversed | pemicu saat membidik mobil | kecil-sedang |
 | Perintah kumpul untuk anggota geng | `CPedGroup::PlayerGaveCommand_Gather`, `CFormation::GenerateGatherDestinations*` | tidak dipakai | tombol | sedang |
 | Mobil jalan sendiri | `CCarCtrl::SteerPlayerWhilstCruising`, `PickNextNodeForPlayer` | tidak ada di gta-reversed | tombol, awal rute, cara berhenti | sedang-besar |
 | Polisi menghentikan pejalan kaki | `CTaskComplexPresentIDToCop` (menghadap polisi, angkat tangan 3 detik) | tidak ada di gta-reversed | pemicu dan tugas untuk polisinya | sedang |
