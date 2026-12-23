@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.77
+# FixPatch (mod AML) v1.78
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.77 lengkap: `selesai: 465 fix terpasang, 0 dilewati`, atau 474 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `457 fix terpasang, 1 dilewati` (466 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.78 lengkap: `selesai: 470 fix terpasang, 0 dilewati`, atau 479 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `462 fix terpasang, 1 dilewati` (471 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -901,3 +901,18 @@ Yang ditambahkan hanya jembatannya: mobil CJ bisa mulai dari mana saja, jadi ia 
 v1.75 dan v1.76 memakai lapisan kemudi tambahan (AP2). Dibuang: di dalam game hasilnya lebih buruk daripada warga.
 
 Diuji dengan `tools/build/test_rail.py`: fungsi asli libGTASA.so 2.10 dijalankan di emulator dengan data jalan asli, 24 tempat acak, 30/60/120 fps, 2 menit, disenggol tiap 25 detik. Semua naik ke rel (rata-rata sekitar 2 detik) dan naik lagi sesudah disenggol. Lalu lintas, tabrakan, dan lampu di situ tiruan. **Belum diuji di dalam game.**
+
+## Batch 69 (v1.78, kode yang tidak pernah dipanggil: kehidupan jalan)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| CG1 | `CPopulation::PlaceMallPedsAsStationaryGroup` tidak pernah dipanggil dan hanya mau di interior nomor 4 (sisa mal Vice City); pengatur giliran bicara `CPedGroupDefaultTaskAllocatorChat` juga tidak pernah terpakai | 2-4 warga berdiri melingkar di trotoar dan bicara bergantian |
+| CR1 | `CPopulation::AddDeadPedInFrontOfCar` tidak pernah dipanggil (di PC juga) | sesekali ada orang tertabrak di jalan yang sedang dituju CJ |
+
+- CG1: muncul saat game hendak memunculkan pasangan pejalan kaki (45% di antaranya), jadi tempat, kepadatan, dan batas jumlah orangnya tetap diatur game. Paling banyak 2 kelompok sekaligus. Tidak saat hujan atau kerusuhan. Kadang ada yang memegang rokok atau botol (bawaan kode kelompok game).
+- CG1: orangnya bereaksi sendiri-sendiri seperti warga biasa. Tanpa itu mereka memakai otak geng dan menyerbu CJ bersama-sama.
+- CR1: yang pertama 1,5-2,5 menit sesudah main, berikutnya tiap 6-11 menit. Dipilih mobil warga tanpa penumpang, 60-135 m di depan CJ, tidak saat misi, berbintang, perang geng, atau di dalam gedung. Kalau tidak ada yang cocok, dicoba terus tiap setengah detik.
+- CR1: sopirnya turun, mendekati korban, berdiri sekitar 1-1,5 menit, lalu pergi dengan mobilnya. Korbannya bertahan sampai 2,5 menit (mayat biasa 30 detik) dan ambulans boleh datang untuk satu korban ini; mayat lain tetap perlu dua seperti aslinya.
+- Log: `CG1 kelompok mengobrol: 3 orang di X Y Z` dan `CR1 kecelakaan di X Y, N m dari CJ`.
+
+Diuji dengan `tools/build/test_street.py`: kodenya dijalankan bersama fungsi asli libGTASA.so 2.10 di emulator (penempatan, giliran bicara, korban, tugas sopir). Tanah, tabrakan, dan tampilan di situ tiruan. **Belum diuji di dalam game.**

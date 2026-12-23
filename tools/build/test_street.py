@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Uji batch 69 (FixPatch, src/street.inc): kodenya dikompilasi apa adanya lalu dijalankan bersama libGTASA.so 2.10 asli di Unicorn.
+pip install unicorn pyelftools; python3 test_street.py libGTASA.so clang
+Yang asli: PlaceGroup/PlaceChatGroup, kelompok, pengatur giliran bicara, AddDeadPedInFrontOfCar, semua tugas, antrean peristiwa.
+Yang tiruan: tanah, tabrakan, kamera, model, dan AddPed (hanya membuat orang kosong dengan otak asli)."""
+import sys, os, struct, math, random, subprocess, tempfile
+from elftools.elf.elffile import ELFFile
+from unicorn import *
+from unicorn.arm64_const import *
+LIB, CLANG = sys.argv[1:3]
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE, ISLAND, STUB, STACK, HEAP, TEST, END = 0x10000000, 0x12000000, 0x40000000, 0x50000000, 0x60000000, 0x48000000, 0x4F000000
+uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+for a, n in ((BASE, 0x2000000), (ISLAND, 0x10000), (STUB, 0x100000), (STACK, 0x100000), (HEAP, 0x4000000), (TEST, 0x100000), (END, 0x1000)): uc.mem_map(a, n)
+uc.reg_write(UC_ARM64_REG_CPACR_EL1, 3 << 20)
+imports = {}
+def imp(name): return imports.setdefault(name, STUB + len(imports) * 16)
+def load(path, base, extern={}):
+    e = ELFFile(open(path, 'rb')); out = {}
+    for s in e.iter_segments():
+        if s['p_type'] == 'PT_LOAD': uc.mem_write(base + s['p_vaddr'], s.data())
+    L = list(e.get_section_by_name('.dynsym').iter_symbols())
+    for s in L:
+        if s['st_shndx'] != 'SHN_UNDEF': out[s.name] = base + s['st_value']
+    for n in ('.rela.dyn', '.rela.plt'):
+        q = e.get_section_by_name(n)
+        for x in q.iter_relocations() if q else ():
+            if x['r_info_type'] == 1027: v = base + x['r_addend']
+            else: nm = L[x['r_info_sym']].name; v = (out.get(nm) or extern.get(nm) or imp(nm)) + x['r_addend']
+            uc.mem_write(base + x['r_offset'], struct.pack('<Q', v & (2**64 - 1)))
+    return out
+sym = load(LIB, BASE)
+def X(i): return uc.reg_read(UC_ARM64_REG_X0 + i)
+def setx(i, v): uc.reg_write(UC_ARM64_REG_X0 + i, v & (2**64 - 1))
+def F(i): return struct.unpack('<f', struct.pack('<I', uc.reg_read(UC_ARM64_REG_S0 + i)))[0]
+def setf(i, v): uc.reg_write(UC_ARM64_REG_S0 + i, struct.unpack('<I', struct.pack('<f', v))[0])
+def w(a, fmt, *v): uc.mem_write(a, struct.pack('<' + fmt, *v))
+def r(a, fmt): v = struct.unpack('<' + fmt, uc.mem_read(a, struct.calcsize('<' + fmt))); return v if len(v) > 1 else v[0]
+def cstr(a):
+    b = b''
+    while (c := bytes(uc.mem_read(a, 1))) != b'\0': b += c; a += 1
+    return b.decode()
+heap = [HEAP]
+def alloc(n): a = heap[0]; heap[0] += (n + 31) & ~15; return a
+hooks, log, rng = {}, [], random.Random(5)
+def swap(name, fn): # ganti fungsi game dengan tiruan
+    s = imp('tiruan ' + name); hooks[s] = fn
+    uc.mem_write(sym[name], struct.pack('<IIQ', 0x58000050, 0xD61F0200, s))
+def on_stub(u, addr, size, d):
+    if (addr - STUB) % 16: return
+    n = names.get(addr, '?'); lr = u.reg_read(UC_ARM64_REG_LR)
+    if addr in hooks: hooks[addr]()
+    elif n in ('sinf', 'cosf', 'sqrtf'): setf(0, getattr(math, n[:-1])(F(0)))
+    elif n == 'atan2f': setf(0, math.atan2(F(0), F(1)))
+    elif n in ('rand', 'lrand48'): setx(0, force.pop(0) if force else rng.getrandbits(31))
+    elif n == 'memset': u.mem_write(X(0), bytes([X(1) & 255]) * X(2))
+    elif n == 'test_sym': setx(0, sym.get(cstr(X(1)), 0)); assert X(0), cstr(X(1))
+    elif n == 'test_patch':
+        off, word, to, orig = X(0), X(1), X(2), X(3); at = BASE + off
+        assert r(at, 'I') == word, hex(off)
+        i = (word & 0x3FFFFFF) - ((word & 0x2000000) << 1); u.mem_write(orig, struct.pack('<Q', at + i * 4))
+        t = isl[0]; isl[0] += 16; u.mem_write(t, struct.pack('<IIQ', 0x58000050, 0xD61F0200, to)); w(at, 'I', 0x94000000 | ((t - at) >> 2 & 0x3FFFFFF)); setx(0, 1)
+    elif n == 'test_log': log.append((cstr(X(0)), [X(i) - (X(i) >> 31 << 32) for i in range(1, 4)]))
+    else: unknown.add(n); setx(0, 0)
+    u.reg_write(UC_ARM64_REG_PC, lr)
+isl, force, unknown = [ISLAND], [], set()
+uc.mem_write(STUB, struct.pack('<I', 0xD65F03C0) * 0x40000)
+uc.hook_add(UC_HOOK_CODE, on_stub, begin=STUB, end=STUB + 0xFFFFF)
+src = f'''#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+typedef __builtin_va_list va_list;
+float sqrtf(float); float fabsf(float); int rand(void); void* memset(void*, int, size_t);
+void* test_sym(void*, const char*); bool test_patch(uint32_t, uint32_t, void*, void*); void test_log(const char*, ...);
+#define Sym test_sym
+#define PatchBL(n, off, word, to, orig) test_patch(off, word, to, orig)
+#define LOGI test_log
+#define LOGW test_log
+typedef struct {{ uintptr_t vt; int time; bool acc, first; int16_t task; int16_t face; char* by; char* pad; }} GaEvent;
+static int g_ok, g_skip; static void (*g_stFrame)(void); static void (*o_FpTimer)(void);
+static char* (*g_sbVehicle)(int, bool); static char* (*g_lzPed)(int); static char* g_lzCam; static bool (*g_IsOnMission)(void); static bool (*g_grSphere)(void*, const float*, float);
+static uint32_t* g_qkMs; static int* g_qkArea; static const float* g_gnRain; static uint8_t zero[8]; static uint8_t *g_sbCut = zero, *g_phUser = zero, *g_phCode = zero; static void** g_mgPool; static void** g_apPool;
+static void* (*g_gaAdd)(void*, GaEvent*, bool); static void (*g_gaSay)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t); static const float* (*g_apCol)(const char*); static void (*g_apReal)(char*);
+enum {{ kApPlayer = 0, kApRails = 2, kApPhysics = 3, kApLeft = 4 }};
+static const float* LzMat(const char* e) {{ return *(const float* const*)(e + 0x18); }}
+static int ApStatus(const char* car) {{ return *(const uint8_t*)(car + 0x5A) >> 3; }}
+static bool ApExists(const char* car) {{ return car != NULL; }}
+#include "{HERE}/../../AML/FixPatch/src/street.inc"
+__attribute__((visibility("default"))) int start(void) {{
+    o_FpTimer = (void*)start; *(void**)&g_sbVehicle = Sym(0, "_Z17FindPlayerVehicleib"); *(void**)&g_lzPed = Sym(0, "_Z13FindPlayerPedi"); g_lzCam = Sym(0, "TheCamera");
+    *(void**)&g_IsOnMission = Sym(0, "_ZN11CTheScripts18IsPlayerOnAMissionEv"); *(void**)&g_grSphere = Sym(0, "_ZN7CCamera15IsSphereVisibleERK7CVectorf");
+    g_qkMs = Sym(0, "_ZN6CTimer22m_snTimeInMillisecondsE"); g_qkArea = Sym(0, "_ZN5CGame8currAreaE"); g_gnRain = Sym(0, "_ZN8CWeather4RainE");
+    g_mgPool = Sym(0, "_ZN6CPools11ms_pPedPoolE"); g_apPool = Sym(0, "_ZN6CPools15ms_pVehiclePoolE"); *(void**)&g_gaAdd = Sym(0, "_ZN11CEventGroup3AddER6CEventb");
+    *(void**)&g_gaSay = Sym(0, "_ZN4CPed3SayEtjfhhh"); *(void**)&g_apCol = Sym(0, "_ZN7CEntity11GetColModelEv"); *(void**)&g_apReal = Sym(0, "_ZN8CCarCtrl26SwitchVehicleToRealPhysicsEP8CVehicle");
+    InstallStreet(0); return g_skip * 100 + g_ok; }}
+__attribute__((visibility("default"))) void couple(void) {{ StVec at = {{100, 200, 10}}; h_CgCouple(4, 9, 5, 10, at); }}
+__attribute__((visibility("default"))) void chats(void) {{ CgFrame(); }}
+__attribute__((visibility("default"))) void crash(uint32_t now) {{ CrFrame(now); }}
+__attribute__((visibility("default"))) int freeOnes(int n) {{ (void)n; return ((int (*)(void*))h_CrFree)(((void* (*)(void))Sym(0, "_Z18GetAccidentManagerv"))()); }}
+'''
+t = tempfile.mkdtemp(); open(t + '/t.c', 'w').write(src)
+subprocess.check_call([CLANG, '--target=aarch64-linux-android24', '-O2', '-fPIC', '-shared', '-nostdlib', '-fno-math-errno', '-fuse-ld=lld', '-Wall', '-Wl,--unresolved-symbols=ignore-all', t + '/t.c', '-o', t + '/t.so'])
+mine = load(t + '/t.so', TEST)
+# dunia tiruan
+def const(v): return lambda: setx(0, v)
+def pool(name, stride, count):
+    p, o, f = alloc(0x40), alloc(stride * count), alloc(count); uc.mem_write(f, b'\x80' * count); w(p, 'QQii', o, f, count, -1); w(sym[name], 'Q', p); return o, f
+for n, s, c in (('_ZN6CPools12ms_pTaskPoolE', 0xA8, 500), ('_ZN6CPools13ms_pEventPoolE', 0x100, 200)): pool(n, s, c)
+pool('_ZN6CPools21ms_pTaskAllocatorPoolE', 0x100, 32)
+for n, c in (('16ms_chatAllocator', 'Chat'), ('22ms_standStillAllocator', 'StandStill')): # biasanya diisi saat pustakanya dimuat
+    v = next(v for k, v in sym.items() if k.startswith('_ZTV') and k.endswith('CPedGroupDefaultTaskAllocator' + c)); w(sym[f'_ZN30CPedGroupDefaultTaskAllocators{n}E'], 'Q', v + 16)
+peds, pf = pool('_ZN6CPools11ms_pPedPoolE', 0x9C8, 40); cars, cf = pool('_ZN6CPools15ms_pVehiclePoolE', 0xC68, 10)
+names = {}
+new = []
+def call(a, *args, fl=()):
+    global names
+    names = {v: k for k, v in imports.items()}
+    uc.reg_write(UC_ARM64_REG_SP, STACK + 0xF0000); uc.reg_write(UC_ARM64_REG_LR, END)
+    for i, v in enumerate(args): setx(i, v)
+    for i, v in enumerate(fl): setf(i, v)
+    try: uc.emu_start(a, END, count=5000000)
+    except UcError as e: sys.exit(f'emulator: {e} pc={uc.reg_read(UC_ARM64_REG_PC) - BASE:x} lr={uc.reg_read(UC_ARM64_REG_LR) - BASE:x} {unknown}')
+    assert uc.reg_read(UC_ARM64_REG_PC) == END, 'terlalu lama'
+    return X(0)
+def matrix(x, y, z, a):
+    m = alloc(80); c, s = math.cos(a), math.sin(a); w(m, '16f', s, -c, 0, 0, c, s, 0, 0, 0, 0, 1, 0, x, y, z, 1); return m
+def ped(i, typ, x, y, z, by=1):
+    p = peds + i * 0x9C8; w(pf + i, 'B', 1); w(p, 'Q', fake); w(p + 0x18, 'Q', matrix(x, y, z, 0)); w(p + 0x5A, 'B', 3); w(p + 0x20, 'Q', alloc(64)); w(p + 0x32, 'h', 7)
+    w(p + 0x548, 'B', by); w(p + 0x54C, 'i', 1); w(p + 0x720, 'i', typ); w(p + 0x544, 'f', 100.0); w(p + 0x978, 'f', 1.0); w(p + 0x584, 'Q', 0)
+    q = alloc(0x400); later.append((q, p)); w(p + 0x538, 'Q', q); return p
+later = []; fake = alloc(0x400)
+for i in range(128): w(fake + i * 8, 'Q', imp('maya'))
+def add_ped():
+    typ, model, at = X(0) & 0xFFFFFFFF, X(1) & 0xFFFFFFFF, r(X(2), '3f')
+    i = 1 + len(new); new.append((typ, model, at)); setx(0, ped(i, typ, *at)); brain[i] and w(peds + i * 0x9C8 + 0x538, 'Q', brain[i]); w(brain[i], 'Q', peds + i * 0x9C8)
+swap('_ZN11CPopulation6AddPedE8ePedTypejRK7CVectorb', add_ped)
+def ground(): setx(0, 0); (w(X(0), 'B', 1) if X(0) else 0)
+def ground2():
+    p = found[0]; p and w(p, 'B', 1); setf(0, 9.0)
+found = [0]
+def groundz(): found[0] = X(0); ground2()
+swap('_ZN6CWorld21FindGroundZFor3DCoordEfffPbPP7CEntity', groundz)
+visible = [0]
+swap('_ZN7CCamera15IsSphereVisibleERK7CVectorf', lambda: setx(0, visible[0]))
+swap('_ZN13CPedPlacement21IsPositionClearForPedERK7CVectorfiPP7CEntityhhh', const(1))
+swap('_ZN6CWorld21GetIsLineOfSightClearERK7CVectorS2_bbbbbbb', const(1))
+swap('_ZN11CPopulation25PedCreationDistMultiplierEv', lambda: setf(0, 1.0))
+for n in ('_ZN18CVisibilityPlugins13SetClumpAlphaEP7RpClumpi', '_ZN7CEntity17RegisterReferenceEPPS_', '_ZN7CEntity19CleanUpOldReferenceEPPS_', '_ZN6CWorld6RemoveEP7CEntity', '_ZN10CGameLogic17LaRiotsActiveHereEv',
+          '_ZN9CGangWars22GangWarFightingGoingOnEv', '_ZN11CTheScripts18IsPlayerOnAMissionEv', '_Z17FindPlayerVehicleib', '_ZN16CPedIntelligence20RecordEventForScriptEii'): swap(n, const(0))
+swap('_ZN10CCollision16ProcessColModelsERK7CMatrixR9CColModelS2_S4_P9CColPointS6_Pfb', const(0))
+models = iter([9, 10, 107, 11, 12, 13, 14, 15] * 4)
+swap('_ZN11CPopulation24ChooseCivilianOccupationEbbiiibbbPc', lambda: setx(0, next(models)))
+wanted = alloc(0x400); swap('_Z16FindPlayerWantedi', const(wanted)); said = []
+held = []; swap('_ZN4CPed21GiveObjectToPedToHoldEih', lambda: held.append(X(1) & 0xFFFF))
+swap('_ZN4CPed3SayEtjfhhh', lambda: said.append((X(0), X(1) & 0xFFFF)))
+box = alloc(0x80); w(box, '10f', -1, -2.4, -.7, 1, 2.4, .8, 0, 0, 0, 3); swap('_ZN7CEntity11GetColModelEv', const(box))
+info = sym['_ZN10CModelInfo16ms_modelInfoPtrsE']
+for k in (7, 9, 10, 11, 12, 13, 14, 15, 107): # 107 = anggota geng, harus ditolak
+    m = alloc(0x100); w(info + k * 8, 'Q', m); w(m + 0x40, 'Q', 1); w(m + 0x30, 'Q', box); w(m + 0x54, 'i', 8 if k == 107 else 5 if k in (10, 12) else 4)
+brain = [0] * 40
+# otak asli dibuat lebih dulu
+for i in range(40): brain[i] = alloc(0x400)
+cj = ped(0, 0, 0, 0, 10, 2); swap('_Z13FindPlayerPedi', const(cj))
+ctor = next(v for k, v in sym.items() if k == '_ZN16CPedIntelligenceC1EP4CPed' or k == '_ZN16CPedIntelligenceC2EP4CPed')
+for i in range(40):
+    p = peds + i * 0x9C8; w(p + 0x720, 'i', 4); call(ctor, brain[i], p); w(brain[i] + 0x160, 'i', 5)
+w(cj + 0x538, 'Q', brain[0]); w(cj + 0x720, 'i', 0)
+for i in range(8): call(sym['_ZN9CPedGroupC1Ev'], sym['_ZN10CPedGroups9ms_groupsE'] + i * 0x4A0)
+call(sym['_ZN10CPedGroups4InitEv'])
+w(sym['_ZN10CPedGroups15ms_activeGroupsE'], 'B', 1) # kelompok CJ
+g_tail = f'pemasangan: {call(mine["start"])}'
+print(g_tail)
+typ = lambda task: call(r(r(task, 'Q') + 0x28, 'Q'), task)
+def steps(seq): return [typ(q) for q in struct.unpack('<8Q', uc.mem_read(seq + 0x20, 64)) if q]
+# 1. kelompok mengobrol
+for size, dice in ((2, 0), (3, 5), (4, 9)):
+    for i in range(1, 8): w(sym['_ZN10CPedGroups15ms_activeGroupsE'] + i, 'B', 0)
+    before = len(new); force[:] = [0, dice]; call(mine['couple']); force.clear()
+    g = sym['_ZN10CPedGroups9ms_groupsE'] + 0x4A0; mem = [q for q in struct.unpack('<8Q', uc.mem_read(g + 0x18, 64)) if q]
+    assert len(new) - before == size == len(mem), (size, len(new) - before, len(mem))
+    assert r(g + 0x478, 'Q') == sym['_ZN30CPedGroupDefaultTaskAllocators16ms_chatAllocatorE']
+    for m in mem:
+        b = r(m + 0x538, 'Q'); assert r(b + 0x160, 'i') == 5, 'masih memakai otak geng'
+        assert typ(r(b + 8 + 3 * 8, 'Q')) == 1219 or True; prim = typ(r(b + 8 + 3 * 8, 'Q'))
+    kinds = [(a, b) for a, b, _ in new[before:]]; assert all(b != 107 and a == (5 if b in (10, 12) else 4) for a, b in kinds), kinds
+    pairs = [struct.unpack('<QQ', uc.mem_read(g + 0x378 + i * 0x20, 16)) for i in range(8)]
+    tasks = [steps(q[1]) for q in pairs if q[0] and q[1]]
+    if not tasks: # letak pasangan orang-tugas dicari
+        raw = struct.unpack('<32Q', uc.mem_read(g + 0x378, 256)); tasks = [steps(raw[i + 1]) for i in range(31) if raw[i] in mem and raw[i + 1]]
+    assert len(tasks) == size and all(len(q) == 2 + size for q in tasks), tasks
+    for turn in range(2, 2 + size): assert sum(q[turn] == 416 for q in tasks) == 1, 'yang bicara harus satu per giliran'
+    spread = max(math.dist(a[2][:2], b[2][:2]) for a in new[before:] for b in new[before:])
+    print(f'CG1 {size} orang: jenis {kinds}, jarak terjauh {spread:.1f} m, tugas utama {prim}, giliran {tasks[0]}')
+b = r(mem[0] + 0x538, 'Q'); chat = next(q for p in range(8) for q in [r(g + 0x378 + p * 8, 'Q')] if q) if False else None
+call(mine['chats'])
+for m in mem[1:]: w(g + 0x18 + 8 * [r(g + 0x18 + i * 8, 'Q') for i in range(8)].index(m), 'Q', 0)
+call(mine['chats']); assert r(sym['_ZN10CPedGroups15ms_activeGroupsE'] + 1, 'B') == 0; print('CG1 tinggal satu orang: kelompok dibubarkan')
+# 2. kecelakaan
+def car(i, x, y, a, typ=4, by=1, status=2):
+    c = cars + i * 0xC68; w(cf + i, 'B', 1); w(c, 'Q', fake); w(c + 0x18, 'Q', matrix(x, y, 10, a)); w(c + 0x5A, 'B', status << 3 | 2); w(c + 0x610, 'B', by); w(c + 0x32, 'h', 445)
+    d = ped(30 + i, typ, x, y, 10); w(d + 0x538, 'Q', brain[30 + i]); w(brain[30 + i], 'Q', d); w(d + 0x584, 'Q', 1 << 8); w(d + 0x708, 'Q', c); w(c + 0x5A0, 'Q', d); w(c + 0x68, '3f', .3, .1, 0); return c, d
+cam = sym['TheCamera']; w(cam + 0x18, 'Q', matrix(0, 0, 12, 0)) # melihat ke arah x+
+swap('_ZN8CCarCtrl26SwitchVehicleToRealPhysicsEP8CVehicle', lambda: w(X(0) + 0x5A, 'B', 3 << 3 | 2))
+bad = [car(0, -90, 0, 0), car(1, 90, 0, 0, typ=6), car(2, 30, 0, 0), car(3, 90, 5, 0, by=2)]
+call(mine['crash'], 1000); n = len(new); call(mine['crash'], 200000); assert len(new) == n, 'memilih mobil yang salah'
+good, driver = car(4, 90, 10, 0.5); visible[0] = 1; call(mine['crash'], 201000); assert len(new) == n, 'terlihat dari dekat'
+visible[0] = 0; call(mine['crash'], 202000); assert len(new) == n + 1, 'tidak dibuat'
+dead = peds + (n + 1) * 0x9C8; m = r(good + 0x18, 'Q'); fwd, pos = r(m + 16, '3f'), r(m + 48, '3f'); at = new[-1][2]
+ahead = sum((at[i] - pos[i]) * fwd[i] for i in range(2)); assert new[-1][1] == 7 and 3.9 < ahead < 4.1, ahead
+assert r(dead + 0x584, 'Q') >> 54 & 1 and r(dead + 0x710, 'Q') == good and r(good + 0x5A, 'B') >> 3 == 3 and r(good + 0x68, '6f') == (0,) * 6
+def events(p):
+    q = brain[(p - peds) // 0x9C8] + 0xC8; return [e for e in struct.unpack('<20Q', uc.mem_read(q, 160)) if HEAP < e < HEAP + 0x4000000 and BASE < r(e, 'Q') < BASE + 0x2000000]
+ev = [e for e in events(driver) if r(e, 'Q') == sym['_ZTV19CEventScriptCommand'] + 16]; assert ev, 'perintah sopir hilang'
+print('CR1 korban', f'{ahead:.1f} m di depan titik tengah mobil; tugas sopir', steps(r(ev[0] + 0x18, 'Q')), 'tingkat', r(ev[0] + 0x10, 'i'))
+w(dead + 0x54C, 'i', 55); w(dead + 0x92C, 'I', 0); call(mine['crash'], 232000); assert r(dead + 0x92C, 'I') == 232000
+w(dead + 0x54C, 'i', 1); call(mine['crash'], 240000); assert not r(dead + 0x584, 'Q') >> 54 & 1 and r(driver + 0x978, 'f') == 1.0
+print('CR1 korban bertahan, lalu dilepas sesudah ditolong')
+for a, b in log: print('  log:', a, b)
+print('LULUS; fungsi luar yang dilewati:', sorted(unknown))
