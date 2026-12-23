@@ -1,4 +1,4 @@
-# ModernUI v0.10
+# ModernUI v0.11
 
 Menu modern untuk GTA SA Android 2.10 arm64, ditanam di APK.
 
@@ -7,8 +7,17 @@ Menu modern untuk GTA SA Android 2.10 arm64, ditanam di APK.
 - Tanpa log (file maupun logcat), tanpa ModernUI.ini (semua pengaturan memakai nilai bawaan), tanpa ModernUI.boot (mode aman)
 - Taruh di `lib/arm64-v8a/`, panggil `System.loadLibrary("ModernUI")` SESUDAH `loadLibrary("GTASA")`
 
+## Isi v0.11 (SAUtils di dalam ModernUI)
+- ModernUI terdaftar di AML sebagai SAUtils 1.6 (GUID `net.rusjj.gtasa.utils`, antarmuka `SAUtils`), tanpa mengubah nama `libModernUI.so`. Mod yang memerlukan SAUtils langsung jalan, `libSAUtils64.so` tidak perlu dipasang
+- Syarat: `libModernUI.so` dimuat sebelum `libAML.so`, dan AML yang mengekspor `ModsList::AddMod` (AML 1.x milik RusJJ). Kalau tidak ada, ModernUI jalan seperti biasa tanpa SAUtils
+- Kalau `libSAUtils64.so` masih ada di folder mods, AML menolaknya ("already loaded"), jadi tidak bentrok
+- Semua 63 fungsi SAUtils 1.6 tersedia (`sautils.cpp`): pengaturan, widget, tekstur, IMG, opcode, render, pool, ped, kendaraan. Urutan fungsinya dicek terhadap `isautils.h` asli
+- "Mods settings" hanya muncul kalau ada isinya
+- Beda dari SAUtils asli: `AddIMG` didaftarkan sebelum game membaca isi arsip, tombol tab dan `GetSettingValuePointer` memakai nomor yang benar, tombol mod untuk layar Start Game pindah ke menu awal
+- Kredit: SAUtils oleh RusJJ / AndroidModLoader, lisensi MIT (teksnya di `sautils.cpp`)
+
 ## Isi v0.10 (pengaturan mod lain, SAUtils)
-- Pengaturan yang ditambahkan mod lain lewat [SAUtils](https://github.com/AndroidModLoader/SAUtils) tampil dengan gaya ModernUI. Tidak ada nama mod di kode: yang dibaca menu game sesudah diubah mod, jadi muncul dan hilang sendiri. SAUtils (`libSAUtils64.so`) tetap dipasang sebagai mod AML biasa
+- Pengaturan yang ditambahkan mod lain lewat [SAUtils](https://github.com/AndroidModLoader/SAUtils) tampil dengan gaya ModernUI. Tidak ada nama mod di kode: yang dibaca menu game sesudah diubah mod, jadi muncul dan hilang sendiri. Di v0.10 `libSAUtils64.so` masih harus dipasang sendiri; sejak v0.11 tidak
   - "Mods settings" dan tab buatan mod menjadi kategori di kolom kiri, di pause (sesudah Language) dan di Options menu awal
   - baris mod di Controls, Game, Display, Audio, Language ikut tampil di layar itu
   - daftar pilihan, sakelar (teks bebas: Yes/No, Enabled/Disabled, ...), slider dengan teks buatan mod, dan tombol
@@ -16,7 +25,6 @@ Menu modern untuk GTA SA Android 2.10 arm64, ditanam di APK.
 - Layar dengan banyak baris dan kolom kiri dengan banyak kategori bisa digeser
 - Efek pengaturan mod dijalankan saat pindah kategori atau keluar, sama seperti di menu asli (aturan SAUtils)
 - LimitAdjustment dan SAUtils sama-sama memindahkan daftar arsip IMG: keduanya digabung ke daftar LimitAdjustment (`mods.cpp`)
-- Diketahui di SAUtils 1.6: `AddSettingsTabButton` dengan lokasi STB_Settings memakai nomor yang salah di dalam SAUtils sendiri, di menu asli pun begitu
 
 ## Isi v0.9.7
 - Layar loading memakai latar gradasi gelap yang sama dari awal sampai memudar (tidak berganti dari latar kota); bar terisi pelan di atas fade

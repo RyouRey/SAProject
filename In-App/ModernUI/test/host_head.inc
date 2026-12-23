@@ -26,6 +26,11 @@ bool SwapSlot(uint32_t slot, void* to, void** orig) { void** p = (void**)(B + sl
 #include "../ModernUI/src/settings.cpp"
 #include "../ModernUI/src/hub.cpp"
 #include "../ModernUI/src/mods.cpp"
+#include <dlfcn.h>
+static void* testDlopen(const char* n, int) { return n && (!strcmp(n, "libAML.so") || !strcmp(n, "libModernUI.so")) ? dlopen(nullptr, RTLD_NOW) : nullptr; }
+#define dlopen testDlopen
+#include "../ModernUI/src/sautils.cpp"
+#undef dlopen
 #include "../ModernUI/src/popup.cpp"
 #include "../ModernUI/src/loading.cpp"
 

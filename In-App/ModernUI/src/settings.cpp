@@ -24,8 +24,6 @@ void FlowRun(uint8_t* s, int i);
 static const uint32_t kScreenVt[] = {0x825C00, 0x825FE8, 0x8260A0, 0x826158, 0x826268}; // Controls, Game, Display, Audio, Language
 static const uint32_t kSelAction = 0x825F38, kSelSetting = 0x825F90, kSelRadio = 0x826210;
 
-struct Setting { void* pad0; const char** names; int value, pad14, min, max, pad20, type; }; // MobileSettings::settings, 40 byte
-static_assert(sizeof(Setting) == 40, "Setting");
 static const int kSettingCount = 37;       // milik game; nomor di atasnya dari mod lain (SAUtils)
 static const uint32_t kSettingsGot = 0x851498; // tabel yang sedang dipakai game: SAUtils memindahkannya
 

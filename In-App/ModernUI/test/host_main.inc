@@ -4,6 +4,7 @@ static void selFrame(uint8_t* parent, uint8_t* s, const char* out = nullptr) {
 }
 int g_savedSlot = -1;
 static void modsTest(uint8_t* set);
+static void sauTest();
 int main(int argc, char** argv) {
     B = (uint8_t*)calloc(1, 0xD40000);
     if (argc > 2) { SW = atoi(argv[1]); SH = atoi(argv[2]); }
@@ -403,5 +404,6 @@ int main(int argc, char** argv) {
           fadeV = 255; af(); assert(s_phaseAlpha < 0.6f);              // tidak naik lagi
           fadeV = 0; af(); assert(s_phaseStart == 0 && after == 5); }
     }
+    sauTest();
     printf("LULUS, suara %d/%d/%d, boot %d\n", sounds[1], sounds[2], sounds[3], bootFrames);
 }

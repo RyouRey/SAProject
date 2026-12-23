@@ -77,6 +77,9 @@ int   SettingsScreenIndex(uint8_t* s);      // 0 Controls .. 4 Language, 5 = lay
 bool  SideDrag(const SLayout& l, int st, float x, float y); // geser kolom kiri; true = jari sedang dipakai menggeser
 float EdgeFade(float y, float h, float top, float bottom);  // alpha benda yang keluar dari daerah daftar
 
+struct Setting { void* pad0; const char** names; int value, pad14, min, max, pad20, type; }; // MobileSettings::settings, 40 byte; pad14 = bawaan
+static_assert(sizeof(Setting) == 40, "Setting");
+
 // mods.cpp: menu yang ditambahkan mod lain (SAUtils)
 void* GotFunc(uint32_t slot, void* fallback); // fungsi yang dipakai game sekarang (sudah termasuk hook mod lain)
 int   ModCount();

@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MU_VERSION "0.10"
+#define MU_VERSION "0.11"
 
 struct Config {
     int enabled    = 1;
@@ -67,6 +67,8 @@ bool SettingsInstall();
 bool HubInstall();
 // mods.cpp
 bool ModsInstall();
+// sautils.cpp: daftarkan ModernUI ke AML sebagai SAUtils. path = berkas library ini
+void SautilsRegister(const char* path);
 // popup.cpp
 bool PopupInstall();
 // loading.cpp

@@ -212,6 +212,7 @@ __attribute__((constructor)) static void Start() {
         else if (SettingsInstall()) {
             Log("Isi pengaturan baru terpasang");
             ModsInstall();
+            SautilsRegister(self.dli_fname);
             if (!g_cfg.modernPause) Log("Pause gabungan dimatikan lewat modern_pause=0");
             else if (HubInstall()) Log("Pause gabungan terpasang");
         }

@@ -8,7 +8,7 @@ if [ "$1" = aml ]; then FLAGS=; OUT=$SRC/bin/libModernUI-aml.so; else FLAGS=-DMU
 clang++ $FLAGS --target=aarch64-linux-android24 -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -ffunction-sections -fdata-sections \
   -Wall -Wextra -Wno-unused-parameter -nostdlib -nostdlibinc -ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics \
   -fuse-ld=lld -Iinc -include b.h -Wl,--gc-sections -Wl,-soname,libModernUI.so -Wl,-z,defs -Wl,-z,nodelete -Wl,-z,max-page-size=16384 -Wl,-s \
-  $SRC/src/base.cpp $SRC/src/gfx.cpp $SRC/src/menu.cpp $SRC/src/settings.cpp $SRC/src/hub.cpp $SRC/src/mods.cpp $SRC/src/popup.cpp $SRC/src/loading.cpp \
+  $SRC/src/base.cpp $SRC/src/gfx.cpp $SRC/src/menu.cpp $SRC/src/settings.cpp $SRC/src/hub.cpp $SRC/src/mods.cpp $SRC/src/sautils.cpp $SRC/src/popup.cpp $SRC/src/loading.cpp \
   -Lstub -lc -lm -lz -llog -ldl -o $OUT
 llvm-readelf -d $OUT | grep -q NODELETE
 echo OK $OUT
