@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.70
+# FixPatch (mod AML) v1.71
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.70 lengkap: `selesai: 459 fix terpasang, 0 dilewati`, atau 468 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `451 fix terpasang, 1 dilewati` (460 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.71 lengkap: `selesai: 460 fix terpasang, 0 dilewati`, atau 469 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `452 fix terpasang, 1 dilewati` (461 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -854,3 +854,9 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 - **Setengah kanan**: usap untuk menengok. Dua jari: cubit untuk zoom (FOV 10-110), putar untuk memiringkan. Hampir lurus = diluruskan.
 - Kamera berhenti 0,4 m sebelum tembok, tanah, dan kendaraan, dan paling jauh 60 m dari CJ (dunia yang lebih jauh tidak dimuat selama waktu berhenti).
 - Tidak bisa saat cutscene, layar memudar, atau menu terbuka. Simpan fotonya dengan tangkapan layar HP.
+
+## v1.71 (bentrok dengan CheatMenu)
+
+- **Crash saat layar pertama kali disentuh** kalau CheatMenu terpasang: v1.70 dan CheatMenu sama-sama meng-hook awal `AND_TouchEvent`. Hook sentuhan mode foto dipindah ke dua pemanggilnya, jadi awal fungsinya bebas untuk mod lain.
+- Semua hook di awal fungsi sekarang melompat tanpa data di dalam kode (`movz/movk/br`, dulu `ldr x16, #8`), supaya mod yang meng-hook fungsi yang sama sesudah FixPatch bisa memindahkannya dengan benar.
+- Mode foto: sentuhan datang dari thread lain (`NVEvent`), datanya sekarang dikunci dan jari yang tertahan dilepas dari thread itu.

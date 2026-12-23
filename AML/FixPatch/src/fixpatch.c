@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.70"
+#define FIXPATCH_VERSION "1.71"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -123,10 +123,12 @@ static bool PatchWords(const char* name, const Word* w, int n) {
 static bool PatchJump(const char* name, uint32_t off, const uint32_t old[4], void* to) {
     uint64_t t = (uint64_t)(uintptr_t)to;
     Word w[4] = {
-        {off + 0, old[0], 0x58000050u}, // ldr x16, #8
-        {off + 4, old[1], 0xD61F0200u}, // br x16
-        {off + 8, old[2], (uint32_t)t},
-        {off + 12, old[3], (uint32_t)(t >> 32)},
+        // tanpa data di dalam kode: mod lain (GlossHook dll.) yang meng-hook fungsi yang sama sesudah kita memindahkan
+        // 4 instruksi ini ke tempat lain, dan "ldr x16, #8" rusak kalau dipindah
+        {off + 0, old[0], 0xD2800010u | (uint32_t)(t & 0xFFFF) << 5},         // movz x16, #0-15
+        {off + 4, old[1], 0xF2A00010u | (uint32_t)(t >> 16 & 0xFFFF) << 5},   // movk x16, #16-31
+        {off + 8, old[2], 0xF2C00010u | (uint32_t)(t >> 32 & 0xFFFF) << 5},   // movk x16, #32-47
+        {off + 12, old[3], 0xD61F0200u},                                      // br x16
     };
     return PatchWords(name, w, 4);
 }
@@ -8595,7 +8597,9 @@ static void InstallMagnetQuake(void* h) {
 // setelan MS_DebugCam menghilangkan warna pause. Yang tidak ada: cara masuknya, kamera bebas, dan HUD yang disembunyikan.
 // Masuk & keluar: tahan 4 jari setengah detik. Jari kiri = jalan, kanan = menengok, dua jari di kanan = zoom & miring.
 typedef struct { bool down; int x0, y0, x, y, px, py; int64_t at; bool left; } PhTouch;
-static PhTouch g_phT[10];
+static PhTouch g_phT[10];             // ditulis thread sentuhan (NVEvent), dibaca thread game
+static pthread_mutex_t g_phLock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int g_phHeld;           // jari yang harus dilaporkan terangkat ke game, dikerjakan thread sentuhan
 static bool g_phOn, g_phSwallow;    // sedang memotret; sentuhan sisa ditelan sampai semua jari terangkat
 static void (*o_AndTouch)(int, int, int, int);
 static void (*o_PhCam)(void*);
@@ -8630,10 +8634,9 @@ static void PhEnter(void) {
     g_gySet[22].value = 1;
     g_phOn = g_phSwallow = true;
     g_phPause();
-    for (int i = 0; i < 10; i++) if (g_phT[i].down) { // bagi game semua jari terangkat, jauh dari tombol
-        o_AndTouch(3, i, g_phW() / 2, g_phH() / 2);
-        o_AndTouch(4, i, g_phW() / 2, g_phH() / 2);
-    }
+    int held = 0;
+    for (int i = 0; i < 10; i++) held |= g_phT[i].down << i;
+    atomic_store(&g_phHeld, held);
     LOGI("PM1 mode foto");
 }
 static void PhLeave(bool resume) {
@@ -8643,21 +8646,27 @@ static void PhLeave(bool resume) {
     if (resume) g_phResume();
 }
 
-static void h_AndTouch(int type, int id, int x, int y) {
+static void h_AndTouch(int type, int id, int x, int y) { // thread sentuhan
+    const int held = atomic_exchange(&g_phHeld, 0);
+    for (int i = 0; i < 10; i++) if (held >> i & 1) { // baru masuk mode foto: bagi game semua jari terangkat, jauh dari tombol
+        o_AndTouch(3, i, g_phW() / 2, g_phH() / 2);
+        o_AndTouch(4, i, g_phW() / 2, g_phH() / 2);
+    }
+    pthread_mutex_lock(&g_phLock);
     if (id >= 0 && id < 10) {
         PhTouch* t = &g_phT[id];
         if (type == 2) *t = (PhTouch){true, x, y, x, y, x, y, VbNow(), x < g_phW() / 2};
         else if (type == 3) { t->x = x; t->y = y; }
         else if (type == 1 || type == 4) t->down = false;
     }
-    if (g_phOn || g_phSwallow) {
-        if (g_phOn) return;
+    const bool mine = g_phOn || g_phSwallow;
+    if (mine && !g_phOn) {
         bool any = false;
         for (int i = 0; i < 10; i++) any |= g_phT[i].down;
         if (!any) g_phSwallow = false;
-        return;
     }
-    o_AndTouch(type, id, x, y);
+    pthread_mutex_unlock(&g_phLock);
+    if (!mine) o_AndTouch(type, id, x, y);
 }
 static bool PhGesture(void) { // tepat 4 jari, diam, setengah detik; sekali sampai ada jari terangkat
     static bool done;
@@ -8741,16 +8750,21 @@ static void PhMove(float dt) {
     memcpy(g_phPos, next, 12);
 }
 static void PhFrame(void) { // tiap frame, sebelum dunia diproses
-    if (g_phOn && (PhMenu() || !*g_phUser)) { PhLeave(false); return; } // tombol kembali / aplikasi ditinggal: menu pause mengambil alih
-    if (!PhGesture()) return;
-    if (g_phOn) { g_phSwallow = true; PhLeave(true); return; }
-    if (!PhMenu() && !*g_phUser && !*g_phCode && !*g_sbCut && !*g_phFade && g_lzPed(-1)) PhEnter();
+    pthread_mutex_lock(&g_phLock);
+    if (g_phOn && (PhMenu() || !*g_phUser)) PhLeave(false); // tombol kembali / aplikasi ditinggal: menu pause mengambil alih
+    else if (PhGesture()) {
+        if (g_phOn) { g_phSwallow = true; PhLeave(true); }
+        else if (!PhMenu() && !*g_phUser && !*g_phCode && !*g_sbCut && !*g_phFade && g_lzPed(-1)) PhEnter();
+    }
+    pthread_mutex_unlock(&g_phLock);
 }
 static void h_PhCam(void* cam) {
     static int64_t last;
     if (!g_phOn) { o_PhCam(cam); return; }
     const int64_t now = VbNow();
+    pthread_mutex_lock(&g_phLock);
     PhMove(fminf((float)(now - last) * 0.001f, 0.1f));
+    pthread_mutex_unlock(&g_phLock);
     last = now;
     float f[3], r[3], u[3], *m = (float*)((char*)cam + 0x970);
     PhBasis(f, r, u);
@@ -8782,13 +8796,17 @@ static void InstallPhoto(void* h) {
     g_phCode = (bool*)Sym(h, "_ZN6CTimer11m_CodePauseE");
     g_phFade = (uint8_t*)Sym(h, "_ZN5CDraw9FadeValueE");
     g_phMenu = (char*)Sym(h, "gMobileMenu");
-    static const uint32_t head[4] = {0xD10283FF, 0xF90023FB, 0xA90567FA, 0xA9065FF8};
     if (!(g_phFlush && g_phCopy && g_phDerive && g_phPause && g_phResume && g_phW && g_phH && g_phUser && g_phCode && g_phFade && g_phMenu &&
           o_FpTimer && g_gySet && g_grRsSet && g_lzLos && g_lzPed && g_lzCam && g_lzFov && g_sbCut)) { LOGW("LEWATI PM1 mode foto"); g_skip++; return; }
     if (PatchBL("PM1 mode foto: tanpa HUD", 0x4D9108, 0x97FFFE23, (void*)h_Draw2d, (void**)&o_Draw2d) &&
         HookSlot("PM1 mode foto: tanpa teks", 0x83DA78, 0x66B678, (void*)h_BigText, (void**)&o_BigText) &&
         HookSlot("PM1 mode foto: kamera", 0x8429D8, 0x4BAB78, (void*)h_PhCam, (void**)&o_PhCam) &&
-        HookHead("PM1 mode foto: sentuhan", 0x31EC0C, head, (void*)h_AndTouch, (void**)&o_AndTouch)) g_phFrame = PhFrame;
+        // di pemanggilnya, bukan di awal AND_TouchEvent: awal fungsinya dipakai CheatMenu
+        PatchBL("PM1 mode foto: sentuhan (1)", 0x31E9E0, 0x9400008B, (void*)h_AndTouch, (void**)&o_AndTouch) &&
+        PatchBL("PM1 mode foto: sentuhan (2)", 0x31EA98, 0x9400005D, (void*)h_AndTouch, (void**)&o_AndTouch)) {
+        if (g_AndTouch) g_AndTouch = h_AndTouch; // pembaca 4 jari (K1) memanggilnya langsung
+        g_phFrame = PhFrame;
+    }
 }
 
 static void* Sym(void* h, const char* s) {
@@ -9402,5 +9420,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 70, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 71, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -5,7 +5,7 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Sudah diaktifkan (FixPatch)
 | Fitur | Versi |
 |---|---|
-| Mode foto | v1.70 (PM1) |
+| Mode foto | v1.70, v1.71 (PM1) |
 | Bidikan menempel, gempa | v1.69 (MG1, QK1) |
 | Blur saat ngebut & nitro, titik laser merah | v1.68 (SB1, LZ1) |
 | Rumput 3D | v1.67 (RG1) |
