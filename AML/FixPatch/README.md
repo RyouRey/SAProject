@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.76
+# FixPatch (mod AML) v1.77
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.76 lengkap: `selesai: 468 fix terpasang, 0 dilewati`, atau 477 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `460 fix terpasang, 1 dilewati` (469 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.77 lengkap: `selesai: 465 fix terpasang, 0 dilewati`, atau 474 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `457 fix terpasang, 1 dilewati` (466 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -878,60 +878,26 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 - GA1 tidak berlaku untuk orang dan kendaraan milik misi, polisi, medis, dan pemadam. Sopir yang tidak melihat CJ (misalnya dibidik dari belakang) tidak bereaksi.
 - GN1: bintik hujan muncul dan hilang perlahan, tidak ada di dalam gedung, terowongan, dan Visual Effects terendah. HUD tidak ikut berbintik.
 
-## Batch 68 (v1.74, mobil jalan sendiri)
+## Batch 68 (v1.74, ditulis ulang di v1.77: mobil jalan sendiri)
 
 | | Keadaan di Android | Sekarang |
 |---|---|---|
-| AP1 | `CCarCtrl::SteerPlayerWhilstCruising` dan `PickNextNodeForPlayer` ada, tidak pernah dipanggil | tahan klakson 5 detik: kendaraan CJ dikemudikan AI mobil warga |
+| AP1 | - | tahan klakson 5 detik: kendaraan CJ menjadi mobil warga, dan gamenya sendiri yang menjalankannya |
 
-- **Ada tanda merah di peta**: menuju ke sana lalu berhenti di jalan terdekat. **Tidak ada tanda**: keliling. Tanda dipasang, dipindah, atau dihapus di tengah jalan langsung diikuti.
-- **Ambil alih**: setir, gas, rem, rem tangan, atau tombol turun. Gas yang sudah ditekan sejak sebelum menyala tidak dihitung sampai dilepas.
-- Untuk mobil, truk, ATV, truk monster, dan motor. Tidak untuk sepeda, perahu, pesawat, helikopter, dan kereta. Harus ada jalan dalam 120 m.
-- Cara mengemudinya (kecepatan, jarak, menghindar, mundur): lihat batch 69.
-- Rutenya dihitung sendiri (`autopilot_route.inc`): pencarian game berhenti setelah 4950 titik, sekitar 1,5 km. Jalur seluruh peta dimuat hanya selama menghitung. Mengikuti arah lajur, lebih suka jalan tol, dan memutar sampai 800 m daripada putar balik di tempat.
-- Saat skrip menahan kendali atau cutscene, rem game yang berlaku.
+Tidak ada kemudi buatan sendiri. Status, tugas, dan mode mengemudinya diisi sama dengan mobil warga yang baru dibuat, lalu
+`CAutomobile::ProcessControl` memilih jalur kode warga:
 
-## Batch 69 (v1.75, pengemudi yang lebih pintar)
+- **Di rel** (`STATUS_SIMPLE`): cara hampir semua mobil warga berjalan. Posisinya langsung diletakkan di garis lengkung lajur (`CCarCtrl::UpdateCarOnRails`), tanpa setir, ban, atau fisika.
+- **Fisika** (`STATUS_PHYSICS`): sesudah tersenggol atau macet, dikemudikan `CCarCtrl::SteerAICarWithPhysics`.
 
-AP2 adalah lapisan di atas kemudi AI game, bukan penggantinya: AI tetap mengikuti jalan dan memilih setir/gas/rem, lapisan ini
-melihat lebih jauh, membatasi, dan menghaluskan hasilnya. Tidak ada titik patch baru.
+Yang ditambahkan hanya jembatannya: mobil CJ bisa mulai dari mana saja, jadi ia jalan dengan fisika dulu, dan begitu moncongnya pas di garis lajur (0,15 m, makin lama makin longgar sampai 0,8 m) ia naik ke rel. Sesudah tersenggol juga begitu; mobil warga aslinya tetap memakai fisika terus.
 
-| | AI game | Dengan AP2 |
-|---|---|---|
-| Jarak pandang | 14 m untuk mobil dan orang, 12 m untuk lampu merah, satu tikungan dalam 40 m | sampai 110 m untuk kendaraan, 45 m untuk orang, 220 m untuk lampu dan tikungan |
-| Kecepatan | tetap | menurut jalannya: gang 25, jalan kecil 36, jalan kota 54, jalan lebar lurus 65, tol 108 km/jam; hujan sampai 20% lebih pelan |
-| Tikungan | direm saat sudah di tikungan | direm sebelumnya, sesuai jari-jarinya; truk lebih pelan |
-| Jarak ke depan | rem mendadak | mengikuti dengan jarak aman; kuning dilewati hanya kalau sudah tidak sempat berhenti |
-| Yang akan memotong jalan | tidak dilihat | gerak badan mobil dan semua benda di dekatnya dihitung beberapa detik ke depan |
-| Penghalang diam (mobil ditinggal, orang berdiri, antrean macet) | menunggu terus | bergeser lewat sisi yang kosong, sesudah memastikan tidak ada yang datang dari depan atau belakang |
-| Lajur | acak | ambil lajur sebelum belok, mendahului yang lambat |
-| Selip | - | setir dibatasi menurut kecepatan dan dibalas saat selip |
-| Nyangkut | mundur asal | memilih arah mundur yang sesudahnya paling leluasa, dan tidak mundur kalau di belakang ada sesuatu; menyerah setelah 10 kali |
+- Kecepatan jelajah acak seperti warga (13-21 satuan game), dikali jenis jalannya. Berhenti untuk lampu merah, mobil, dan orang seperti warga, termasuk diam sekitar 4 detik kalau ada orang tepat di depan.
+- Jalannya acak seperti warga. **Tanda di peta tidak dipakai lagi** (warga tidak punya tujuan).
+- **Ambil alih**: setir, gas, rem, rem tangan, atau tombol turun. Berhenti juga saat adegan, saat skrip menahan kendali, dan kalau mobilnya terbalik.
+- CJ tidak bisa menembak dari mobil selama jalan sendiri.
+- Untuk mobil, truk, ATV, truk monster, dan motor. Harus ada jalan dalam 120 m.
 
-Angka v1.75 yang dulu ditulis di sini dibuang: simulasinya memakai rem dan ban yang jauh lebih lemah dari gamenya, dan hasilnya di dalam game buruk.
+v1.75 dan v1.76 memakai lapisan kemudi tambahan (AP2). Dibuang: di dalam game hasilnya lebih buruk daripada warga.
 
-## Batch 70 (v1.76, perbaikan pengemudi)
-
-Laporan: warga menyetir lebih baik daripada v1.75. Penyebab yang ditemukan di kode gamenya:
-
-| Penyebab | Sekarang |
-|---|---|
-| Garis yang diikuti loncat selebar lajur (5,4 m) setiap melewati titik ruas, karena AI hanya menyimpan lajur dua ruas di depan: mobil zigzag | lajur dan titik ruas sebelumnya diingat; pindah lajur acak milik AI dibatalkan |
-| Jalurnya garis patah | lengkungan yang sama dengan mobil warga di rel (`CCurves::CalcCurvePoint`), dan setir mengikuti garis itu di semua kecepatan |
-| Orang dalam 4 m di depan moncong: AI mengunci mobil 4 detik dengan roda lurus (`TEMPACT_WAIT`/`TEMPACT_BRAKE`) | kuncinya dilepas; berhenti untuk orang diatur lapisan ini |
-| Rem penuh di gamenya sekitar 30 m/s2, bukan 9: setiap rem menyentak | pedal dihitung dari data handling kendaraannya, lalu dikoreksi menurut percepatan yang terukur (tanjakan, muatan) |
-| Cengkeraman ban sekitar 3x perkiraan: tikungan terlalu pelan | tikungan sampai 9 m/s2, truk 5,5 |
-| Mundur 1,8 detik dengan gas 75% | mundur pelan, 4,5 m |
-| Kuning: berubah pikiran di garis | berhenti kalau sempat, kalau tidak lewat sampai selesai |
-
-Simulasinya ditulis ulang dengan fisika roda dan transmisi dari kode gamenya, data `handling.cfg`, mobil warga di lengkungan yang sama, dan pejalan kaki di jalur orang asli. Los Santos, 24 x 10 menit, mobil Admiral, 60 fps. **Belum diuji di dalam game.**
-
-| | v1.75 | v1.76 | warga di simulasi |
-|---|---|---|---|
-| Kecepatan rata-rata | 29,8 km/jam | 30,0 km/jam | sekitar 25 km/jam |
-| Berhenti per km | 4,6 | 5,3 | sekitar 8 |
-| Rem mendadak per 10 km | 64,5 | 8,3 | - |
-| Melenceng dari garis lajur (rata-rata kuadrat) | 2,3 m | 0,7 m | 0 |
-| Menabrak mobil per 10 km | 2,4 | 0,6 | - |
-
-`FixPatch.log` mencatat posisi, laju, rencana, setir, pedal, dan sebab berhenti tiap 2 detik selama jalan sendiri (baris `AP2 x y laju ...`, paling banyak 900 baris).
+Diuji dengan `tools/build/test_rail.py`: fungsi asli libGTASA.so 2.10 dijalankan di emulator dengan data jalan asli, 24 tempat acak, 30/60/120 fps, 2 menit, disenggol tiap 25 detik. Semua naik ke rel (rata-rata sekitar 2 detik) dan naik lagi sesudah disenggol. Lalu lintas, tabrakan, dan lampu di situ tiruan. **Belum diuji di dalam game.**
