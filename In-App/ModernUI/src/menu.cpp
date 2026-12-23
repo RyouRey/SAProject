@@ -15,6 +15,7 @@ static void (*s_render)(uint8_t*);
 static void (*s_update)(uint8_t*, float);
 static const uint16_t* (*s_text)(void*, const char*);
 static void* s_theText;
+static const uint16_t* s_textMissing; // hasil CText::Get bila kuncinya tidak ada
 static int* s_lastDevice;
 static void (*s_sound)(void*, int, float, float);
 static void* s_audio;
@@ -70,8 +71,14 @@ void LabelW(const uint16_t* t, char* out, size_t n, bool upper) {
 void Label(const char* key, char* out, size_t n, bool upper) {
     out[0] = 0;
     const uint16_t* t = key && s_text ? s_text(s_theText, key) : nullptr;
-    if (!t) { if (key) strncpy(out, key, n - 1), out[n - 1] = 0; return; }
-    LabelW(t, out, n, upper);
+    if (t && t != s_textMissing) { LabelW(t, out, n, upper); return; }
+    if (!key) return;
+    // bukan kunci teks game: teks biasa dari mod lain
+    uint16_t raw[160];
+    size_t k = 0;
+    for (; key[k] && k < 159; k++) raw[k] = (uint8_t)key[k];
+    raw[k] = 0;
+    LabelW(raw, out, n, upper);
 }
 void Sound(int event) { if (s_sound && s_audio) s_sound(s_audio, event, 0, 1); }
 float SafeX() { return 0; }
@@ -130,7 +137,8 @@ static Kind KindOf(uint8_t* s) {
     return vt == kVtMain ? kMain : vt == kVtSettings ? kSettings : vt == kVtStart ? kStart : vt == kVtFlow ? kOther : kNone;
 }
 static int&  Selected(uint8_t* s) { return *(int*)(s + 0x48); }
-static int   Count(uint8_t* s) { int n = *(int*)(s + 0x5C); return n < 0 ? 0 : n > 12 ? 12 : n; }
+static const int kMaxItems = 40; // game sendiri paling banyak 6, sisanya dari mod lain
+static int   Count(uint8_t* s) { int n = *(int*)(s + 0x5C); return n < 0 ? 0 : n > kMaxItems ? kMaxItems : n; }
 static Item* Items(uint8_t* s) { return *(Item**)(s + 0x60); }
 
 // Untuk settings.cpp: daftar kategori di layar Options
@@ -166,9 +174,9 @@ static Layout Arrange(Kind k, int count) {
     Layout l;
     l.count = count;
     l.cx = GfxWidth() / 2;
-    l.step = 52;
     l.half = 240;
     const float areaTop = k == kMain ? 232 : 140, areaBottom = k == kMain ? 600 : 640;
+    l.step = count ? fminf(52, (areaBottom - areaTop) / count) : 52;
     l.top = areaTop + (areaBottom - areaTop - count * l.step) / 2;
     if (l.top < areaTop) l.top = areaTop;
     l.back = k != kMain;
@@ -191,6 +199,7 @@ static bool HandleTouch(uint8_t* s) {
     const int f = Finger(), st = FingerState(f);
     float x, y;
     FingerDesign(f, &x, &y);
+    if (SettingsOwnsOptions(s) && SideDrag(PanelLayout(s), st, x, y)) { s_hover = -2; if (st == 0) s_pressed = -2; return false; }
     const int hit = HitTest(s, x, y);
     if (st == 2) { s_pressed = s_hover = hit; if (hit != -2) ForgetPressTime(f); return false; }
     if (st == 3) { s_hover = hit; return false; }
@@ -204,7 +213,7 @@ static bool HandleTouch(uint8_t* s) {
         OnBack(s);
         return true;
     }
-    int map[12];
+    int map[kMaxItems];
     const int vn = Visible(s, map);
     if (was < 0 || was >= vn) return false;
     const int item = map[was];
@@ -245,7 +254,7 @@ static void Update_Hook(uint8_t* s, float dt) {
     static uint8_t* s_touchScreen;
     if (s != s_touchScreen) { s_touchScreen = s; s_pressed = s_hover = -2; }
     if (HandleTouch(s)) return;
-    int map[12];
+    int map[kMaxItems];
     const int n = Visible(s, map);
     int cur = VisibleOf(map, n, Selected(s));
     if (cur < 0 && n > 0) { cur = 0; Selected(s) = map[0]; } // item tersembunyi (Resume) tidak bisa terpilih
@@ -267,7 +276,7 @@ static void Header(const char* title, float a) {
 
 static void DrawList(uint8_t* s, float a) {
     const Layout& l = s_layout;
-    int map[12];
+    int map[kMaxItems];
     const int vn = Visible(s, map);
     const int sel = VisibleOf(map, vn, Selected(s));
     const bool touchHeld = s_hover >= 0 && s_hover == s_pressed;
@@ -281,7 +290,7 @@ static void DrawList(uint8_t* s, float a) {
             const float tw = TextWidth(kFontTitle, text, 22, 4);
             float w = tw + 150;
             w = w < 300 ? 300 : w > GfxWidth() - 2 * SafeX() - 80 ? GfxWidth() - 2 * SafeX() - 80 : w;
-            const float x0 = l.cx - w / 2, h = 46, glow = touchHeld ? 0.34f : 0.24f;
+            const float x0 = l.cx - w / 2, h = fminf(46, l.step - 4), glow = touchHeld ? 0.34f : 0.24f;
             FillRound(x0, cy - h / 2, w, h, 10, MidGrad(C(0xFFFFFF, glow * a), C(0xFFFFFF, 0.02f * a), l.cx, w / 2));
             FillRound(x0, cy + h / 2 - 2, w, 2, 0, MidGrad(Accent(a), Accent(0), l.cx, w / 2));
             const float dx = l.cx - tw / 2 - 34, bob = sinf(animTime * 4) * 1.5f;
@@ -296,7 +305,7 @@ static void DrawList(uint8_t* s, float a) {
 
 static void DrawScreen(uint8_t* s, Kind k) {
     const float a = Appear(s), W = GfxWidth();
-    { int map[12]; s_layout = Arrange(k, Visible(s, map)); }
+    { int map[kMaxItems]; s_layout = Arrange(k, Visible(s, map)); }
     const bool inGame = InGameTitle(s);
     if (inGame) s_layout.back = true;
     Background(k == kMain ? 0 : 0.45f);
@@ -372,6 +381,7 @@ bool MenuInstall() {
     GET(s_text, "_ZN5CText3GetEPKc");
     GET(s_theText, "TheText");
     GET(menu, "gMobileMenu");
+    s_textMissing = (const uint16_t*)GameSym("GxtErrorString");
     GET(s_lastDevice, "lastDevice");
     #undef GET
     *(void**)&s_sound = GameSym("_ZN12CAudioEngine24ReportFrontendAudioEventEiff");

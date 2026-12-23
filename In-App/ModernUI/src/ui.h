@@ -50,6 +50,8 @@ struct SLayout {
     int rows;
     float rowX, rowW, rowTop, rowH;
     float valX0, valX1;   // daerah nilai di sisi kanan baris
+    // daerah yang terlihat. rowTop dan sideTop sudah dikurangi geseran; geseran maksimum 0 = semua muat
+    float rowView0, rowView1, rowMax, sideView0, sideView1, sideMax;
 };
 SLayout PanelLayout(uint8_t* parent);          // tata letak layar induk itu sendiri (tanpa baris)
 struct PanelArgs {
@@ -59,6 +61,7 @@ struct PanelArgs {
     bool backHeld = false;
     int head = -2;            // kategori yang namanya ditulis di atas panel (-2 = sama dengan highlight, -1 = tidak ada)
     float headA = 1;
+    const char* headText = nullptr; // judul panel selain nama kategori (layar milik mod lain)
     const char* hint = nullptr;
 };
 float PanelFrame(uint8_t* s, const SLayout& l, const PanelArgs& p); // gambar bingkai, hasil = alpha bingkai
@@ -70,7 +73,17 @@ int   SettingsTakeSwitch(uint8_t* parent);  // kategori tujuan dari daftar sampi
 void  SettingsClearSwitch();
 int   SettingsPeekSwitch(uint8_t* parent);  // tujuan yang belum dijalankan, tanpa mengambilnya
 bool  SettingsTakeReturn(uint8_t* parent);  // layar isi milik induk ini baru ditutup dengan tombol kembali
-int   SettingsScreenIndex(uint8_t* s);      // 0 Controls .. 4 Language, -1 bukan layar isi
+int   SettingsScreenIndex(uint8_t* s);      // 0 Controls .. 4 Language, 5 = layar milik mod lain, -1 bukan layar isi
+bool  SideDrag(const SLayout& l, int st, float x, float y); // geser kolom kiri; true = jari sedang dipakai menggeser
+float EdgeFade(float y, float h, float top, float bottom);  // alpha benda yang keluar dari daerah daftar
+
+// mods.cpp: menu yang ditambahkan mod lain (SAUtils)
+void* GotFunc(uint32_t slot, void* fallback); // fungsi yang dipakai game sekarang (sudah termasuk hook mod lain)
+int   ModCount();
+void  ModLabel(int k, char* out, size_t n);
+void  ModRefresh(uint8_t* pause);             // baca ulang daftar tab mod
+bool  ModOpen(int k, uint8_t* pause);         // true = layar baru dibuka
+bool  ModSliderText(uint8_t* row, uint8_t* screen, char* out, size_t n);
 
 // popup.cpp: kartu popup (dipakai juga oleh layar ModernUI sendiri)
 struct CardLayout { float x, y, w, h; int buttons; float bx[4], by, bw[4], bh; int lines; float textY; };

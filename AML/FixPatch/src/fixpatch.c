@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.71"
+#define FIXPATCH_VERSION "1.72"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -2096,7 +2096,11 @@ static const Toggle kCamCar[] = {
 #define NTOG(t) ((int)(sizeof(t) / sizeof((t)[0])))
 static uint32_t g_camDelayPed = 1000, g_camDelayCar = 1000, g_camTPed, g_camTCar;
 static bool g_camStPed, g_camStCar;
-static void** g_widgets;
+// Tabel setelan & tabel widget yang SEDANG dipakai game. SAUtils memindahkan keduanya ke tabelnya sendiri sesudah
+// FixPatch dimuat, jadi alamatnya dibaca lewat GOT tiap kali dipakai, bukan disimpan sekali dari simbolnya.
+#define GAME_SETTINGS (*(char**)(g_base + 0x851498)) // MobileSettings::settings, 40 byte per setelan
+#define GAME_WIDGETS (*(void***)(g_base + 0x850910)) // CTouchInterface::m_pWidgets
+#define g_widgets GAME_WIDGETS
 static float* g_mouseDelta;
 static uint32_t* g_timeMs;
 static void (*o_CamProcess)(void*);
@@ -2238,7 +2242,6 @@ static void InstallJPatchBatch(void* h) {
         } else g_skip += 2;
     }
     {   // F6
-        g_widgets = (void**)Sym(h, "_ZN15CTouchInterface10m_pWidgetsE");
         g_mouseDelta = (float*)Sym(h, "_ZN4CPad13vecMouseDeltaE");
         g_timeMs = (uint32_t*)Sym(h, "_ZN6CTimer22m_snTimeInMillisecondsE");
         bool ok = g_widgets && g_mouseDelta && g_timeMs;
@@ -2856,7 +2859,7 @@ static void h_DropJetPack(void* task, char* ped) {
 // --- G5 JetpackHovering: ketuk dua kali tombol jetpack untuk mengunci melayang
 static bool (*g_IsDoubleTapped)(int, bool, int);
 static bool (*g_IsTouched)(int, void*, int);
-static void** g_widgetsJ;
+#define g_widgetsJ GAME_WIDGETS
 static bool g_hoverLock;
 static bool fp_JetpackHover(int widget, int unk) {
     (void)widget; (void)unk;
@@ -2904,7 +2907,6 @@ static void InstallJPatchBatch6(void* h) {
     {   // G5
         g_IsDoubleTapped = (bool (*)(int, bool, int))Sym(h, "_ZN15CTouchInterface14IsDoubleTappedENS_9WidgetIDsEbi");
         g_IsTouched = (bool (*)(int, void*, int))Sym(h, "_ZN15CTouchInterface9IsTouchedENS_9WidgetIDsEP9CVector2Di");
-        g_widgetsJ = (void**)Sym(h, "_ZN15CTouchInterface10m_pWidgetsE");
         void* dummy;
         if (g_IsDoubleTapped && g_IsTouched && g_widgetsJ)
             PatchBL("G5 jetpack melayang (ketuk dua kali)", 0x4DD104, 0x97F5056F, (void*)fp_JetpackHover, &dummy);
@@ -5197,7 +5199,7 @@ static void (*g_FadeS)(void*, float, int16_t);
 static uint16_t* (*g_TextGetS)(void*, const char*);
 static void (*g_SetHelpS)(const char*, uint16_t*, bool, bool, bool, uint32_t);
 static void (*g_AddBigS)(uint16_t*, uint32_t, uint16_t);
-static void** g_widgetsS;
+#define g_widgetsS GAME_WIDGETS
 static void** g_hudSprites;
 static void* g_cameraS;
 static void* g_textS;
@@ -5277,7 +5279,6 @@ static void InstallTripSkip(void* h) {
     g_TextGetS = (uint16_t* (*)(void*, const char*))Sym(h, "_ZN5CText3GetEPKc");
     g_SetHelpS = (void (*)(const char*, uint16_t*, bool, bool, bool, uint32_t))Sym(h, "_ZN4CHud14SetHelpMessageEPKcPtbbbj");
     g_AddBigS = (void (*)(uint16_t*, uint32_t, uint16_t))Sym(h, "_ZN9CMessages13AddBigMessageEPtjt");
-    g_widgetsS = (void**)Sym(h, "_ZN15CTouchInterface10m_pWidgetsE");
     g_hudSprites = (void**)Sym(h, "_ZN4CHud7SpritesE");
     g_cameraS = Sym(h, "TheCamera");
     g_textS = Sym(h, "TheText");
@@ -5721,7 +5722,7 @@ static long h_AimGunS(void* task, char* ped) {
 
 // --- Q7 MeleeLockOnAnyPed: tangan kosong & senjata pukul bisa mengunci ped mana saja, juga di mode bidik bebas
 static bool (*o_FindLockOn)(char*);
-static int* g_aimMode; // MobileSettings: 1 = bidik bebas
+#define g_aimMode ((int*)(GAME_SETTINGS + 0x100)) // 1 = bidik bebas
 static bool h_FindLockOn(char* ped) {
     unsigned wt = *(unsigned*)(ped + 0x730 + *(int8_t*)(ped + 0x8DC) * 32);
     if (*g_aimMode != 1 || wt >= 16) return o_FindLockOn(ped);
@@ -5792,12 +5793,9 @@ static void InstallJPatchBatch18(void* h) {
         } else g_skip++;
     }
     {   // Q7
-        char* set = *(char**)(g_base + 0x851498);
-        g_aimMode = set ? (int*)(set + 0x100) : NULL;
         static const Word w[] = {{0x654090, 0x34FFCD68, 0xD503201F}, {0x5C6430, 0x35000169, 0x1400000B}};
-        if (g_aimMode && HookSlot("Q7 kunci target jarak dekat: bidik bebas", 0x8410F0, 0x5C494C, (void*)h_FindLockOn, (void**)&o_FindLockOn))
+        if (HookSlot("Q7 kunci target jarak dekat: bidik bebas", 0x8410F0, 0x5C494C, (void*)h_FindLockOn, (void**)&o_FindLockOn))
             PatchWords("Q7 kunci target jarak dekat: semua ped", w, 2);
-        else if (!g_aimMode) g_skip++;
     }
     {   // Q8
         char* rs = (char*)Sym(h, "RsGlobal");
@@ -6018,7 +6016,7 @@ typedef struct { const char* name; const char* const* values; int value, def, mi
 typedef struct { int def, min, max, type; const char* name; const char* const* values; bool force; } GySetup;             // SettingSetup
 _Static_assert(sizeof(GySetting) == 40 && sizeof(GySetup) == 40, "ukuran setelan");
 
-static GySetting* g_gySet;
+#define g_gySet ((GySetting*)GAME_SETTINGS)
 static const unsigned* g_gyFrameNo;
 static int (*g_gyOrient)(void);
 static void* (*g_gyNew)(size_t);
@@ -6187,7 +6185,6 @@ static void h_GyControls(char* scr) { // ControlsScreen: tambah satu baris, tepa
 static void InstallGyro(void* h) {
     static const uint32_t old[4] = {0xA9BE4FF4, 0xA9017BFD, 0x910043FD, 0xAA0103F4};
     static const Word rec[] = {{0x3872C8, 0xB945B108, 0x2A1F03E8}, {0x3873AC, 0xB945B108, 0x2A1F03E8}}; // rekam layar iOS: selalu mati
-    g_gySet = (GySetting*)Sym(h, "_ZN14MobileSettings8settingsE");
     GySetup* setup = (GySetup*)Sym(h, "setupValues");
     g_gyFrameNo = (const unsigned*)Sym(h, "_ZN6CTimer14m_FrameCounterE");
     g_gyOrient = (int (*)(void))Sym(h, "_Z21NVEventGetOrientationv");
@@ -7791,7 +7788,7 @@ static void (*o_WaterCannons)(void);
 static void (*g_pfWaterFog)(void);
 static void (*g_pfFog)(void);
 static void (*g_pfClouds)(void);
-static int* g_pfVisuals;      // setelan Visual Effects: 0-3, sama dengan syarat burung (>= 2)
+#define g_pfVisuals ((int*)(GAME_SETTINGS + 0x10)) // Visual Effects: 0-3, sama dengan syarat burung (>= 2)
 static int* g_pfDensity;      // lapisan kabut air
 static uint8_t* g_pfFogCol;   // warna tiap lapisan
 static float* g_pfFoggy;      // CWeather::Foggyness_SF
@@ -7957,8 +7954,6 @@ static void VbFrame(void) {
 }
 
 static void InstallUnused(void* h) {
-    char* set = (char*)Sym(h, "_ZN14MobileSettings8settingsE");
-    g_pfVisuals = set ? (int*)(set + 0x10) : NULL;
     g_pfWaterFog = (void (*)(void))Sym(h, "_ZN11CWaterLevel14RenderWaterFogEv");
     g_pfFog = (void (*)(void))Sym(h, "_ZN7CClouds15MovingFogRenderEv");
     g_pfClouds = (void (*)(void))Sym(h, "_ZN7CClouds22VolumetricCloudsRenderEv");
@@ -8035,7 +8030,8 @@ static void* g_grSurfInfo;
 static char* g_grCam;
 static void** g_grTexTab[2]; // PC_PlantTextureTab0/1: dilepas sendiri oleh CPlantMgr::Shutdown
 static GrLoc **g_grLists, **g_grFree;
-static int *g_grVisuals, *g_grMirror;
+#define g_grVisuals g_pfVisuals
+static int* g_grMirror;
 static float *g_grBend, *g_grWind, *g_grBalance;
 static uint32_t* g_grMs;
 
@@ -8240,10 +8236,8 @@ static void InstallGrass(void* h) {
     GRS(g_grWind, "_ZN8CWeather4WindE");
     GRS(g_grBalance, "_ZN25CCustomBuildingDNPipeline17m_fDNBalanceParamE");
     GRS(g_grMs, "_ZN6CTimer22m_snTimeInMillisecondsE");
-    GRS(g_grVisuals, "_ZN14MobileSettings8settingsE");
 #undef GRS
     if (bad) { LOGW("LEWATI RG1 rumput 3D: %d simbol tidak ada", bad); g_skip++; return; }
-    g_grVisuals = (int*)((char*)g_grVisuals + 0x10);
     if (HookSlot("RG1 rumput 3D: data & tekstur", 0x846680, 0x390DC0, (void*)h_PlantInit, (void**)&o_PlantInit))
         HookSlot("RG1 rumput 3D: gambar", 0x844308, 0x38FE80, (void*)h_PlantRender, &o_PlantRender);
 }
@@ -9420,5 +9414,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 71, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 72, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

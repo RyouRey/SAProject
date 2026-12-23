@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MU_VERSION "0.9.8"
+#define MU_VERSION "0.10"
 
 struct Config {
     int enabled    = 1;
@@ -27,6 +27,8 @@ void* GameSym(const char* name);
 uintptr_t GameBase();
 bool HookSlot(const char* name, uint32_t slot, uint32_t func, void* to, void** orig);
 bool PatchWord(const char* name, uint32_t addr, uint32_t expect, uint32_t value); // satu instruksi arm64 di libGTASA
+bool WriteCode(uint32_t addr, const uint32_t* w, int n);       // beberapa instruksi, tanpa syarat isi lama
+bool SwapSlot(uint32_t slot, void* to, void** orig);           // seperti HookSlot, tanpa syarat isi lama
 void BootFrame(); // dipanggil tiap frame menu baru, untuk mode aman
 
 // gfx.cpp - semua ukuran dalam satuan desain: tinggi layar = 720
@@ -63,6 +65,8 @@ bool MenuInstall();
 bool SettingsInstall();
 // hub.cpp
 bool HubInstall();
+// mods.cpp
+bool ModsInstall();
 // popup.cpp
 bool PopupInstall();
 // loading.cpp

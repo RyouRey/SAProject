@@ -30,7 +30,7 @@ static uint8_t* screenObj(uint32_t vt, std::vector<const char*> keys) {
 static void frameAt(uint32_t slot, uint8_t* s, const char* out) {
     void (*u)(uint8_t*, float) = *(void (**)(uint8_t*, float))(B + slot); u(s, 1 / 30.f);
     fb.assign(SW * SH * 3, 0);
-    void (*r)(uint8_t*) = *(void (**)(uint8_t*))(B + 0x846FE8); r(gm);
+    void (*r)(uint8_t*) = *(void (**)(uint8_t*))(B + 0x846FE8); raster = out; r(gm); raster = true;
     if (out) save(out);
 }
 static void frame(uint8_t* s, const char* out = nullptr) { depth = 0; push(s); frameAt(0x83E6A8, s, out); }
@@ -49,7 +49,7 @@ static void selUpdate(uint8_t* s, float dt) {
     if (gm[0x8E] && st != 3) {
         float y = ((float (*)(uint8_t*))vt[16])(s) + ((float (*)(uint8_t*))vt[15])(s); int hit = -1;
         const float l = rowLeft(s), r = ((float (*)(uint8_t*))vt[13])(s);
-        for (int i = 0; i < n; i++) { const float h = ((float (*)(uint8_t*, int))vt[17])(s, i); if (mx >= l && mx <= r && my >= y && my <= y + h) hit = i; y += h; }
+        for (int i = 0; i < n; i++) { const float h = ((float (*)(uint8_t*, int))vt[17])(s, i); if (!((bool (*)(uint8_t*))vt[20])(s) && mx >= l && mx <= r && my >= y && my <= y + h) hit = i; y += h; }
         if (hit != sel) { sel = hit; if (st == 0) setState(1); }
     }
     float& a = *(float*)(s + 0x10); a = a + 5 * dt > 1 ? 1 : a + 5 * dt;
@@ -59,7 +59,7 @@ static const uint16_t* rowTitle(uint8_t* r) { return *(const uint16_t**)(r + 0x4
 static void rowInput(uint8_t* r, uint8_t*, float) {
     const int st = *(int*)(gm + 0xB0); const uintptr_t vt = *(uintptr_t*)r - (uintptr_t)B;
     if (vt == kSelAction) { if (st == 0) actionRuns++; return; }
-    Setting& e = settings[*(int*)(r + 0x10)];
+    Setting* tb = *(Setting**)(B + 0x851498); Setting& e = (tb ? tb : settings)[*(int*)(r + 0x10)];
     if (vt == kSelRadio && st == 0) {
         const float* p = (const float*)(r + 0x88); const float mx = ((float*)(gm + 0x90))[0], my = ((float*)(gm + 0x90))[1];
         if (my <= p[3] && my >= p[1] && mx >= p[0] && mx <= p[2]) { int k = (int)((mx - p[0]) * 12 / (p[2] - p[0])) + 1; if (k != 12) e.value = k; }

@@ -49,13 +49,26 @@ static int s_statCat;
 static float s_scroll, s_scrollMax;
 
 bool HubIs(uint8_t* s) { return s_on && s && FlowIsPause(s); }
-int  HubCount() { return kHHubN; }
-int  HubCurrent() { return s_cat; }
-int  HubIndexOfScreen(uint8_t* s) { const int i = SettingsScreenIndex(s); return i < 0 ? -1 : kHCtrl + i; }
+// Kolom kiri: kategori dari mod lain disisipkan sesudah Language. s_cat memakai nomor tetap (0.. = kH*, kHHubN.. = mod),
+// sedangkan ui.h, settings.cpp, dan sentuhan memakai urutan di layar.
+static int IdAt(int pos) {
+    if (pos <= kHLang) return pos;
+    const int k = pos - kHLang - 1;
+    return k < ModCount() ? kHHubN + k : pos - ModCount();
+}
+static int PosOf(int id) { return id <= kHLang ? id : id >= kHHubN ? kHLang + 1 + id - kHHubN : id + ModCount(); }
+int  HubCount() { return kHHubN + ModCount(); }
+int  HubCurrent() { return PosOf(s_cat); }
+int  HubIndexOfScreen(uint8_t* s) {
+    const int i = SettingsScreenIndex(s);
+    return i < 0 ? -1 : i < 5 ? kHCtrl + i : s_cat >= kHHubN ? PosOf(s_cat) : -1;
+}
 bool HubWantsMap(uint8_t* s) { return HubIs(s) && s_cat == kHMap; }
 void HubLabel(int i, char* out, size_t n) {
     out[0] = 0;
-    if (i < 0 || i >= kHHubN) return;
+    if (i < 0 || i >= HubCount()) return;
+    i = IdAt(i);
+    if (i >= kHHubN) { ModLabel(i - kHHubN, out, n); return; }
     if (kHubKey[i]) Label(kHubKey[i], out, n, true);
     if (!out[0] || (kHubKey[i] && !strcmp(out, kHubKey[i]))) snprintf(out, n, "%s", kHubFallback[i]);
 }
@@ -87,7 +100,14 @@ static int SlotRows(int* slots) {
 static bool SlotUsed(int slot) { return s_slots && slot >= 0 && slot < 9 && s_slots[slot] == 0; }
 enum PressT { kPNone, kPSide, kPTab, kPList, kPRow, kPTrash, kPYes, kPNo, kPBack, kPNew, kPCard };
 
-static void Activate(uint8_t* s, int i) {
+// i = nomor tetap. false = item milik mod yang tidak membuka layar apa pun
+static bool Activate(uint8_t* s, int i) {
+    if (i >= kHHubN) {
+        if (ModOpen(i - kHHubN, s)) { SetMap(false); s_cat = i; return true; }
+        // panel tidak boleh tertinggal di kategori yang layarnya sudah ditutup
+        if ((s_cat >= kHCtrl && s_cat <= kHLang) || s_cat >= kHHubN) { s_cat = kHMap; SetMap(true); }
+        return false;
+    }
     switch (i) {
     case kHMap: case kHStats: case kHBrief: case kHLoad:
         if (i != s_cat) s_scroll = 0;
@@ -107,7 +127,7 @@ static void Activate(uint8_t* s, int i) {
         memset(t, 0, 0x78);
         s_flowCtor(t, false, false);
         *(uintptr_t*)t = GameBase() + 0x825AB0; // vtable MainMenuScreen
-        s_addAll(t);
+        ((void (*)(void*))GotFunc(0x845E50, (void*)s_addAll))(t); // lewat GOT: item tambahan mod lain ikut
         s_addScreen(menu, t, false);
         break;
     }
@@ -118,6 +138,7 @@ static void Activate(uint8_t* s, int i) {
         s_open[i - kHCtrl]();
         break;
     }
+    return true;
 }
 
 // ---- Stats: tab kategori ----
@@ -200,7 +221,7 @@ static void HitAt(const SLayout& l, float x, float y, PressT* t, int* i) {
     *t = kPNone; *i = 0;
     const int h = PanelHit(l, x, y);
     if (h != -2) { *t = kPSide; *i = h; return; }
-    if (x < l.panX) return;
+    if (x < l.panX) { *t = kPSide; *i = -2; return; } // sela di kolom kiri: bisa dipakai menggeser, peta tidak ikut
     if (s_cat == kHStats) {
         TabBox b[8]; float bottom;
         StatTabs(l, b, &bottom);
@@ -217,6 +238,7 @@ static bool Touch(uint8_t* s, bool mapMode) {
     float x, y;
     FingerDesign(f, &x, &y);
     const SLayout l = PanelLayout(s);
+    if (SideDrag(l, st, x, y)) { s_ht = kPNone; if (st == 0) s_pt = kPNone; return false; }
     PressT t; int i;
     HitAt(l, x, y, &t, &i);
     if (mapMode && t != kPSide) t = kPNone; // di peta hanya kolom kiri dan tombol kembali milik kita
@@ -241,22 +263,25 @@ static bool Touch(uint8_t* s, bool mapMode) {
         OnBack(s); // lanjut main
         return true;
     }
-    if (wi == s_cat && wi != kHQuit) return false;
+    if (wi < 0) return false;
+    const int id = IdAt(wi);
+    if (id == s_cat && id != kHQuit) return false;
     Sound(1);
-    Activate(s, wi);
+    Activate(s, id);
     return true;
 }
 
 bool HubUpdate(uint8_t* s, float dt) {
     if (!GfxMeasure()) return false;
-    if (s != s_hub) { s_hub = s; s_cat = kHMap; s_hubA = 0; s_mapOn = false; s_scroll = 0; s_pt = s_ht = kPNone; s_confirm = -1; }
+    if (s != s_hub) { s_hub = s; s_cat = kHMap; s_hubA = 0; s_mapOn = false; s_scroll = 0; s_pt = s_ht = kPNone; s_confirm = -1; ModRefresh(s); }
     uint8_t* pending = *(uint8_t**)(menu + 0x30);
     // kembali dari layar isi pengaturan: lewat daftar kiri (pindah) atau tombol kembali (lanjut main)
     const int to = SettingsTakeSwitch(s);
     if (to >= 0) {
-        if (to < kHCtrl || to > kHLang) SettingsClearSwitch();
+        const int id = IdAt(to);
         SettingsTakeReturn(s);
-        Activate(s, to);
+        const bool ok = Activate(s, id);
+        if (!ok || (id < kHHubN && (id < kHCtrl || id > kHLang))) SettingsClearSwitch();
         return true;
     }
     if (SettingsTakeReturn(s)) { SetMap(false); OnBack(s); return true; }
@@ -333,9 +358,11 @@ void HubRenderMap() {
     s_mapRender();
     s_legendPx = 0;
     // daerah sentuh peta (widget game) = panel
-    if (pan && s_setRect && s_widgets && s_widgets[150]) {
+    // tabel widget lewat GOT: SAUtils memindahkannya
+    void** widgets = (void**)GotFunc(0x850910, s_widgets);
+    if (pan && s_setRect && widgets && widgets[150]) {
         const float r[4] = {(float)pan, (float)s_rsg[3], (float)s_rsg[2], 0}; // kiri, bawah, kanan, atas
-        s_setRect(s_widgets[150], r);
+        s_setRect(widgets[150], r);
     }
 }
 static void MapUpdate_Hook(float dt) {
@@ -352,7 +379,7 @@ static void MapUpdate_Hook(float dt) {
 }
 
 // ---- Gambar ----
-static float EdgeFade(float y, float h, float top, float bottom) {
+float EdgeFade(float y, float h, float top, float bottom) {
     // baris yang keluar dari daerah daftar memudar, hilang saat separuhnya lewat batas
     float a = 1 + (y - top) / (h * 0.5f), b = 1 + (bottom - (y + h)) / (h * 0.5f);
     a = a < 0 ? 0 : a > 1 ? 1 : a;
@@ -545,7 +572,7 @@ static void DrawLoad(const LoadArea& A, float a) {
 }
 
 void HubRender(uint8_t* s) {
-    if (s != s_hub) { s_hub = s; s_cat = kHMap; s_hubA = 0; s_mapOn = false; s_scroll = 0; }
+    if (s != s_hub) { s_hub = s; s_cat = kHMap; s_hubA = 0; s_mapOn = false; s_scroll = 0; ModRefresh(s); }
     s_hubA = fminf(1, s_hubA + 1.f / 10);
     // mode peta dinyalakan game sendiri (tombol peta controller): panel ikut menampilkan peta
     if (menu[0x8D] && s_cat != kHMap && !*(uint8_t**)(menu + 0x30)) { s_cat = kHMap; s_mapOn = true; }
@@ -553,13 +580,13 @@ void HubRender(uint8_t* s) {
     // layar isi baru ditutup lewat daftar kiri: tujuannya dijalankan di HubUpdate sesudah frame ini,
     // tetapi sorotan dan isi panel sudah memakai tujuan supaya tidak sempat kembali ke kategori lama
     const int peek = SettingsPeekSwitch(s);
-    const int cat = peek >= 0 ? peek : s_cat;
+    const int cat = peek >= 0 ? IdAt(peek) : s_cat;
     const bool map = s_cat == kHMap && cat == kHMap;
     const float a = map ? s_hubA : fminf(s_hubA, Appear(s));
     PanelArgs p;
     p.a = a;
     p.map = map;
-    p.highlight = cat;
+    p.highlight = PosOf(cat);
     p.held = s_pt == kPSide && s_ht == kPSide && s_hi == s_pi && s_pi >= 0 ? s_pi : -2;
     p.backHeld = s_pt == kPSide && s_ht == kPSide && s_pi == -1 && s_hi == -1;
     p.headA = a;

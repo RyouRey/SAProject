@@ -3,6 +3,7 @@ static void selFrame(uint8_t* parent, uint8_t* s, const char* out = nullptr) {
     frameAt((uint32_t)(*(uintptr_t*)s - (uintptr_t)B) + 16, s, out);
 }
 int g_savedSlot = -1;
+static void modsTest(uint8_t* set);
 int main(int argc, char** argv) {
     B = (uint8_t*)calloc(1, 0xD40000);
     if (argc > 2) { SW = atoi(argv[1]); SH = atoi(argv[2]); }
@@ -28,6 +29,7 @@ int main(int argc, char** argv) {
     }
     assert(MenuInstall());
     assert(SettingsInstall());
+    *(void**)(B + 0x825FA0) = B + 0x361C3C; *(void**)(B + 0x846C40) = B + 0x35A76C; *(void**)(B + 0x844008) = B + 0x6CBEF0; *(void**)(B + 0x8453A8) = B + 0x39155C; ModsInstall();
     s_render = origR; s_update = origU; // ganti tujuan asli dengan tiruan
     s_mainUpdate = [](uint8_t* s, float dt) { (*(void (**)(uint8_t*, float))(B + 0x83E6A8))(s, dt); }; // MainMenuScreen::Update asli memanggil FlowScreen::Update
     o_update = o_updateAudio = selUpdate;
@@ -131,10 +133,10 @@ int main(int argc, char** argv) {
     }
     // layar pengaturan tanpa induk Options (misalnya dibuka dari tempat lain): tanpa daftar samping
     depth = 0; push(aud); frameAt(0x826158 + 16, aud, "t_noside.ppm");
-    // banyak baris: tinggi baris mengecil, tetap di dalam panel
+    // banyak baris: tinggi baris mengecil sampai batas yang masih nyaman ditekan, sesudah itu digeser
     std::vector<uint8_t*> many; for (int i = 0; i < 14; i++) many.push_back(rowObj(kSelSetting, "Long Option Name That Keeps Going On", i % 2 ? 4 : 3));
     uint8_t* big = selScreen(0x825FE8, many); for (int i = 0; i < 8; i++) selFrame(set, big); selFrame(set, big, "t_many.ppm");
-    { SLayout l = ArrangeFor(big); assert(l.rowTop + l.rows * l.rowH <= l.panY + l.panH); }
+    { SLayout l = ArrangeFor(big); assert(l.rowMax > 0 && l.rowTop + l.rows * l.rowH - l.rowMax <= l.panY + l.panH); }
     // mode pengaturan baru mati: geometri asli dipakai
     s_installed = false; assert(G_Left(disp) == 245.f); s_installed = true; assert(G_Left(disp) != 245.f);
 
@@ -313,6 +315,7 @@ int main(int argc, char** argv) {
         s_cat = 7; frame(p2); assert(HubCurrent() == 0 && gm[0x8D] == 1);
         gm[0x8D] = 0;
     }
+    modsTest(set);
     // ===== Layar Save safehouse =====
     {
         assert(*(void**)(B + 0x8268A0) == (void*)SaveUpdate_Hook);

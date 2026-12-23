@@ -19,10 +19,13 @@ void Log(const char* f, ...) { va_list a; va_start(a, f); printf("  log: "); vpr
 static int bootFrames; void BootFrame() { bootFrames++; }
 bool HookSlot(const char*, uint32_t slot, uint32_t func, void* to, void** orig) { void** p = (void**)(B + slot); assert(*p == B + func); *orig = *p; *p = to; return true; }
 static int patched; bool PatchWord(const char*, uint32_t a, uint32_t expect, uint32_t v) { uint32_t* p = (uint32_t*)(B + a); assert(*p == expect || *p == v); *p = v; patched++; return true; }
+bool WriteCode(uint32_t a, const uint32_t* w, int n) { memcpy(B + a, w, 4 * n); return true; }
+bool SwapSlot(uint32_t slot, void* to, void** orig) { void** p = (void**)(B + slot); *orig = *p; *p = to; return true; }
 #include "../ModernUI/src/gfx.cpp"
 #include "../ModernUI/src/menu.cpp"
 #include "../ModernUI/src/settings.cpp"
 #include "../ModernUI/src/hub.cpp"
+#include "../ModernUI/src/mods.cpp"
 #include "../ModernUI/src/popup.cpp"
 #include "../ModernUI/src/loading.cpp"
 
@@ -47,11 +50,11 @@ static void sample(Ras* r, float u, float v, float* out) {
     for (int k = 0; k < 4; k++) { int xx = x0 + (k & 1), yy = y0 + (k >> 1); xx = xx < 0 ? 0 : xx >= r->w ? r->w - 1 : xx; yy = yy < 0 ? 0 : yy >= r->h ? r->h - 1 : yy;
         float wgt = ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fy : 1 - fy); for (int c = 0; c < 4; c++) out[c] += r->px[(yy * r->w + xx) * 4 + c] / 255.f * wgt; }
 }
-static long tris;
+static long tris; static bool raster = true; // segitiga hanya digambar untuk frame yang disimpan
 static void prim(int type, Vtx* v, int n) {
     assert(type == 3 && n % 3 == 0);
     for (int t = 0; t < n; t += 3) {
-        tris++;
+        tris++; if (!raster) continue;
         Vtx& a = v[t]; Vtx& b = v[t + 1]; Vtx& c = v[t + 2];
         float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); if (fabsf(area) < 1e-6f) continue;
         int x0 = std::max(0, (int)floorf(std::min({a.x, b.x, c.x}))), x1 = std::min(SW - 1, (int)ceilf(std::max({a.x, b.x, c.x})));

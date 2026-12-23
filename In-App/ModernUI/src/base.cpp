@@ -52,6 +52,29 @@ bool PatchWord(const char* name, uint32_t addr, uint32_t expect, uint32_t value)
     return true;
 }
 
+bool WriteCode(uint32_t addr, const uint32_t* w, int n) {
+    uint32_t* p = (uint32_t*)(s_base + addr);
+    const uintptr_t page = (uintptr_t)getpagesize(), a = (uintptr_t)p & ~(page - 1), len = (uintptr_t)(p + n) - a;
+    if (mprotect((void*)a, len, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { Log("GAGAL menulis kode di %X", addr); return false; }
+    for (int i = 0; i < n; i++) {
+        ((volatile uint32_t*)p)[i] = w[i];
+#if defined(__aarch64__)
+        __asm__ volatile("dc cvau, %0\n dsb ish\n ic ivau, %0\n dsb ish\n isb" ::"r"(p + i) : "memory");
+#endif
+    }
+    mprotect((void*)a, len, PROT_READ | PROT_EXEC);
+    return true;
+}
+
+bool SwapSlot(uint32_t slot, void* to, void** orig) {
+    void** p = (void**)(s_base + slot);
+    const uintptr_t page = (uintptr_t)getpagesize(), a = (uintptr_t)p & ~(page - 1);
+    if (mprotect((void*)a, page, PROT_READ | PROT_WRITE) != 0) { Log("GAGAL slot %X: tidak bisa ditulis", slot); return false; }
+    *orig = *p;
+    *(void* volatile*)p = to;
+    return true; // dibiarkan bisa ditulis: mod lain masih memasang hook di halaman yang sama
+}
+
 bool HookSlot(const char* name, uint32_t slot, uint32_t func, void* to, void** orig) {
     void** p = (void**)(s_base + slot);
     if ((uintptr_t)*p != s_base + func) {
@@ -188,6 +211,7 @@ __attribute__((constructor)) static void Start() {
         if (!g_cfg.modernSettings) Log("Isi pengaturan baru dimatikan lewat modern_settings=0");
         else if (SettingsInstall()) {
             Log("Isi pengaturan baru terpasang");
+            ModsInstall();
             if (!g_cfg.modernPause) Log("Pause gabungan dimatikan lewat modern_pause=0");
             else if (HubInstall()) Log("Pause gabungan terpasang");
         }
