@@ -1,7 +1,7 @@
 // Lapisan "pengemudi" di atas kemudi AI game (AP2). AI-nya tetap yang menyetir dan mengikuti jalan; lapisan ini melihat lebih
 // jauh dan membatasi atau memperhalus hasilnya. AI game hanya melihat 14 m untuk mobil & orang, 12 m untuk lampu merah, dan
 // satu tikungan dalam 40 m. Satuan di sini meter, detik, m/s.
-enum { kSmMax = 28 };
+enum { kSmMax = 160 };
 typedef struct { float x, y, s; } SmPoint; // s = jarak dari mobil sepanjang jalannya
 typedef struct {
     SmPoint p[kSmMax];
@@ -12,6 +12,7 @@ typedef struct {
     bool yellow, whole;       // lampunya masih kuning; jalurnya sampai ke tujuan
     float nx, ny;             // arah ruas berikutnya, untuk pindah lajur
     int lanes;                // lajur searah di ruas berikutnya
+    float ex, ey, edx, edy;   // titik ruas terakhir dan arahnya, untuk menyambung lengkungan
 } SmPath;
 typedef struct { float v, aim, light, corner; bool hold, red, panic, beside; float lead, leadGap, grip; const struct SmBox* by; } SmPlan; // hold = sengaja berhenti, red = karena lampu
 typedef struct SmBox { float x, y, fx, fy, vx, vy, hl, hw, s, side, along, across, ahead; bool ped, dead; } SmBox; // satu kendaraan atau orang di dekat jalan kita
@@ -21,7 +22,12 @@ static const float* (*g_smCol)(const char*);
 static uint8_t (*g_smLight1)(void);
 static uint8_t (*g_smLight2)(void);
 static const float* g_smWet;
-static float g_smGas, g_smBrake;
+static float g_smV, g_smAcc, g_smWant, g_smBias; // laju dan percepatan terukur, percepatan yang diminta, koreksi tanjakan/beban
+static int g_smFrom;                    // lajur di ruas yang baru dilewati; AI hanya menyimpan dua yang di depan
+static float g_smHead[4], g_smTail[4];  // titik dan arah ruas yang baru dilewati, dan yang sebelumnya: AI pindah ruas 5-8 m sebelum titiknya
+static bool g_smTailOk;
+static float g_smGo[2];                 // lampu yang diputuskan untuk dilewati
+static uint32_t g_smGoAt;               // sudah memutuskan lewat saat kuning: jangan berubah pikiran sampai saat ini
 static uint32_t g_smLaneAt, g_smSlowAt, g_smStopAt;
 enum { kSmBoxes = 96 };
 static SmBox g_smBox[kSmBoxes];
@@ -76,13 +82,44 @@ static void SmAdd(SmPath* q, float x, float y) {
     q->len = e->s + d;
     q->p[q->n++] = (SmPoint){x, y, q->len};
 }
-static const char* SmOwn(int link, int inv, int lane, float* x, float* y, float* dx, float* dy) { // ruas yang sedang dipegang AI
+static float SmCross(float ax, float ay, float adx, float ady, float bx, float by, float bdx, float bdy) { // sejauh apa garis a memotong garis b
+    const float dir = adx * bdy - ady * bdx;
+    return dir == 0 ? -1 : -((ax - bx) * bdy - (ay - by) * bdx) / dir;
+}
+// Sambung ke titik ruas berikutnya lewat lengkungan yang sama dengan mobil warga di rel (CCurves::CalcCurvePoint)
+static void SmLine(SmPath* q, float x, float y, float dx, float dy) {
+    const float l = fmaxf(hypotf(dx, dy), 0.01f);
+    dx /= l; dy /= l;
+    const float ax = q->ex, ay = q->ey, ux = q->edx, uy = q->edy;
+    const bool first = !q->n;
+    q->ex = x; q->ey = y; q->edx = dx; q->edy = dy;
+    if (first) { SmAdd(q, x, y); return; }
+    const float a = SmCross(ax, ay, ux, uy, x, y, dx, dy), b = SmCross(x, y, -dx, -dy, ax, ay, ux, uy), dot = ux * dx + uy * dy;
+    if (dot > 0.9995f) { SmAdd(q, x, y); return; } // lurus
+    if (a > 0 && b > 0) { // lurus, belok, lurus
+        const float bend = fminf(fminf(a, b), 6), sx = ax + ux * (a - bend), sy = ay + uy * (a - bend), tx = x - dx * (b - bend), ty = y - dy * (b - bend);
+        SmAdd(q, sx, sy);
+        const int n = bend > 3 ? 6 : 3;
+        for (int i = 1; i <= n; i++) {
+            const float t = (float)i / (float)n, k = 1 - t;
+            SmAdd(q, (sx + ux * t * bend) * k + (tx - dx * k * bend) * t, (sy + uy * t * bend) * k + (ty - dy * k * bend) * t);
+        }
+    } else { // bergeser: dua garis dilebur
+        const float d = hypotf(x - ax, y - ay);
+        const int n = d > 40 ? 10 : 6;
+        for (int i = 1; i < n; i++) {
+            const float t = (float)i / (float)n, k = 0.5f - 0.5f * cosf(t * 3.14159f);
+            SmAdd(q, (ax + ux * t * d) * (1 - k) + (x - dx * (1 - t) * d) * k, (ay + uy * t * d) * (1 - k) + (y - dy * (1 - t) * d) * k);
+        }
+    }
+    SmAdd(q, x, y);
+}
+static const char* SmOwn(int link, int inv, int n, float* x, float* y, float* dx, float* dy) { // ruas yang sedang dipegang AI
     const char* paths = g_apPaths;
     const uint16_t at = AP_F(uint16_t, link);
     const size_t r = at >> 10;
     if (at == 0xFFFF || r >= AP_REGIONS || !AP_ARR(const char, 0x1008) || !AP_ARR(const char, 0x1248)) return NULL;
     const char* l = AP_ARR(const char, 0x1248) + (at & 0x3FF) * 14;
-    const int n = AP_F(int8_t, lane);
     SmLane(l, AP_F(int8_t, inv), n < 0 ? 0 : n, x, y, dx, dy);
     return l;
 }
@@ -95,21 +132,25 @@ static void SmLook(SmPath* q, const float* m, const ApNode* more, int left, bool
     const ApNode* list = &AP_F(ApNode, kApList);
     const int have = AP_F(int16_t, kApCount) > 0 ? AP_F(int16_t, kApCount) : 0, lane1 = AP_F(int8_t, 0x4E8);
     ApNode a = AP_F(ApNode, kApOldNode), b = AP_F(ApNode, kApNewNode);
-    if (!end && SmOwn(0x4D8, 0x4E4, 0x4E7, &x, &y, &dx, &dy) && AP_F(uint16_t, 0x4D8) != AP_F(uint16_t, kApOldLink) && hypotf(x - m[12], y - m[13]) < 150) SmAdd(q, x, y);
-    else SmAdd(q, m[12], m[13]);
+    if (!end && SmOwn(0x4D8, 0x4E4, g_smFrom, &x, &y, &dx, &dy) && AP_F(uint16_t, 0x4D8) != AP_F(uint16_t, kApOldLink) && hypotf(x - m[12], y - m[13]) < 150) {
+        if (g_smTailOk && hypotf(g_smTail[0] - m[12], g_smTail[1] - m[13]) < 150) SmLine(q, g_smTail[0], g_smTail[1], g_smTail[2], g_smTail[3]);
+        SmLine(q, x, y, dx, dy);
+        g_smHead[0] = x; g_smHead[1] = y; g_smHead[2] = dx; g_smHead[3] = dy;
+    }
+    else SmLine(q, m[12], m[13], m[4], m[5]);
     if (end) { SmAdd(q, AP_F(float, kApTarget), AP_F(float, kApTarget + 4)); q->whole = true; }
     else {
-        const char* l = SmOwn(kApOldLink, 0x4E5, 0x4E7, &x, &y, &dx, &dy);
+        const char* l = SmOwn(kApOldLink, 0x4E5, AP_F(int8_t, 0x4E7), &x, &y, &dx, &dy);
         bool yellow = false;
-        if (l) { SmAdd(q, x, y); if (SmStopLine(l, a, &yellow)) { light = q->len; q->yellow = yellow; } }
-        for (int i = 1; l && q->len < 220 && q->n < kSmMax; i++) {
+        if (l) { SmLine(q, x, y, dx, dy); if (SmStopLine(l, a, &yellow)) { light = q->len; q->yellow = yellow; } }
+        for (int i = 1; l && q->len < 170 && q->n < kSmMax - 14; i++) {
             int inv = 1, lanes = 1;
             l = SmLink(g_apPaths, a, b, &inv, &lanes);
             if (!l) break;
             const int lane = lane1 < lanes ? lane1 : lanes - 1;
             SmLane(l, inv, lane < 0 ? 0 : lane, &x, &y, &dx, &dy);
             if (i == 1) { q->lanes = lanes; q->nx = dx; q->ny = dy; }
-            SmAdd(q, x, y);
+            SmLine(q, x, y, dx, dy);
             if (light2 < 0 && SmStopLine(l, b, &yellow)) { light2 = q->len; if (light < 0) q->yellow = yellow; }
             a = b;
             if (i - 1 < have && i - 1 < 8) b = list[i - 1];
@@ -121,7 +162,7 @@ static void SmLook(SmPath* q, const float* m, const ApNode* more, int left, bool
     // mobilnya di mana pada garis itu: ruas pertama atau kedua, dipotong di sana
     int at = 1;
     float best = 1e9f, cut = 0;
-    for (int i = 1; i < q->n && i < 4; i++) {
+    for (int i = 1; i < q->n && (i < 4 || q->p[i - 1].s < 160); i++) {
         const SmPoint *u = &q->p[i - 1], *v = &q->p[i];
         const float len = v->s - u->s, ux = (v->x - u->x) / len, uy = (v->y - u->y) / len, px = m[12] - u->x, py = m[13] - u->y;
         const float t = fminf(fmaxf(px * ux + py * uy, 0), len), d = hypotf(px - ux * t, py - uy * t);
@@ -141,8 +182,8 @@ static void SmLook(SmPath* q, const float* m, const ApNode* more, int left, bool
 }
 static void SmAt(const SmPath* q, float s, float* x, float* y) {
     if (s <= 0) { *x = q->p[0].x + q->hx * s; *y = q->p[0].y + q->hy * s; return; }
-    int i = 1;
-    while (i < q->n - 1 && q->p[i].s < s) i++;
+    int i = 1, hi = q->n - 1;
+    while (i < hi) { const int k = (i + hi) / 2; if (q->p[k].s < s) i = k + 1; else hi = k; }
     const SmPoint *a = &q->p[i - 1], *b = &q->p[i];
     const float t = (s - a->s) / (b->s - a->s); // lewat ujung = diteruskan lurus
     *x = a->x + (b->x - a->x) * t; *y = a->y + (b->y - a->y) * t;
@@ -216,7 +257,7 @@ static float SmAim(const SmPath* q, float s, float ahead, float move, float px, 
     *turn = atan2f(fx * y - fy * x, fx * x + fy * y);
     return atanf(2 * base * sinf(*turn) / fmaxf(hypotf(x, y), 4));
 }
-static float SmReach(float v, bool pass) { return pass ? fmaxf(3 + v, 6) : fminf(fmaxf(3 + v * 0.75f, 6), 28); }
+static float SmReach(float v, bool pass) { return pass ? fmaxf(3 + v * 0.8f, 5.5f) : fminf(fmaxf(2.5f + v * 0.5f, 5), 22); }
 static bool SmTouch(float x, float y, float fx, float fy, SmSize me, const SmBox* b, float bx, float by, float room) { // dua kotak miring bersentuhan?
     const float dx = bx - x, dy = by - y, c = fabsf(fx * b->fx + fy * b->fy), n = fabsf(fx * b->fy - fy * b->fx);
     if (b->ped) return fabsf(dx * fx + dy * fy) < me.hl + 0.4f + room && fabsf(dx * fy - dy * fx) < me.hw + 0.4f + room;
@@ -279,10 +320,10 @@ static float SmMine(const SmPath* q, float s, float v) { // letak mobil kita di 
 }
 // Satu benda di depan: batasi kecepatan kalau menghalangi, sekarang atau saat kita sampai
 static void SmMeet(SmPlan* o, const SmPath* q, const SmBox* b, SmSize me, float v, float grip) {
-    const float speed = hypotf(b->vx, b->vy), a = 5 * grip, gap0 = b->s - b->along - me.hl;
+    const float speed = hypotf(b->vx, b->vy), a = 7 * grip, gap0 = b->s - b->along - me.hl;
     if (b->s <= 0 || gap0 < -1.2f) return; // di belakang atau di samping
-    const float spare = b->ped ? 0.45f : 0.25f;
-    for (int k = 0; k <= (speed > 1 ? (b->ped ? 3 : 5) : 0); k++) {
+    const float spare = b->ped ? 0.35f : 0.25f;
+    for (int k = 0; k <= (b->ped ? (speed > 0.6f && fabsf(b->side) < 5 ? 2 : 0) : speed > 1 ? 5 : 0); k++) {
         const float t = (float)k * 0.5f;
         float s = b->s, side = b->side, ahead = b->ahead, dx, dy;
         if (k) {
@@ -296,12 +337,12 @@ static void SmMeet(SmPlan* o, const SmPath* q, const SmBox* b, SmSize me, float 
             if (ahead > speed * 0.8f) break;                                    // searah: sudah dihitung dari posisinya sekarang
             if (ahead < -speed * 0.8f && !b->ped && !g_smPass) continue;        // lawan arah
             if (gap < 0 || fabsf(gap / fmaxf(v, 3) - t) > 1.1f) continue;
-            if (v * v > 2 * 8 * grip * (gap + 1)) continue;                     // sudah terlalu dekat untuk berhenti: lewat saja
+            if (v * v > 2 * 14 * grip * (gap + 1)) continue;                     // sudah terlalu dekat untuk berhenti: lewat saja
         }
         const float vo = k ? 0 : fmaxf(ahead, 0);
         const bool still = b->dead || (b->ped && speed < 0.4f); // beri ruang untuk berbelok melewatinya
-        const float safe = fmaxf(SmFollow(gap - (still ? 6.0f : b->ped ? 3.0f : 2.5f), vo, a, 0.7f), g_smPass && still && gap > 1 ? 1.5f : 0);
-        if (k == 0 && v * v - vo * vo > 2 * 6.5f * grip * fmaxf(gap - 0.8f, 0.2f) && v > vo + 0.5f) o->panic = true;
+        const float safe = fmaxf(SmFollow(gap - (still ? 6.0f : b->ped ? 3.0f : 2.5f), vo, a, 0.5f), g_smPass && still && gap > 1 ? 1.5f : 0);
+        if (k == 0 && v * v - vo * vo > 2 * 14 * grip * fmaxf(gap - 0.8f, 0.2f) && v > vo + 0.5f) o->panic = true;
         if (safe < o->v) {
             o->v = safe; o->aim = gap; o->by = b;
             if (safe < 1) { o->hold = true; g_smHold = b->ped ? "orang" : k ? "memberi jalan" : "kendaraan"; }
@@ -317,8 +358,8 @@ static void SmAvoid(SmPlan* o, const SmPath* q, const float* m, SmSize me, float
     if (!b) return;
     const float speed = hypotf(b->vx, b->vy), f = hypotf(m[4], m[5]), ahead = (b->vx * m[4] + b->vy * m[5]) / f, vo = ahead > speed * 0.7f ? ahead : 0;
     const bool still = b->dead || (b->ped && speed < 0.4f);
-    const float gap = d - vo * t, safe = fmaxf(SmFollow(gap - (pass ? 1 : still ? 5 : 2.2f), vo, 5 * grip, 0.7f), pass && speed < 0.4f && gap > 1.5f ? 1.5f : 0);
-    if (v * v - vo * vo > 2 * 6.5f * grip * fmaxf(gap, 0.2f) && v > vo + 0.5f) o->panic = true;
+    const float gap = d - vo * t, safe = fmaxf(SmFollow(gap - (pass ? 1 : still ? 5 : 2.2f), vo, 7 * grip, 0.5f), pass && speed < 0.4f && gap > 1.5f ? 1.5f : 0);
+    if (v * v - vo * vo > 2 * 14 * grip * fmaxf(gap, 0.2f) && v > vo + 0.5f) o->panic = true;
     if (safe >= o->v) return;
     o->v = safe; o->aim = gap; o->by = b;
     if (safe < 1) { o->hold = true; g_smHold = b->ped ? "orang" : speed > 1 ? "memberi jalan" : "kendaraan"; }
@@ -417,20 +458,20 @@ static float SmTurn(const SmPath* q, float upto) { // belokan tajam pertama dala
 }
 static float SmCorner(const SmPath* q, float side, float brake) { // kecepatan sekarang supaya semua tikungan di depan terlewati
     float best = 99;
-    for (float s = 0; s < q->len - 4 && s < 160; s += 4) {
+    for (float s = 0; s < q->len - 3 && s < 120; s += 2.5f) {
         float x[3], y[3];
-        for (int k = 0; k < 3; k++) SmAt(q, s + (float)(k - 1) * 8, &x[k], &y[k]);
+        for (int k = 0; k < 3; k++) SmAt(q, s + (float)(k - 1) * 5, &x[k], &y[k]);
         const float a = hypotf(x[1] - x[0], y[1] - y[0]), b = hypotf(x[2] - x[1], y[2] - y[1]), c = hypotf(x[2] - x[0], y[2] - y[0]);
         const float area = fabsf((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])) * 0.5f;
-        if (area < 0.4f) continue; // hampir lurus
+        if (area < 0.12f) continue; // hampir lurus
         const float v2 = side * a * b * c / (4 * area); // jari-jari lingkaran lewat tiga titik
-        best = fminf(best, sqrtf(fmaxf(v2, 9) + 2 * brake * fmaxf(s - 3, 0)));
+        best = fminf(best, sqrtf(fmaxf(v2, 9) + 2 * brake * fmaxf(s - 2, 0)));
     }
     return best;
 }
 // Batas kecepatan jalannya sendiri, m/s: gang, jalan kota, jalan tol
 static float SmRoad(int8_t road, int lanes, bool straight, float wet) {
-    const float v = road < 0 ? 6 : road == 0 ? 9 : road == 2 ? 28 : lanes >= 2 && straight ? 18 : 14.5f;
+    const float v = road < 0 ? 7 : road == 0 ? 10 : road == 2 ? 30 : lanes >= 2 && straight ? 18 : 15;
     return v * (1 - 0.2f * wet);
 }
 static float SmMove(float from, float to, float up, float down) { return to > from ? fminf(from + up, to) : fmaxf(from - down, to); }
@@ -441,20 +482,23 @@ static void SmThink(SmPlan* o, SmPath* q, const float* m, char* car, const ApNod
     const float v = fmaxf((w[0] * m[4] + w[1] * m[5]) * 50, 0), wet = fminf(fmaxf(*g_smWet, 0), 1), grip = 1 - 0.3f * wet;
     const bool heavy = *(float*)(car + 0xB0) > 4500;
     const SmSize me = SmBody(car);
-    const float brake = (heavy ? 2.8f : 3.6f) * grip;
+    const float brake = (heavy ? 4.5f : 6) * grip;
     SmLook(q, m, more, left, end);
     memset(o, 0, sizeof *o);
     o->leadGap = 1e9f; o->aim = 1e9f; o->light = -1; o->grip = grip;
     g_smHold = NULL;
     const float turn = SmTurn(q, 90);
     const float road = SmRoad(AP_F(int8_t, kApRoad), q->lanes, turn == 0, wet);
-    o->corner = SmCorner(q, (heavy ? 3.0f : 4.6f) * grip, brake);
+    o->corner = SmCorner(q, (heavy ? 5.5f : 9) * grip, brake);
     o->v = fminf(road, o->corner);
-    if (q->whole && !g_apRoam) o->v = fminf(o->v, sqrtf(2 * 2.5f * fmaxf(q->len - 8, 0)) + 2); // tujuan di ujung jalan
+    if (q->whole && !g_apRoam) o->v = fminf(o->v, sqrtf(2 * 4 * fmaxf(q->len - 8, 0)) + 2); // tujuan di ujung jalan
 
     if (q->light >= 0) { // berhenti sekitar 8 m sebelum titik ruasnya, di garis yang juga dipakai AI
         const float d = q->light - 8;
-        if (d > -6 && !(q->yellow && v * v > 2 * 5 * grip * fmaxf(d, 0.1f))) { // kuning dan sudah tidak sempat = lewat
+        float lx, ly;
+        SmAt(q, q->light, &lx, &ly);
+        if (q->yellow && d > -6 && v * v > 2 * 10 * grip * fmaxf(d - v * 0.15f, 0.1f)) { g_smGoAt = *g_qkMs + 3000; g_smGo[0] = lx; g_smGo[1] = ly; } // kuning dan sudah tidak sempat = lewat
+        if (d > -6 && !(*g_qkMs < g_smGoAt && hypotf(lx - g_smGo[0], ly - g_smGo[1]) < 9)) {
             o->light = d;
             const float s = sqrtf(2 * brake * fmaxf(d, 0));
             if (s < o->v) { o->v = s; o->aim = d; }
@@ -492,21 +536,44 @@ static void SmThink(SmPlan* o, SmPath* q, const float* m, char* car, const ApNod
     AP_F(uint8_t, kApSpeed) = (uint8_t)(road * 1.2f + 3); // AI boleh sampai batas jalannya; pedalnya dijaga SmDrive
     AP_F(float, kApMult) = 1;
 }
-// Dipanggil sesudah AI: hasil AI dibatasi dan dihaluskan
-static void SmDrive(const SmPlan* o, const SmPath* q, const float* m, char* car, bool passive) {
-    const float dt = fminf(*g_sbStep / 50, 0.1f), *w = (const float*)(car + 0x68);
+static float SmPush(const char* car, float need, bool panic, float wet, float* brake) { // percepatan (m/s2) -> pedal, menurut data handling kendaraannya
+    const char* h = *(const char* const*)(car + 0x4A8);
+    const bool bike = *(const int*)(car + 0x738) == 9;
+    const float eng = fmaxf(*(const float*)(h + 0x7C) * 2000 * 2.2f, 3), full = fmaxf(*(const float*)(h + 0x94) * 2500 * (bike ? 2 : 4), 6);
+    const float hold = fminf(*(const float*)(h + 0x28) * 45 * (1 - 0.25f * wet) * 0.75f / full, 1); // lebih dari ini rodanya terkunci
+    *brake = need < -0.6f ? fminf(-need / full, panic ? hold : fminf(hold, 0.7f)) : 0;
+    return need > 0 ? fminf(need / eng, 1) : 0;
+}
+// AI baru melewati satu titik ruas: catat lajur asalnya, dan batalkan pindah lajur acaknya (pindah lajur diatur SmThink)
+static void SmPassed(int from) {
+    g_smFrom = from;
+    memcpy(g_smTail, g_smHead, sizeof g_smTail);
+    g_smTailOk = g_smHead[2] != 0 || g_smHead[3] != 0;
+    int inv, lanes = 0;
+    if (!SmLink(g_apPaths, AP_F(ApNode, kApOldNode), AP_F(ApNode, kApNewNode), &inv, &lanes) || lanes < 1) return;
+    const int lane = AP_F(int8_t, 0x4E7);
+    AP_F(int8_t, 0x4E8) = (int8_t)(lane < 0 ? 0 : lane < lanes ? lane : lanes - 1);
+}
+// Dipanggil sesudah AI: setirnya dibawa ke garis lengkung jalan, pedalnya menurut rencana
+static void SmDrive(const SmPlan* o, const SmPath* q, const float* m, char* car, bool passive, bool stop) {
+    const float dt = fminf(fmaxf(*g_sbStep / 50, 0.004f), 0.1f), *w = (const float*)(car + 0x68);
     const float fwd = (w[0] * m[4] + w[1] * m[5]) * 50, v = fmaxf(fwd, 0);
     float *steer = &AP_F(float, kApSteer), *gas = &AP_F(float, kApGas), *brake = &AP_F(float, kApBrake);
-    if (passive) { g_smGas = *gas; g_smBrake = *brake; return; } // sedang mundur atau menunggu jalur: AI sepenuhnya
+    g_smAcc += (fminf(fmaxf((fwd - g_smV) / dt, -40), 40) - g_smAcc) * fminf(dt * 12, 1);
+    g_smV = fwd;
+    if (passive) { // sedang mundur: pelan saja; menunggu jalur: AI sepenuhnya
+        g_smWant = g_smBias = 0;
+        if (AP_F(int8_t, kApAct)) { *gas = fwd < -2.5f ? 0 : fwd > 0.5f ? 0 : -0.3f; *brake = fwd > 0.5f ? 0.2f : fwd < -3.2f ? 0.1f : 0; }
+        return;
+    }
     const SmSize me = SmBody(car);
     const float base = me.hl * 1.2f;
 
-    // setir: makin cepat makin dibantu titik bidik di depan, supaya tidak zigzag; di kecepatan rendah murni AI
+    // setir: AI mengarah ke satu titik ruas; ini ke titik dekat di garis lengkungnya, seperti mobil warga di rel
     {
         float turn;
         const float aim = SmAim(q, 0, SmReach(v, g_smPass), g_smPass ? g_smShift : 0, m[12], m[13], m[4], m[5], base, &turn);
-        const float mix = g_smPass || fabsf(q->off) > 1.5f || SmArc(m, me, v, *steer) ? 0.9f : fminf(fmaxf((v - 6) / 10, 0), 1) * 0.65f;
-        if (fabsf(turn) < 1.2f) *steer += (aim - *steer) * mix;
+        *steer += ((fabsf(turn) < 1.4f ? aim : copysignf(0.6f, turn)) - *steer) * 0.95f;
     }
     // jangan menyetir ke arah kendaraan yang tepat di samping
     for (int i = 0; i < g_smBoxes && v > 0.5f; i++) {
@@ -517,28 +584,22 @@ static void SmDrive(const SmPlan* o, const SmPath* q, const float* m, char* car,
         if (right > 0) *steer = fmaxf(*steer, -keep); else *steer = fminf(*steer, keep);
     }
     const float slide = v > 8 ? atan2f(w[1] * m[4] - w[0] * m[5], w[0] * m[4] + w[1] * m[5]) : 0; // arah gerak dibanding moncong
-    const float most = base * 6.5f * o->grip / fmaxf(v * v, 25) + 0.03f;                                         // lebih dari ini hanya membuat selip
+    const float most = base * 16 * o->grip / fmaxf(v * v, 25) + 0.03f;                                  // lebih dari ini hanya membuat selip
     *steer = fminf(fmaxf(*steer, -most), most);
     if (fabsf(slide) > 0.12f && fabsf(slide) < 1) *steer += slide * 0.6f; // selip: setir dibalas ke arah gerak
 
-    // pedal: batas dari rencana di atas; rem AI tetap dipakai kecuali untuk hal yang sudah direncanakan lebih halus
-    const float over = v - o->v;
-    float g = *gas, b = *brake;
-    const bool planned = o->v < v + 3 && o->aim < 60; // lampu, mobil, atau orang yang sudah kita lihat
-    if (planned && !o->panic) b = fminf(b, o->light >= 0 && o->light < 3 ? 0.45f : 0.3f);
-    if (q->yellow && o->light < 0 && v > 4) b = o->v > v - 1 ? 0 : b; // sudah telanjur di persimpangan saat kuning
-    if ((AP_F(uint8_t, kApBits) & 3) && !o->panic && o->v > v + 0.5f && v < 5) { // AI berhenti untuk sesuatu di samping jalan kita: jalan pelan
-        b = 0; g = fmaxf(g, fminf((fminf(o->v, 5) - v) * 0.25f, 0.6f));
-    }
-    if (g > 0) g = fminf(g, fminf(fmaxf(-over * 0.3f, 0), 1));
-    if (fabsf(slide) > 0.12f) g *= 0.3f;
-    if (over > 0.1f) { g = 0; b = fmaxf(b, fminf(fminf(over, 1) * 0.25f + over * 0.14f, 0.95f)); }
-    if (o->v < 0.3f && v < 1) { g = 0; b = fmaxf(b, 0.5f); }        // tetap berhenti
-    else if (v < 1.5f && b > 0.2f && o->aim > 0 && !o->panic) b = 0.2f; // berhenti tanpa menyentak
-    if (o->panic) { g = 0; b = 1; }
-    g_smGas = g < 0 ? g : SmMove(fmaxf(g_smGas, 0), g, 1.4f * dt, 5 * dt);
-    g_smBrake = SmMove(g_smBrake, b, (o->panic ? 14 : 2.5f) * dt, 5 * dt);
-    *gas = g_smGas; *brake = g_smBrake;
+    // pedal: percepatan yang nyaman menuju kecepatan rencana, dikoreksi dengan yang benar-benar terjadi (tanjakan, muatan)
+    const bool heavy = *(float*)(car + 0xB0) > 4500;
+    float want = fminf(fmaxf((o->v - fwd) * 2, o->panic ? -22 : -8), heavy ? 3 : 4.5f);
+    if (stop && !(*g_qkMs < g_smGoAt)) want = fminf(want, fmaxf(-v * 4, -10)); // AI berhenti karena lampu atau jembatan
+    if (o->hold && !o->red && v > 0.3f) want = fminf(want, -fminf(fmaxf(v * v / (2 * fmaxf(o->aim - 1, 0.3f)), 3), 20)); // habis tepat sebelum bendanya
+    if (o->light > -6 && o->light != -1) { const float need = v * v / (2 * fmaxf(o->light - 0.5f, 0.4f)); if (need > 5) want = fminf(want, -fminf(need, 12)); } // baru berubah kuning
+    if (o->panic) g_smWant = want; else g_smWant = SmMove(g_smWant, want, 9 * dt, 25 * dt);
+    const bool halt = o->v < 0.3f && v < 0.5f;
+    if (halt) { *gas = 0; *brake = fmaxf(SmMove(*brake, 0.3f, 1, 1), 0.3f); g_smWant = 0; g_smBias *= 1 - fminf(dt, 1); return; }
+    g_smBias = fminf(fmaxf(g_smBias + (g_smWant - g_smAcc) * 1.2f * dt, -12), 12);
+    if (fabsf(slide) > 0.12f && want > 0) g_smWant = fminf(g_smWant, 0.5f);
+    *gas = SmPush(car, g_smWant + g_smBias, o->panic, 1 - o->grip, brake);
 }
 // Titik-titik untuk berkeliling, supaya AI dan lapisan ini tahu jalan jauh ke depan: aturannya sama dengan pilihan acak AI
 static bool SmWalk(const char* paths, ApNode from, ApNode at, float hx, float hy, ApNode* out) {
@@ -565,13 +626,13 @@ static bool SmWalk(const char* paths, ApNode from, ApNode at, float hx, float hy
 }
 // Mundur ke mana? Dicoba di kepala: lurus, kiri, kanan; dipilih yang belakangnya kosong dan sesudahnya paling leluasa maju. 0 = tidak bisa
 static int8_t SmBack(const SmPath* q, const float* m, const char* car, float steer, bool look) {
-    static const int8_t act[] = {3, 13, 14}; // tindakan sementara AI: mundur, mundur ke kiri, mundur ke kanan
+    static const int8_t act[] = {22, 13, 14}; // tindakan sementara AI: mundur, mundur ke kiri, mundur ke kanan
     const SmSize me = SmBody(car);
     const float f = hypotf(m[4], m[5]), base = me.hl * 1.2f;
     float best = 0;
     int8_t pick = 0;
     for (int k = 0; k < (look ? 3 : 1); k++) {
-        const float st = look ? (k == 0 ? 0 : k == 1 ? 0.5f : -0.5f) : steer;
+        const float st = look ? (k == 0 ? 0 : k == 1 ? 0.65f : -0.65f) : steer;
         float p[16] = {0}, gone = 0;
         p[12] = m[12]; p[13] = m[13]; p[4] = m[4] / f; p[5] = m[5] / f;
         for (bool hit = false; gone < (look ? 4.5f : 1.5f); gone += 0.5f) {
@@ -595,4 +656,12 @@ static int8_t SmBack(const SmPath* q, const float* m, const char* car, float ste
         }
     }
     return pick;
+}
+static void SmNote(const float* m, const char* car, uint32_t now, const SmPlan* o, const SmPath* q) { // jejak di log, untuk dibandingkan dengan yang terlihat di layar
+    static uint32_t last;
+    static int lines;
+    if (now - last < 2000 || lines > 900) return;
+    last = now; lines++;
+    LOGI("AP2 %.0f %.0f laju %.1f rencana %.1f geser %.1f setir %.2f gas %.2f rem %.2f lampu %.0f lajur %d/%d %s%s%s", m[12], m[13], g_smV, o->v, q->off, *(const float*)(car + kApSteer),
+         *(const float*)(car + kApGas), *(const float*)(car + kApBrake), o->light, *(const int8_t*)(car + 0x4E8), q->lanes, g_smHold ? g_smHold : "jalan", g_smPass ? " melewati" : "", g_apAct ? " mundur" : "");
 }

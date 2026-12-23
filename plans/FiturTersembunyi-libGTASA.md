@@ -5,7 +5,7 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Sudah diaktifkan (FixPatch)
 | Fitur | Versi |
 |---|---|
-| Mobil jalan sendiri (tahan klakson 5 detik) | v1.74 (AP1), pengemudi lebih pintar v1.75 (AP2) |
+| Mobil jalan sendiri (tahan klakson 5 detik) | v1.74 (AP1), pengemudi lebih pintar v1.76 (AP2) |
 | Jejak ayunan senjata, sopir bereaksi saat ditodong, bintik film | v1.73 (WS1, GA1, GN1) |
 | Mode foto | v1.70, v1.71 (PM1) |
 | Bidikan menempel, gempa | v1.69 (MG1, QK1) |

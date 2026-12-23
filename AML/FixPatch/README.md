@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.75
+# FixPatch (mod AML) v1.76
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.75 lengkap: `selesai: 468 fix terpasang, 0 dilewati`, atau 477 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `460 fix terpasang, 1 dilewati` (469 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.76 lengkap: `selesai: 468 fix terpasang, 0 dilewati`, atau 477 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `460 fix terpasang, 1 dilewati` (469 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -899,7 +899,7 @@ melihat lebih jauh, membatasi, dan menghaluskan hasilnya. Tidak ada titik patch 
 | | AI game | Dengan AP2 |
 |---|---|---|
 | Jarak pandang | 14 m untuk mobil dan orang, 12 m untuk lampu merah, satu tikungan dalam 40 m | sampai 110 m untuk kendaraan, 45 m untuk orang, 220 m untuk lampu dan tikungan |
-| Kecepatan | tetap | menurut jalannya: gang 22, jalan kecil 32, jalan kota 52, jalan lebar lurus 65, tol 100 km/jam; hujan sampai 20% lebih pelan |
+| Kecepatan | tetap | menurut jalannya: gang 25, jalan kecil 36, jalan kota 54, jalan lebar lurus 65, tol 108 km/jam; hujan sampai 20% lebih pelan |
 | Tikungan | direm saat sudah di tikungan | direm sebelumnya, sesuai jari-jarinya; truk lebih pelan |
 | Jarak ke depan | rem mendadak | mengikuti dengan jarak aman; kuning dilewati hanya kalau sudah tidak sempat berhenti |
 | Yang akan memotong jalan | tidak dilihat | gerak badan mobil dan semua benda di dekatnya dihitung beberapa detik ke depan |
@@ -908,15 +908,30 @@ melihat lebih jauh, membatasi, dan menghaluskan hasilnya. Tidak ada titik patch 
 | Selip | - | setir dibatasi menurut kecepatan dan dibalas saat selip |
 | Nyangkut | mundur asal | memilih arah mundur yang sesudahnya paling leluasa, dan tidak mundur kalau di belakang ada sesuatu; menyerah setelah 10 kali |
 
-Diukur di simulasi PC (`tools/build/sim_autopilot.c`: jalan asli game, AI tiruan, 25 mobil dan 30 orang di sekitar, 40 x 10 menit di Los Santos), **bukan di dalam game**. Per 10 km:
+Angka v1.75 yang dulu ditulis di sini dibuang: simulasinya memakai rem dan ban yang jauh lebih lemah dari gamenya, dan hasilnya di dalam game buruk.
 
-| | v1.74 | v1.75 |
-|---|---|---|
-| Menabrak mobil | 11,8 | 2,2 |
-| Menabrak orang | 14,1 | 0,0 |
-| Menerobos lampu merah | 6,1 | 0,3 |
-| Rem mendadak | 54,6 | 23,6 |
-| Selip | 97,1 | 6,4 |
-| Kecepatan rata-rata | 25,9 km/jam | 21,4 km/jam (setara mobil warga di simulasi) |
+## Batch 70 (v1.76, perbaikan pengemudi)
 
-Catatan `AP2 ...` di FixPatch.log: pindah lajur dan melewati penghalang.
+Laporan: warga menyetir lebih baik daripada v1.75. Penyebab yang ditemukan di kode gamenya:
+
+| Penyebab | Sekarang |
+|---|---|
+| Garis yang diikuti loncat selebar lajur (5,4 m) setiap melewati titik ruas, karena AI hanya menyimpan lajur dua ruas di depan: mobil zigzag | lajur dan titik ruas sebelumnya diingat; pindah lajur acak milik AI dibatalkan |
+| Jalurnya garis patah | lengkungan yang sama dengan mobil warga di rel (`CCurves::CalcCurvePoint`), dan setir mengikuti garis itu di semua kecepatan |
+| Orang dalam 4 m di depan moncong: AI mengunci mobil 4 detik dengan roda lurus (`TEMPACT_WAIT`/`TEMPACT_BRAKE`) | kuncinya dilepas; berhenti untuk orang diatur lapisan ini |
+| Rem penuh di gamenya sekitar 30 m/s2, bukan 9: setiap rem menyentak | pedal dihitung dari data handling kendaraannya, lalu dikoreksi menurut percepatan yang terukur (tanjakan, muatan) |
+| Cengkeraman ban sekitar 3x perkiraan: tikungan terlalu pelan | tikungan sampai 9 m/s2, truk 5,5 |
+| Mundur 1,8 detik dengan gas 75% | mundur pelan, 4,5 m |
+| Kuning: berubah pikiran di garis | berhenti kalau sempat, kalau tidak lewat sampai selesai |
+
+Simulasinya ditulis ulang dengan fisika roda dan transmisi dari kode gamenya, data `handling.cfg`, mobil warga di lengkungan yang sama, dan pejalan kaki di jalur orang asli. Los Santos, 24 x 10 menit, mobil Admiral, 60 fps. **Belum diuji di dalam game.**
+
+| | v1.75 | v1.76 | warga di simulasi |
+|---|---|---|---|
+| Kecepatan rata-rata | 29,8 km/jam | 30,0 km/jam | sekitar 25 km/jam |
+| Berhenti per km | 4,6 | 5,3 | sekitar 8 |
+| Rem mendadak per 10 km | 64,5 | 8,3 | - |
+| Melenceng dari garis lajur (rata-rata kuadrat) | 2,3 m | 0,7 m | 0 |
+| Menabrak mobil per 10 km | 2,4 | 0,6 | - |
+
+`FixPatch.log` mencatat posisi, laju, rencana, setir, pedal, dan sebab berhenti tiap 2 detik selama jalan sendiri (baris `AP2 x y laju ...`, paling banyak 900 baris).

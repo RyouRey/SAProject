@@ -49,7 +49,7 @@ static void mark(float x,float y){ static int g=5; if(x>1e8f){*(int*)(MENU+0x68)
 static void nop(char*a,uint8_t b){(void)b; if(*(float*)(a+0x60C)>0.3f){float*v=(float*)(a+0x68);v[0]*=powf(0.95f,ts);v[1]*=powf(0.95f,ts);M[12]+=v[0]*ts;M[13]+=v[1]*ts;}}
 static void frame(void){ ms+=(uint32_t)(20*ts+0.5f); ApFrame(); if(CAR){h_ApCar(CAR,0);} }
 static void run(float sec){ for(uint32_t e=ms+(uint32_t)(sec*1000);ms<e;) frame(); }
-static void newcar(float x,float y){ free(CAR); CAR=calloc(1,0xC00); *(float**)(CAR+0x18)=M; memset(M,0,sizeof M); M[0]=1;M[5]=1;M[10]=1;M[12]=x;M[13]=y; *(char**)(CAR+0x5A0)=PED; *(float*)(CAR+0xB0)=1600; }
+static void newcar(float x,float y){ free(CAR); CAR=calloc(1,0xC00); *(float**)(CAR+0x18)=M; memset(M,0,sizeof M); M[0]=1;M[5]=1;M[10]=1;M[12]=x;M[13]=y; *(char**)(CAR+0x5A0)=PED; *(float*)(CAR+0xB0)=1600; static char hand[0xE0]; *(char**)(CAR+0x4A8)=hand; *(float*)(hand+0x28)=0.65f; *(float*)(hand+0x7C)=0.0044f; *(float*)(hand+0x94)=0.0034f; }
 static void hold(void){ horn=true; run(5.3f); horn=false; run(0.1f);} 
 #define CEK(c,t) do{ if(!(c)){printf("GAGAL: %s\n",t);exit(1);} printf("ok: %s\n",t);}while(0)
 int main(int ac,char**av){ if(ac>1)ts=atof(av[1]); for(int r=0;r<64;r++)load(r); PED=calloc(1,0xA00); g_phMenu=MENU; g_base=(uintptr_t)&radp-0x84C7D0; g_apPaths=P; g_apSteer=steer;g_apJoin=join;g_apNeed=need;g_apLoaded=loaded;g_apHorn=ihorn;g_apGasIn=igas;g_apBrakeIn=zero;g_apHandIn=zero;g_apSteerIn=tilt;g_apExitIn=noexit;g_smCars=g_mgPool=(void**)&pool1;g_smCol=col;g_smLight1=g_smLight2=green;g_smWet=&dry;o_ApCar=nop;
