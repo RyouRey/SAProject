@@ -299,21 +299,6 @@ static float SmRoll(const SmPath* q, const float* m, float s0, SmSize me, float 
     }
     return 1e9f;
 }
-static bool SmArc(const float* m, SmSize me, float v, float steer) { // kalau setirnya ditahan begini, menyentuh sesuatu dalam 1,2 detik?
-    const float f = hypotf(m[4], m[5]), base = me.hl * 1.2f, far = fminf(v * 1.2f, 12), yaw = 0.6f * tanf(steer) / base, c = cosf(yaw), z = sinf(yaw);
-    float x = m[12], y = m[13], fx = m[4] / f, fy = m[5] / f;
-    for (float s = 0.6f; s < far; s += 0.6f) {
-        const float hx = fx * c - fy * z, t = s / fmaxf(v, 2);
-        fy = fx * z + fy * c; fx = hx;
-        x += fx * 0.6f; y += fy * 0.6f;
-        for (int i = 0; i < g_smBoxes; i++) {
-            const SmBox* b = &g_smBox[i];
-            const float bx = b->x + b->vx * t, by = b->y + b->vy * t;
-            if ((bx - x) * fx + (by - y) * fy > 0 && SmTouch(x, y, fx, fy, me, b, bx, by, 0.6f)) return true;
-        }
-    }
-    return false;
-}
 static float SmMine(const SmPath* q, float s, float v) { // letak mobil kita di lajur saat sampai di s: sekarang -> geseran yang dituju
     const float want = g_smPass && s < g_smPassEnd ? g_smShift : 0, far = fmaxf(s, 0) * fmaxf(s, 0) * fminf(0.08f, 0.7f / fmaxf(v * v, 1));
     return q->off + fminf(fmaxf(want - q->off, -far), far); // sejauh yang bisa dibelokkan dalam jarak itu
