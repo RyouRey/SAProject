@@ -31,7 +31,7 @@ static int g_apTotal, g_apNext;          // panjangnya, dan yang berikutnya dise
 static ApNode g_apFed;                   // titik terakhir yang diserahkan
 static bool g_apGo, g_apAsk, g_apPark;   // ada tujuan; rutenya perlu dihitung; sudah tiba, tinggal berhenti
 static float g_apTo[2];                  // tujuan di peta
-static uint32_t g_apAskAt, g_apWaitMap, g_apFreeAt, g_apWeave, g_apGoodAt, g_apBefore;
+static uint32_t g_apAskAt, g_apWaitMap, g_apFreeAt, g_apGoodAt, g_apBefore;
 static bool g_apEnd;                     // rutenya habis: lurus ke titik terakhir
 static bool g_apWait;                    // AI menunggu mobil atau orang di depan
 static int g_apTries;
@@ -41,6 +41,10 @@ static float g_apClosest;                // jarak terdekat ke titik yang dituju;
 static uint16_t g_apLink;
 static uint8_t g_apWas[20];              // permintaan jalur milik skrip misi sebelum dinyalakan
 static bool g_apAll;                     // seluruh jalur di peta sedang diminta
+#include "autopilot_smart.inc"
+
+static SmPath g_smPath;
+static SmPlan g_smPlan;
 
 static void ApSay(const char* s) {
     static uint16_t text[64];
@@ -65,7 +69,7 @@ static void ApWholeMap(bool on) { // jalur di luar 350 m dari pemain biasanya ti
         g_apAll = true;
     } else if (g_apAll) { memcpy(q, g_apWas, 20); g_apAll = false; }
 }
-static void ApDrop(void) { free(g_apRoute); g_apRoute = NULL; g_apTotal = g_apNext = 0; }
+static void ApDrop(void) { free(g_apRoute); g_apRoute = NULL; g_apTotal = g_apNext = 0; g_apRoam = false; }
 static void ApForget(void) { // kendaraannya mungkin sudah tidak ada, jadi tidak disentuh
     g_apCar = NULL;
     g_apGo = g_apAsk = g_apPark = g_apEnd = false;
@@ -121,11 +125,46 @@ static void ApPlan(uint32_t now) {
     ApWholeMap(false); // AI hanya perlu jalur di sekitar mobil
     LOGI("AP1 rute %d titik", g_apTotal);
 }
-static void ApFeed(void) { // AI menyimpan paling banyak 8 titik ke depan
+static bool ApFeed(void) { // AI menyimpan paling banyak 8 titik ke depan
     int16_t* n = &AP_F(int16_t, kApCount);
     ApNode* list = &AP_F(ApNode, kApList);
-    if (*n < 0 || *n > 8 || !ApSame(*n ? list[*n - 1] : AP_F(ApNode, kApNewNode), g_apFed)) { g_apAsk = true; return; } // AI memilih jalan lain
+    if (*n < 0 || *n > 8 || !ApSame(*n ? list[*n - 1] : AP_F(ApNode, kApNewNode), g_apFed)) return false; // AI memilih jalan lain
     while (*n < 6 && g_apNext < g_apTotal) list[(*n)++] = g_apFed = g_apRoute[g_apNext++];
+    return true;
+}
+static bool ApRoam(const float* m) { // keliling: 40 titik acak ke depan, disambung terus
+    enum { kRoom = 64 };
+    if (!g_apRoam || !ApFeed()) { // baru mulai, atau AI pindah jalan: mulai lagi dari titik di depannya
+        ApDrop();
+        AP_F(int16_t, kApCount) = 0;
+        g_apFed = AP_F(ApNode, kApNewNode);
+        g_apRoute = (ApNode*)malloc(kRoom * sizeof(ApNode));
+        if (!g_apRoute) return false;
+        g_apRoam = true;
+    }
+    if (g_apTotal - g_apNext < 20) {
+        ApNode a = AP_F(ApNode, kApOldNode), b = g_apFed;
+        const ApNode* list = &AP_F(ApNode, kApList);
+        const int have = AP_F(int16_t, kApCount);
+        g_apTotal -= g_apNext;
+        memmove(g_apRoute, g_apRoute + g_apNext, (size_t)g_apTotal * sizeof(ApNode));
+        g_apNext = 0;
+        if (g_apTotal) { b = g_apRoute[g_apTotal - 1]; a = g_apTotal > 1 ? g_apRoute[g_apTotal - 2] : g_apFed; }
+        else if (have) a = have > 1 ? list[have - 2] : AP_F(ApNode, kApNewNode);
+        float hx = m[4], hy = m[5];
+        while (g_apTotal < 40) {
+            const char *p = ApNodeAt(g_apPaths, a), *q = ApNodeAt(g_apPaths, b);
+            if (p && q && !ApSame(a, b)) { const float x = ApNodeX(q) - ApNodeX(p), y = ApNodeY(q) - ApNodeY(p), l = hypotf(x, y); if (l > 0.1f) { hx = x / l; hy = y / l; } }
+            ApNode c;
+            if (!SmWalk(g_apPaths, a, b, hx, hy, &c)) break; // sampai di jalur yang belum dimuat
+            g_apRoute[g_apTotal++] = c;
+            a = b; b = c;
+        }
+        if (!ApFeed()) return false;
+    }
+    const char* e = ApNodeAt(g_apPaths, g_apTotal ? g_apRoute[g_apTotal - 1] : g_apFed);
+    if (e) { AP_F(float, kApTarget) = ApNodeX(e); AP_F(float, kApTarget + 4) = ApNodeY(e); AP_F(float, kApTarget + 8) = (float)*(const int16_t*)(e + 0x14) / 8; }
+    return AP_F(int16_t, kApCount) > 0;
 }
 static void ApStart(char* car, char* pad) {
     g_apCar = car;
@@ -136,8 +175,9 @@ static void ApStart(char* car, char* pad) {
     AP_F(float, kApMult) = 1;
     const uint32_t now = *g_qkMs;
     AP_F(uint32_t, kApFree) = AP_F(uint32_t, kApMoved) = g_apFreeAt = g_apGoodAt = g_apBefore = now;
-    g_apWeave = g_apAskAt = g_apWaitMap = 0; g_apTries = 0;
+    g_apAskAt = g_apWaitMap = 0; g_apTries = 0;
     g_apArmed = g_apPark = g_apWait = false;
+    g_smLaneAt = now + 3000; g_smSlowAt = g_smStopAt = 0; g_smPass = g_smBold = false; g_smGas = g_smBrake = 0;
     g_apSteer0 = g_apSteerIn(pad);
     g_apLink = 0xFFFF;
     g_apTo[0] = 1e9f;
@@ -156,21 +196,22 @@ static bool ApTaken(char* pad) { // pemain memegang kendali lagi
     if (!g_apArmed) { if (gas < 20 && brake < 20 && !hand && steer < 30) { g_apArmed = true; } return false; }
     return gas > 40 || brake > 40 || hand || steer > 50;
 }
-static void ApUnstick(uint32_t now) { // nyangkut: hindari dulu, lalu mundur bergantian arah
+static void ApUnstick(uint32_t now, const float* m) { // nyangkut: mundur, ke arah yang sesudahnya paling leluasa
     const float* v = (const float*)(g_apCar + 0x68);
     if (v[0] * v[0] + v[1] * v[1] > 0.05f * 0.05f) {
         AP_F(uint32_t, kApFree) = AP_F(uint32_t, kApMoved) = g_apFreeAt = now;
         if (now - g_apGoodAt > 6000) g_apTries = 0;
     } else g_apGoodAt = now;
-    if (AP_F(uint32_t, kApFree) >= g_apBefore || AP_F(int8_t, kApAct)) g_apFreeAt = now; // berhenti karena lampu merah atau jembatan, atau sedang mundur
-    const bool wait = g_apWait;
-    if (now - g_apFreeAt < (wait ? 14000u : 2500u)) return; // antrean di lampu merah bisa lama
+    if (AP_F(uint32_t, kApFree) >= g_apBefore || AP_F(int8_t, kApAct) || g_smPlan.red) g_apFreeAt = now; // lampu merah, jembatan, atau sedang mundur
+    const bool wait = g_apWait || g_smPlan.hold;
+    if (AP_F(int8_t, kApAct) && !SmBack(&g_smPath, m, g_apCar, AP_F(float, kApSteer), false)) AP_F(int8_t, kApAct) = 0; // di belakang ada sesuatu
+    const bool dead = g_smPlan.hold && g_smPlan.by && (g_smPlan.by->dead || g_smPlan.by->ped);
+    if (now - g_apFreeAt < (dead ? 4000u : wait ? 12000u : 2500u)) return; // antrean bisa lama
     g_apFreeAt = now;
-    g_apWeave = now + 8000;
+    const int8_t act = SmBack(&g_smPath, m, g_apCar, 0, true);
+    if (!act) return;
     if (++g_apTries > 10) { ApStop("Autopilot off: stuck"); return; }
-    if (wait && g_apTries == 1) return;
-    static const int8_t act[] = {3, 13, 14}; // mundur, mundur ke kiri, mundur ke kanan
-    AP_F(int8_t, kApAct) = act[g_apTries % 3];
+    AP_F(int8_t, kApAct) = act;
     AP_F(uint32_t, kApActEnd) = now + 1800;
 }
 static void ApDrive(char* car, uint8_t who) {
@@ -199,41 +240,40 @@ static void ApDrive(char* car, uint8_t who) {
     }
     if (g_apAsk && g_apGo) ApPlan(now);
     const bool route = g_apGo && !g_apAsk;
+    bool path = route;
     if (route) {
-        if (!g_apEnd) ApFeed();
-        const float x = AP_F(float, kApTarget) - m[12], y = AP_F(float, kApTarget + 4) - m[13], left = sqrtf(x * x + y * y);
-        if ((g_apEnd || g_apNext >= g_apTotal) && left < 12) g_apPark = true;
-        AP_F(uint8_t, kApSpeed) = g_apNext >= g_apTotal && left < 45 ? 9 : 17;
-    } else AP_F(uint8_t, kApSpeed) = 17; // satuan game: 17 = sekitar 50 km/jam
+        if (!g_apEnd && !ApFeed()) g_apAsk = true;
+        const float x = AP_F(float, kApTarget) - m[12], y = AP_F(float, kApTarget + 4) - m[13];
+        if ((g_apEnd || g_apNext >= g_apTotal) && x * x + y * y < 12 * 12) g_apPark = true;
+    } else if (!(AP_F(ApBits, kApBits) & 0x100)) path = ApRoam(m);
 
     if (g_apPark) {
         const float* v = (const float*)(car + 0x68);
         const bool still = v[0] * v[0] + v[1] * v[1] < 0.02f * 0.02f;
         AP_F(float, kApGas) = 0;
-        AP_F(float, kApBrake) = 0.6f;
+        AP_F(float, kApBrake) = 0.35f;
         AP_F(float, kApSteer) *= 0.9f;
         if (still) { AP_F(uint8_t, 0x568) |= 0x20; ApStop("Autopilot: you have arrived"); }
         return;
     }
-    // batas kecepatan jalannya: gang, jalan biasa, jalan tol
-    const int8_t road = AP_F(int8_t, kApRoad);
-    const float goal = road < 0 ? 0.5f : road == 0 ? 0.65f : road == 2 ? 1.8f : 1, ramp = *g_sbStep * 0.01f, cur = AP_F(float, kApMult);
-    AP_F(float, kApMult) = cur < goal ? fminf(cur + ramp, goal) : fmaxf(cur - ramp * 3, goal);
-
-    ApUnstick(now);
+    SmThink(&g_smPlan, &g_smPath, m, car, g_apRoute ? g_apRoute + g_apNext : NULL, g_apTotal - g_apNext, g_apEnd && route);
+    ApUnstick(now, m);
     if (!g_apCar) return;
-    AP_F(int8_t, kApStyle) = now < g_apWeave ? 5 : 0; // 0 = berhenti untuk mobil & orang, 5 = menghindar; dua-duanya patuh lampu
+    AP_F(int8_t, kApStyle) = g_smPass ? 5 : 0; // 0 = berhenti untuk mobil & orang, 5 = menghindar; dua-duanya patuh lampu
     // tugas AI hanya dipasang selama panggilan ini: bagian lain game mengira kendaraan bertugas itu milik warga (misalnya ikut parkir)
     const int8_t was = AP_F(int8_t, kApMission);
     const float steer = AP_F(float, kApSteer);
-    AP_F(int8_t, kApMission) = !route ? kApCruise : g_apEnd ? kApStraight : kApGoto;
+    AP_F(int8_t, kApMission) = !path ? kApCruise : g_apEnd ? kApStraight : kApGoto;
+    const bool passive = AP_F(int8_t, kApAct) || (AP_F(ApBits, kApBits) & 0x100);
     g_apSteer(car);
     const int8_t mission = AP_F(int8_t, kApMission);
     AP_F(int8_t, kApMission) = was;
-    if (route && mission == kApStraight) { if (g_apNext >= g_apTotal && AP_F(int16_t, kApCount) < 1) g_apEnd = true; else g_apAsk = true; } // jalurnya habis
+    if (path && g_apRoam) { if (mission != kApGoto) ApDrop(); }
+    else if (route && mission == kApStraight) { if (g_apNext >= g_apTotal && AP_F(int16_t, kApCount) < 1) g_apEnd = true; else g_apAsk = true; } // jalurnya habis
     else if (route && mission != kApGoto) g_apAsk = true;
     g_apWait = AP_F(uint8_t, kApBits) & 3;
     g_apBefore = now;
+    SmDrive(&g_smPlan, &g_smPath, m, car, passive);
     const float turn = AP_F(float, kApSteer) - steer, most = *g_sbStep * 0.06f; // roda tidak melompat antartitik
     AP_F(float, kApSteer) = steer + fminf(fmaxf(turn, -most), most);
 }
@@ -268,9 +308,14 @@ static void InstallAutopilot(void* h) {
     g_apSteerIn = (int16_t (*)(char*))Sym(h, "_ZN4CPad20GetSteeringLeftRightEv");
     g_apExitIn = (bool (*)(char*))Sym(h, "_ZN4CPad14GetExitVehicleEv");
     g_apPaths = (char*)Sym(h, "ThePaths");
+    g_smCars = (void**)Sym(h, "_ZN6CPools15ms_pVehiclePoolE");
+    g_smCol = (const float* (*)(const char*))Sym(h, "_ZN7CEntity11GetColModelEv");
+    g_smLight1 = (uint8_t (*)(void))Sym(h, "_ZN14CTrafficLights13LightForCars1Ev");
+    g_smLight2 = (uint8_t (*)(void))Sym(h, "_ZN14CTrafficLights13LightForCars2Ev");
+    g_smWet = (const float*)Sym(h, "_ZN8CWeather8WetRoadsE");
     if (!(g_apSteer && g_apJoin && g_apNeed && g_apLoaded && g_apHorn && g_apGasIn && g_apBrakeIn && g_apHandIn && g_apSteerIn && g_apExitIn &&
           g_apPaths && g_GetPadS && g_SetHelpS && g_sbVehicle && g_sbCut && g_sbStep && g_lzPed && g_qkMs && g_qkArea && g_phMenu && g_phUser &&
-          g_phCode && o_FpTimer)) { LOGW("LEWATI AP1 mobil jalan sendiri"); g_skip += 4; return; }
+          g_phCode && o_FpTimer && g_smCars && g_smCol && g_smLight1 && g_smLight2 && g_smWet && g_mgPool)) { LOGW("LEWATI AP1 mobil jalan sendiri"); g_skip += 4; return; }
     int ok = HookSlot("AP1 mobil jalan sendiri: mobil", 0x83BC18, 0x67CCFC, (void*)h_ApCar, (void**)&o_ApCar);
     ok += HookSlot("AP1 mobil jalan sendiri: truk monster", 0x83C7E0, 0x67CCFC, (void*)h_ApCar, (void**)&o_ApCar);
     ok += HookSlot("AP1 mobil jalan sendiri: ATV", 0x83CC80, 0x69E2C0, (void*)h_ApQuad, (void**)&o_ApQuad);

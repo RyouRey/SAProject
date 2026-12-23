@@ -9,7 +9,7 @@
 #define LOGI(...) (printf("   [%6.1f s] ", *g_qkMs/1000.0), printf(__VA_ARGS__), puts(""))
 #define LOGW LOGI
 static uintptr_t g_base; static char *g_phMenu; static uint32_t ms, *g_qkMs=&ms; static int area,*g_qkArea=&area; static bool cut,*g_sbCut=&cut,u1,u2,*g_phUser=&u1,*g_phCode=&u2; static float ts=1.0f,*g_sbStep=&ts;
-static int g_ok,g_skip; static void (*o_FpTimer)(void); static void (*g_apFrame)(void);
+static int g_ok,g_skip; static void (*o_FpTimer)(void); static void (*g_apFrame)(void); static void** g_mgPool;
 static char *PED; static char* fped(int i){(void)i;return PED;} static char*(*g_lzPed)(int)=fped;
 static char PAD[0x200]; static char* gp(int i){(void)i;return PAD;} static char*(*g_GetPadS)(int)=gp;
 static void help(const char*k,uint16_t*t,bool a,bool b,bool c,uint32_t d){(void)k;(void)a;(void)b;(void)c;(void)d; printf("   [%6.1f s] PESAN: ",ms/1000.0); for(;*t;t++)putchar(*t); puts("");} static void (*g_SetHelpS)(const char*,uint16_t*,bool,bool,bool,uint32_t)=help;
@@ -30,7 +30,9 @@ static float M[16]; static bool gas,horn,wall,red; static int loads; static uint
 static void need(char*p,float a,float b,float c,float d){(void)a;(void)b;(void)c;(void)d; *(bool*)(p+0x4C90)=true; loads++; t0=ms;}
 static bool loaded(char*p,float a,float b,float c,float d){(void)p;(void)a;(void)b;(void)c;(void)d;return ms-t0>2000;}
 static bool ihorn(char*p,bool b){(void)p;(void)b;return horn;} static int16_t igas(char*p){(void)p;return gas?255:0;} static int16_t zero(char*p){(void)p;return 0;} static int16_t tilt(char*p){(void)p;return 18+rand()%9;} static bool noexit(char*p){(void)p;return false;}
-static uint16_t lk; static void setlink(void){ *(uint16_t*)(CAR+0x4D4)=lk++&0x3FF; }
+static uint16_t linkid(ApNode a,ApNode b){ const char*n=ApNodeAt(P,a); for(int i=0;n&&i<ApLinks(n);i++){ApNode q;int l; if(ApNeighbour(P,a,n,i,&q,&l)&&ApSame(q,b))return (*(uint16_t**)(P+0x1B48+a.region*8))[*(int16_t*)(n+0x18)+i];} return 0xFFFF; }
+static void setlink(void){ ApNode a=*(ApNode*)(CAR+0x4C0),b=*(ApNode*)(CAR+0x4C4); const uint16_t l=linkid(a,b); *(uint16_t*)(CAR+0x4D8)=*(uint16_t*)(CAR+0x4D4); *(uint16_t*)(CAR+0x4D4)=*(uint16_t*)(CAR+0x4D6)=l; CAR[0x4E5]=CAR[0x4E6]=a.region<b.region||(a.region==b.region&&a.index<b.index)?-1:1; }
+static int8_t none[1]={-128}; static char slot[0xC68]; static void *pool0[3]={slot,none,(void*)1},*pool1=pool0; static float BOX[6]={-1,-2.4f,-0.7f,1,2.4f,0.8f},dry; static const float* col(const char*c){(void)c;return BOX;} static uint8_t green(void){return 0;}
 static void join(char*c){ ApNode n=ApNearest(P,M[12],M[13]),b={0xFFFF,0}; float best=-1e9; const char*a=ApNodeAt(P,n); for(int i=0;i<ApLinks(a);i++){ApNode q;int l;ApNeighbour(P,n,a,i,&q,&l);const char*z=ApNodeAt(P,q); if(!z)continue; float d=(ApNodeX(z)-ApNodeX(a))*M[4]+(ApNodeY(z)-ApNodeY(a))*M[5]; if(d>best){best=d;b=q;}} *(ApNode*)(c+0x4C0)=n; *(ApNode*)(c+0x4C4)=b; *(int16_t*)(c+0x548)=0; setlink(); }
 static void towards(float x,float y,float sp){ float dx=x-M[12],dy=y-M[13],l=hypotf(dx,dy); float*v=(float*)(CAR+0x68); if(l<0.01f||wall)sp=0; if(sp){M[4]=dx/l;M[5]=dy/l;} v[0]=M[4]*sp; v[1]=M[5]*sp; M[12]+=v[0]*ts; M[13]+=v[1]*ts; }
 static void steer(char*c){ int8_t*mi=(int8_t*)(c+0x4EA),*act=(int8_t*)(c+0x4EB); ApNode*o=(ApNode*)(c+0x4C0),*n=(ApNode*)(c+0x4C4),*L=(ApNode*)(c+0x528); int16_t*k=(int16_t*)(c+0x548); float sp=*(uint8_t*)(c+0x500)**(float*)(c+0x504)/60;
@@ -47,10 +49,10 @@ static void mark(float x,float y){ static int g=5; if(x>1e8f){*(int*)(MENU+0x68)
 static void nop(char*a,uint8_t b){(void)b; if(*(float*)(a+0x60C)>0.3f){float*v=(float*)(a+0x68);v[0]*=powf(0.95f,ts);v[1]*=powf(0.95f,ts);M[12]+=v[0]*ts;M[13]+=v[1]*ts;}}
 static void frame(void){ ms+=(uint32_t)(20*ts+0.5f); ApFrame(); if(CAR){h_ApCar(CAR,0);} }
 static void run(float sec){ for(uint32_t e=ms+(uint32_t)(sec*1000);ms<e;) frame(); }
-static void newcar(float x,float y){ free(CAR); CAR=calloc(1,0xC00); *(float**)(CAR+0x18)=M; memset(M,0,sizeof M); M[0]=1;M[5]=1;M[10]=1;M[12]=x;M[13]=y; *(char**)(CAR+0x5A0)=PED; }
+static void newcar(float x,float y){ free(CAR); CAR=calloc(1,0xC00); *(float**)(CAR+0x18)=M; memset(M,0,sizeof M); M[0]=1;M[5]=1;M[10]=1;M[12]=x;M[13]=y; *(char**)(CAR+0x5A0)=PED; *(float*)(CAR+0xB0)=1600; }
 static void hold(void){ horn=true; run(5.3f); horn=false; run(0.1f);} 
 #define CEK(c,t) do{ if(!(c)){printf("GAGAL: %s\n",t);exit(1);} printf("ok: %s\n",t);}while(0)
-int main(int ac,char**av){ if(ac>1)ts=atof(av[1]); for(int r=0;r<64;r++)load(r); PED=calloc(1,0xA00); g_phMenu=MENU; g_base=(uintptr_t)&radp-0x84C7D0; g_apPaths=P; g_apSteer=steer;g_apJoin=join;g_apNeed=need;g_apLoaded=loaded;g_apHorn=ihorn;g_apGasIn=igas;g_apBrakeIn=zero;g_apHandIn=zero;g_apSteerIn=tilt;g_apExitIn=noexit;o_ApCar=nop;
+int main(int ac,char**av){ if(ac>1)ts=atof(av[1]); for(int r=0;r<64;r++)load(r); PED=calloc(1,0xA00); g_phMenu=MENU; g_base=(uintptr_t)&radp-0x84C7D0; g_apPaths=P; g_apSteer=steer;g_apJoin=join;g_apNeed=need;g_apLoaded=loaded;g_apHorn=ihorn;g_apGasIn=igas;g_apBrakeIn=zero;g_apHandIn=zero;g_apSteerIn=tilt;g_apExitIn=noexit;g_smCars=g_mgPool=(void**)&pool1;g_smCol=col;g_smLight1=g_smLight2=green;g_smWet=&dry;o_ApCar=nop;
  newcar(2495,-1670); horn=true; run(4.5f); CEK(!g_apCar,"4,5 detik belum menyala"); horn=false; run(.2f); hold(); CEK(g_apCar,"5 detik menyala (keliling)"); run(60); CEK(g_apCar&&!g_apGo&&!loads,"keliling 1 menit tanpa memuat seluruh jalur"); gas=true; run(.1f); CEK(!g_apCar,"gas = kendali kembali"); 
  newcar(2495,-1670); mark(-2030,150); gas=true; hold(); run(1); CEK(g_apCar,"gas yang sudah ditekan sejak awal tidak membatalkan"); gas=false; run(3); CEK(g_apGo&&g_apTotal>300,"rute ke San Fierro dihitung"); uint32_t s=ms; while(g_apCar&&ms-s<3000000)frame(); CEK(hypotf(M[12]+2030,M[13]-150)<60,"tiba di tanda"); printf("   lama %.0f menit\n",(ms-s)/60000.0); CEK(!*(bool*)(P+0x4C90),"permintaan jalur dikembalikan");
  newcar(2495,-1670); mark(1960,-2180); hold(); run(20); mark(1000,-900); run(5); CEK(g_apTo[0]==1000,"tanda dipindah = tujuan baru"); s=ms; while(g_apCar&&ms-s<1500000)frame(); CEK(hypotf(M[12]-1000,M[13]+900)<75,(printf("   jarak %.0f m\n",hypotf(M[12]-1000,M[13]+900)),"tiba di tujuan baru"));

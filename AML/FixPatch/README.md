@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.74
+# FixPatch (mod AML) v1.75
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.74 lengkap: `selesai: 468 fix terpasang, 0 dilewati`, atau 477 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `460 fix terpasang, 1 dilewati` (469 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.75 lengkap: `selesai: 468 fix terpasang, 0 dilewati`, atau 477 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `460 fix terpasang, 1 dilewati` (469 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -887,6 +887,36 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 - **Ada tanda merah di peta**: menuju ke sana lalu berhenti di jalan terdekat. **Tidak ada tanda**: keliling. Tanda dipasang, dipindah, atau dihapus di tengah jalan langsung diikuti.
 - **Ambil alih**: setir, gas, rem, rem tangan, atau tombol turun. Gas yang sudah ditekan sejak sebelum menyala tidak dihitung sampai dilepas.
 - Untuk mobil, truk, ATV, truk monster, dan motor. Tidak untuk sepeda, perahu, pesawat, helikopter, dan kereta. Harus ada jalan dalam 120 m.
-- Kecepatan sekitar 50 km/jam, 90 di jalan tol, lebih pelan di gang. Berhenti untuk lampu merah, mobil, dan orang. Tertahan 14 detik: mencoba menghindar. Nyangkut: mundur bergantian arah, menyerah setelah 10 kali.
+- Cara mengemudinya (kecepatan, jarak, menghindar, mundur): lihat batch 69.
 - Rutenya dihitung sendiri (`autopilot_route.inc`): pencarian game berhenti setelah 4950 titik, sekitar 1,5 km. Jalur seluruh peta dimuat hanya selama menghitung. Mengikuti arah lajur, lebih suka jalan tol, dan memutar sampai 800 m daripada putar balik di tempat.
 - Saat skrip menahan kendali atau cutscene, rem game yang berlaku.
+
+## Batch 69 (v1.75, pengemudi yang lebih pintar)
+
+AP2 adalah lapisan di atas kemudi AI game, bukan penggantinya: AI tetap mengikuti jalan dan memilih setir/gas/rem, lapisan ini
+melihat lebih jauh, membatasi, dan menghaluskan hasilnya. Tidak ada titik patch baru.
+
+| | AI game | Dengan AP2 |
+|---|---|---|
+| Jarak pandang | 14 m untuk mobil dan orang, 12 m untuk lampu merah, satu tikungan dalam 40 m | sampai 110 m untuk kendaraan, 45 m untuk orang, 220 m untuk lampu dan tikungan |
+| Kecepatan | tetap | menurut jalannya: gang 22, jalan kecil 32, jalan kota 52, jalan lebar lurus 65, tol 100 km/jam; hujan sampai 20% lebih pelan |
+| Tikungan | direm saat sudah di tikungan | direm sebelumnya, sesuai jari-jarinya; truk lebih pelan |
+| Jarak ke depan | rem mendadak | mengikuti dengan jarak aman; kuning dilewati hanya kalau sudah tidak sempat berhenti |
+| Yang akan memotong jalan | tidak dilihat | gerak badan mobil dan semua benda di dekatnya dihitung beberapa detik ke depan |
+| Penghalang diam (mobil ditinggal, orang berdiri, antrean macet) | menunggu terus | bergeser lewat sisi yang kosong, sesudah memastikan tidak ada yang datang dari depan atau belakang |
+| Lajur | acak | ambil lajur sebelum belok, mendahului yang lambat |
+| Selip | - | setir dibatasi menurut kecepatan dan dibalas saat selip |
+| Nyangkut | mundur asal | memilih arah mundur yang sesudahnya paling leluasa, dan tidak mundur kalau di belakang ada sesuatu; menyerah setelah 10 kali |
+
+Diukur di simulasi PC (`tools/build/sim_autopilot.c`: jalan asli game, AI tiruan, 25 mobil dan 30 orang di sekitar, 40 x 10 menit di Los Santos), **bukan di dalam game**. Per 10 km:
+
+| | v1.74 | v1.75 |
+|---|---|---|
+| Menabrak mobil | 11,8 | 2,2 |
+| Menabrak orang | 14,1 | 0,0 |
+| Menerobos lampu merah | 6,1 | 0,3 |
+| Rem mendadak | 54,6 | 23,6 |
+| Selip | 97,1 | 6,4 |
+| Kecepatan rata-rata | 25,9 km/jam | 21,4 km/jam (setara mobil warga di simulasi) |
+
+Catatan `AP2 ...` di FixPatch.log: pindah lajur dan melewati penghalang.
