@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.73"
+#define FIXPATCH_VERSION "1.74"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -6450,7 +6450,8 @@ static void (*g_vbFrame)(void); // getar HP (batch 62)
 static void (*g_qkFrame)(void); // gempa (batch 65)
 static void (*g_phFrame)(void); // mode foto (batch 66)
 static void (*g_gaFrame)(void);
-static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_phFrame) g_phFrame(); if (g_qkFrame) g_qkFrame(); if (g_vbFrame) g_vbFrame(); if (g_gaFrame) g_gaFrame(); }
+static void (*g_apFrame)(void); // mobil jalan sendiri (batch 68)
+static void h_FpTimer(void) { o_FpTimer(); FpUpdate(*g_timeStep, *g_fpFull); if (g_rqFrame) g_rqFrame(); if (g_scFrame) g_scFrame(); if (g_phFrame) g_phFrame(); if (g_qkFrame) g_qkFrame(); if (g_vbFrame) g_vbFrame(); if (g_gaFrame) g_gaFrame(); if (g_apFrame) g_apFrame(); }
 
 // Ganti satu instruksi dengan lompatan ke potongan kode kecil. var >= 0: instruksi ldr literal/adr yang menunjuk g_fp[var].
 static bool FpPatchOne(const FpSite* s) {
@@ -9019,6 +9020,8 @@ static void InstallUnused2(void* h) {
     } else { LOGW("LEWATI GN1 bintik film"); g_skip++; }
 }
 
+#include "autopilot.inc"
+
 static void* Sym(void* h, const char* s) {
     void* p = dlsym(h, s);
     if (!p) LOGW("simbol tidak ada: %s", s);
@@ -9622,6 +9625,7 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallMagnetQuake(h);
     InstallPhoto(h);
     InstallUnused2(h);
+    InstallAutopilot(h);
 
     LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
 }
@@ -9631,5 +9635,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 73, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 74, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

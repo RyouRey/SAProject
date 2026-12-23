@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.73
+# FixPatch (mod AML) v1.74
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.73 lengkap: `selesai: 464 fix terpasang, 0 dilewati`, atau 473 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `456 fix terpasang, 1 dilewati` (465 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.74 lengkap: `selesai: 468 fix terpasang, 0 dilewati`, atau 477 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `460 fix terpasang, 1 dilewati` (469 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -877,3 +877,16 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 - GA1: CJ berjalan kaki, senjata peluru langsung, mobil/motor/sepeda dalam 25 m dibidik 0,3 detik. Warga di mobil pelan atau berhenti: 60% turun dan angkat tangan, sisanya tancap gas; yang sedang melaju selalu tancap gas. Geng yang tidak berteman turun dan melawan. Penumpang bereaksi setelah sopirnya turun.
 - GA1 tidak berlaku untuk orang dan kendaraan milik misi, polisi, medis, dan pemadam. Sopir yang tidak melihat CJ (misalnya dibidik dari belakang) tidak bereaksi.
 - GN1: bintik hujan muncul dan hilang perlahan, tidak ada di dalam gedung, terowongan, dan Visual Effects terendah. HUD tidak ikut berbintik.
+
+## Batch 68 (v1.74, mobil jalan sendiri)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| AP1 | `CCarCtrl::SteerPlayerWhilstCruising` dan `PickNextNodeForPlayer` ada, tidak pernah dipanggil | tahan klakson 5 detik: kendaraan CJ dikemudikan AI mobil warga |
+
+- **Ada tanda merah di peta**: menuju ke sana lalu berhenti di jalan terdekat. **Tidak ada tanda**: keliling. Tanda dipasang, dipindah, atau dihapus di tengah jalan langsung diikuti.
+- **Ambil alih**: setir, gas, rem, rem tangan, atau tombol turun. Gas yang sudah ditekan sejak sebelum menyala tidak dihitung sampai dilepas.
+- Untuk mobil, truk, ATV, truk monster, dan motor. Tidak untuk sepeda, perahu, pesawat, helikopter, dan kereta. Harus ada jalan dalam 120 m.
+- Kecepatan sekitar 50 km/jam, 90 di jalan tol, lebih pelan di gang. Berhenti untuk lampu merah, mobil, dan orang. Tertahan 14 detik: mencoba menghindar. Nyangkut: mundur bergantian arah, menyerah setelah 10 kali.
+- Rutenya dihitung sendiri (`autopilot_route.inc`): pencarian game berhenti setelah 4950 titik, sekitar 1,5 km. Jalur seluruh peta dimuat hanya selama menghitung. Mengikuti arah lajur, lebih suka jalan tol, dan memutar sampai 800 m daripada putar balik di tempat.
+- Saat skrip menahan kendali atau cutscene, rem game yang berlaku.

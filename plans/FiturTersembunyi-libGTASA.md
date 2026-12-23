@@ -5,6 +5,7 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Sudah diaktifkan (FixPatch)
 | Fitur | Versi |
 |---|---|
+| Mobil jalan sendiri (tahan klakson 5 detik) | v1.74 (AP1) |
 | Jejak ayunan senjata, sopir bereaksi saat ditodong, bintik film | v1.73 (WS1, GA1, GN1) |
 | Mode foto | v1.70, v1.71 (PM1) |
 | Bidikan menempel, gempa | v1.69 (MG1, QK1) |
@@ -26,7 +27,6 @@ Dicari dengan peta pemanggil seluruh `libGTASA.so`: 17.088 fungsi, 4.797 tidak p
 | Fitur | Fungsi | PC | Yang kurang | Ukuran |
 |---|---|---|---|---|
 | Perintah kumpul untuk anggota geng | `CPedGroup::PlayerGaveCommand_Gather`, `CFormation::GenerateGatherDestinations*` | tidak dipakai | tombol | sedang |
-| Mobil jalan sendiri | `CCarCtrl::SteerPlayerWhilstCruising`, `PickNextNodeForPlayer` | tidak ada di gta-reversed | tombol, awal rute, cara berhenti | sedang-besar |
 | Polisi menghentikan pejalan kaki | `CTaskComplexPresentIDToCop` (menghadap polisi, angkat tangan 3 detik) | tidak ada di gta-reversed | pemicu dan tugas untuk polisinya | sedang |
 | Mayat di depan mobil (kecelakaan) | `CPopulation::AddDeadPedInFrontOfCar` | tidak dipakai | pemicu | sedang |
 | Kelompok orang mengobrol di mal | `CPopulation::PlaceMallPedsAsStationaryGroup` | tidak dipakai | pemicu | kecil |
