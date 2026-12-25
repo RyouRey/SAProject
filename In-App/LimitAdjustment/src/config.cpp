@@ -94,6 +94,7 @@ static Key s_keys[] = {
     {"vsync", &g_cfg.vsync, 0, 1, true, "1 = ikut game (VSync nyala). 0 = minta VSync dimatikan", false},
     {"cpu_all_cores", &g_cfg.cpuAllCores, 0, 1, true,
      "1 = thread game boleh memakai semua core CPU (pengganti libthreadfix)", false},
+    {"game_fixes", &g_cfg.gameFixes, 0, 1, true, "1 = perbaikan bug game dan fitur tersembunyi (dulu mod FixPatch). 0 = semuanya asli", false},
     {"asset_crashlog", &g_cfg.assetCrashLog, 0, 1, true, "1 = kalau game crash, tulis assetscrash.log: aset apa yang sedang dipakai", false},
     {"status_interval", &g_cfg.statusInterval, 1, 3600, false, "Jeda baris ringkas di log (detik)", false},
     {"table_interval", &g_cfg.tableInterval, 5, 3600, false, "Jeda tabel lengkap di log (detik)", false},

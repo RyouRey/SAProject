@@ -53,4 +53,4 @@ for s,it in G+[('',[hj])]:
     for o,ty,pre,a,w,c in it: assert len(a)<=20,(s,hex(o),len(a)); C.append('    {0x%X, SC_%s, %d, %d, %s, %s, %sf},'%(o,ty,pre,len(a),by(a),by(w),repr(float(c))))
 C.append('};'); C.append('static const struct { char name[8]; uint8_t from, n; } kScGroups[] = {')
 C+=['    {"%s", %d, %d},'%x for x in grp]; C.append('};')
-open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'../../AML/FixPatch/src/script_fix.inc'),'w').write('\n'.join(C)+'\n'); print(k,'titik',len(grp),'skrip')
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'../../In-App/LimitAdjustment/src/fix/script_fix.inc'),'w').write('\n'.join(C)+'\n'); print(k,'titik',len(grp),'skrip')

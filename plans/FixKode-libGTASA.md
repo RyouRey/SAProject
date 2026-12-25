@@ -3,7 +3,7 @@
 Kumpulan sumber perbaikan bug yang ada di **kode game** (libGTASA.so), untuk di-port ke GTA SA Android 2.10 arm64
 (LimitAdjustment atau `.so` sendiri). Pasangannya: `FixData-OBB.md` untuk bug di data/OBB.
 
-Status: **semua sumber di daftar sudah diperiksa** (FixPatch v1.79, `AML/FixPatch/`, rincian per fix di README-nya). Bug baru ditambahkan kalau ketemu saat main. Fitur yang ada tapi tidak dijalankan: `FiturTersembunyi-libGTASA.md`.
+Status: **semua sumber di daftar sudah diperiksa** (FixPatch v1.79, sekarang di dalam LimitAdjustment v0.25, rincian per fix di `In-App/LimitAdjustment/FIXES.md`). Bug baru ditambahkan kalau ketemu saat main. Fitur yang ada tapi tidak dijalankan: `FiturTersembunyi-libGTASA.md`.
 
 ---
 

@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LA_VERSION "0.23"
+#define LA_VERSION "0.25"
 
 struct Config {
     int enabled        = 1;    // 0 = library diam total
@@ -86,6 +86,7 @@ struct Config {
     int exactClock     = 1;     // jam game tidak membuang pecahan milidetik
     int vsync          = 1;     // 1 = jangan diubah
     int cpuAllCores    = 1;    // thread game boleh memakai semua core
+    int gameFixes      = 1;    // perbaikan bug dan fitur tersembunyi (src/fix/)
     int assetCrashLog  = 1;    // assetscrash.log
     int statusInterval = 10;
     int tableInterval  = 60;

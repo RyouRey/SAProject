@@ -1,4 +1,5 @@
 #include "limitadjustment.h"
+#include "fix/fix.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -36,3 +37,5 @@ void Log(const char* fmt, ...) {
     if (s_file) { fwrite(line, 1, n, s_file); fflush(s_file); } // langsung ditulis, selamat bila crash
     else if (s_earlyLen + n < sizeof s_early) { memcpy(s_early + s_earlyLen, line, n); s_earlyLen += n; }
 }
+
+void FixLog(const char* line) { Log("%s", line); }

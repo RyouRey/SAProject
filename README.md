@@ -25,7 +25,7 @@ Butuh `clang` dan `lld` (Linux, atau Termux: `pkg install clang lld`).
 
 ```sh
 sh tools/build/build_stubs.sh   # sekali
-sh tools/build/build_la.sh      # In-App/LimitAdjustment/bin/libLimitAdjustment.so
+sh tools/build/build_la.sh      # In-App/LimitAdjustment/bin/libLimitAdjustment.so (Termux atau NDK)
 sh tools/build/build_mu.sh      # In-App/ModernUI/bin/libModernUI.so (tanam APK)
 sh tools/build/build_mu.sh aml  # In-App/ModernUI/bin/libModernUI-aml.so (folder mods AML)
 ```

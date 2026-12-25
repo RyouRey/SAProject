@@ -1,16 +1,16 @@
-// libFixPatch.so - perbaikan bug libGTASA.so (GTA SA Android 2.10 arm64).
-// Sumber fix: SilentPatch (MIT, Silent) lewat catatan sa_modern. Lihat plans/FixKode-libGTASA.md.
+// Perbaikan bug dan fitur tersembunyi libGTASA.so (GTA SA Android 2.10 arm64). Asalnya mod uji coba FixPatch v1.79.
+// Sumber fix: lihat plans/FixKode-libGTASA.md. Rincian per kode: ../../FIXES.md.
 //
-// Mod AML: taruh libFixPatch.so di folder mods AML (di luar APK). AML memuatnya setelah libGTASA.so,
-// lalu semua patch dipasang di constructor .so ini.
+// Dipasang FixesApply() dari constructor LimitAdjustment, SESUDAH semua patch limit (urutan yang sama dengan waktu masih
+// terpisah), dan hanya kalau game_fixes=1.
 //
 // Cara kerja:
 //  - Setiap alamat dicocokkan dulu dengan isi aslinya. Kalau beda (sudah diubah mod lain), patch itu dilewati.
 //  - Tiga jenis patch:
 //      1. ganti 1..n instruksi di tempat;
 //      2. ganti tujuan panggilan di GOT libGTASA (panggilan internal game memang lewat PLT);
-//      3. lompat ke stub asm di .so ini (16 byte: LDR X16,#8 / BR X16 / alamat), stub kembali lewat X16.
-//  - Hasil tiap fix ditulis ke Android/data/<paket>/cache/FixPatch.log dan logcat (tag FixPatch).
+//      3. lompat ke stub asm di .so ini (16 byte: MOVZ/MOVK X16 / BR X16), stub kembali lewat X16.
+//  - LimitAdjustment.log memuat yang dilewati, kejadian saat main, dan jumlahnya. Daftar "OK ..." lengkap hanya di logcat.
 #include <android/log.h>
 #include <android/looper.h>
 #include <android/sensor.h>
@@ -36,22 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.79"
-#define TAG "FixPatch"
-
-static FILE* g_log;
-
-static void LogOpen(void) {
-    char pkg[128] = {0}, dir[320], path[400];
-    FILE* f = fopen("/proc/self/cmdline", "r");
-    if (f) { fread(pkg, 1, sizeof pkg - 1, f); fclose(f); }
-    char* c = strchr(pkg, ':');
-    if (c) *c = 0;
-    snprintf(dir, sizeof dir, "/storage/emulated/%d/Android/data/%s/cache", (int)(getuid() / 100000), pkg);
-    mkdir(dir, 0777); // biasanya sudah dibuat game/launcher
-    snprintf(path, sizeof path, "%s/FixPatch.log", dir);
-    g_log = fopen(path, "w");
-}
+#include "fix.h"
 
 static void LogV(int prio, const char* fmt, ...) {
     char msg[512];
@@ -59,8 +44,8 @@ static void LogV(int prio, const char* fmt, ...) {
     va_start(a, fmt);
     vsnprintf(msg, sizeof msg, fmt, a);
     va_end(a);
-    __android_log_print(prio, TAG, "%s", msg);
-    if (g_log) { fprintf(g_log, "%s\n", msg); fflush(g_log); }
+    if (prio == ANDROID_LOG_INFO && !strncmp(msg, "OK ", 3)) __android_log_print(prio, "LimitAdjustment", "%s", msg);
+    else FixLog(msg);
 }
 #define LOGI(...) LogV(ANDROID_LOG_INFO, __VA_ARGS__)
 #define LOGW(...) LogV(ANDROID_LOG_WARN, __VA_ARGS__)
@@ -2546,25 +2531,6 @@ static void h_SetMatProps(const void* mat, uint32_t flags) {
     if (v < 0.001f) g_GetMatParam(0x1200)[3] = 1.0f; // alpha material = 1
 }
 
-// --- E2 BuffStaticShadowsCount: 48 -> 256 bayangan statis/tersimpan, PolyBunch +6144
-#define SH_COUNT 256
-#define PB_EXTRA 6144
-static uint8_t* g_shStored;  // pengganti CShadows::asShadowsStored (0x40 per entri)
-static uint8_t* g_shStatic;  // pengganti CShadows::aStaticShadows (0x50 per entri)
-static uint8_t* g_pbPool;    // PolyBunch tambahan (0x70 per entri, next di +0x58)
-static uint8_t* g_polyBunches;
-static void (*o_RenderStaticShadows)(bool);
-static void (*o_ShadowsInit)(void);
-static void h_RenderStaticShadows(bool b) {
-    for (int i = 48; i < SH_COUNT; i++) g_shStatic[i * 0x50 + 0x47] = 0;
-    o_RenderStaticShadows(b);
-}
-static void h_ShadowsInit(void) {
-    o_ShadowsInit();
-    for (int i = 0; i < PB_EXTRA - 1; i++) *(uint8_t**)(g_pbPool + i * 0x70 + 0x58) = g_pbPool + (i + 1) * 0x70;
-    *(uint8_t**)(g_pbPool + (PB_EXTRA - 1) * 0x70 + 0x58) = NULL;
-    *(uint8_t**)(g_polyBunches + 359 * 0x70 + 0x58) = g_pbPool; // ujung daftar kosong bawaan -> pool tambahan
-}
 // Ganti isi slot GOT data (alamat variabel) bila masih menunjuk ke variabel aslinya.
 static bool SetGotData(const char* name, uint32_t slot, uint32_t var, void* to) {
     void** p = (void**)(g_base + slot);
@@ -2593,32 +2559,6 @@ static void InstallJPatchBatch4(void* h) {
             HookSlot("E1 objek memudar: material", 0x845F18, 0x2CCED0, (void*)h_SetMatProps, (void**)&o_SetMatProps))
             PatchWords("E1 objek memudar dengan benar", w, 3);
         else g_skip++;
-    }
-    {   // E2
-        g_polyBunches = (uint8_t*)Sym(h, "_ZN8CShadows12aPolyBunchesE");
-        g_shStored = (uint8_t*)calloc(SH_COUNT, 0x40);
-        g_shStatic = (uint8_t*)calloc(SH_COUNT, 0x50);
-        g_pbPool = (uint8_t*)calloc(PB_EXTRA, 0x70);
-        static const Word w[] = {
-            {0x6DDC3C, 0xF100BD3F, 0xF103F93F}, {0x6DDC5C, 0xF100BD3F, 0xF103F93F}, {0x6DDC7C, 0xF100BD3F, 0xF103F93F},
-            {0x6DDC9C, 0xF100BD3F, 0xF103F93F}, {0x6DDCBC, 0xF100BD3F, 0xF103F93F}, {0x6DDCE8, 0xF100BD3F, 0xF103F93F},
-            {0x6DDD74, 0xF100BD3F, 0xF103F93F}, {0x6DE328, 0x7100BD5F, 0x7103F95F}, {0x6DE37C, 0x7100BD5F, 0x7103F95F},
-            {0x6DE738, 0xF100BD5F, 0xF103F95F}, {0x6DEA5C, 0xF100BD3F, 0xF103F93F}, {0x6E2480, 0x7100BD3F, 0x7103F93F},
-            {0x6E24A4, 0x7100BD3F, 0x7103F93F}, {0x6DD798, 0xF100BD1F, 0xF103FD1F}, {0x6DD7C4, 0x7100BD7F, 0x7103FD7F},
-            {0x6DD7D4, 0x7100C17F, 0x7104017F}, {0x6E024C, 0xF100C25F, 0xF104025F}, {0x6E0260, 0xF100C29F, 0xF104029F},
-            {0x6E1BB4, 0xF100C11F, 0xF104011F},
-        };
-        bool same = true;
-        for (int i = 0; i < 19; i++) if (*(uint32_t*)(g_base + w[i].off) != w[i].expect) {
-            LOGW("LEWATI E2 batas 48 -> 256 bayangan: 0x%X berisi %08X, bukan %08X (batas bayangan sudah diubah mod lain, mis. LimitAdjustment)", w[i].off, *(uint32_t*)(g_base + w[i].off), w[i].expect);
-            same = false; break; }
-        if (same && g_polyBunches && g_shStored && g_shStatic && g_pbPool &&
-            HookSlot("E2 bayangan statis: render", 0x846A00, 0x6DFC60, (void*)h_RenderStaticShadows, (void**)&o_RenderStaticShadows) &&
-            HookSlot("E2 bayangan statis: init", 0x83EFC0, 0x6DD170, (void*)h_ShadowsInit, (void**)&o_ShadowsInit) &&
-            PatchWords("E2 batas 48 -> 256 bayangan", w, 19)) {
-            SetGotData("E2 array bayangan tersimpan 256", 0x84D7F8, 0xCEB228, g_shStored);
-            SetGotData("E2 array bayangan statis 256", 0x8511F8, 0xCF5BA8, g_shStatic);
-        } else { g_skip++; free(g_shStored); free(g_shStatic); free(g_pbPool); g_shStored = g_shStatic = g_pbPool = NULL; }
     }
 }
 
@@ -9030,20 +8970,17 @@ static void* Sym(void* h, const char* s) {
     return p;
 }
 
-__attribute__((constructor)) static void FixPatchInit(void) {
-    if (getenv("FIXPATCH_LOADED")) return; // sudah dimuat (misalnya ada 2 salinan)
-    setenv("FIXPATCH_LOADED", "1", 1);
-    LogOpen();
-    LOGI("FixPatch v%s (mod AML)", FIXPATCH_VERSION);
+int FixesApply(int* skipped) {
+    if (getenv("FIXPATCH_LOADED")) return 0;
+    setenv("FIXPATCH_LOADED", "1", 1); // libFixPatch.so lama yang tertinggal di folder mods jadi diam
     void* h = dlopen("libGTASA.so", RTLD_NOW | RTLD_NOLOAD);
-    if (!h) { LOGW("libGTASA.so belum dimuat, tidak ada patch"); return; }
+    if (!h) { LOGW("libGTASA.so belum dimuat, tidak ada patch"); return 0; }
     Dl_info info;
     void* anchor = dlsym(h, "_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb");
-    if (!anchor || !dladdr(anchor, &info)) { LOGW("alamat libGTASA tidak ditemukan"); return; }
+    if (!anchor || !dladdr(anchor, &info)) { LOGW("alamat libGTASA tidak ditemukan"); return 0; }
     g_base = (uintptr_t)info.dli_fbase;
     // pastikan ini 2.10 arm64 yang dikenal: fungsi patokan ada di offset yang dicatat
-    if ((uintptr_t)anchor - g_base != 0x508C7C) { LOGW("versi libGTASA tidak dikenal, tidak ada patch"); return; }
-    LOGI("libGTASA @ %p", (void*)g_base);
+    if ((uintptr_t)anchor - g_base != 0x508C7C) { LOGW("versi libGTASA tidak dikenal, tidak ada patch"); return 0; }
 
     // --- Crash
     HookSlot("C1 ProcessLineOfSight koordinat rusak", 0x843650, 0x508C7C, (void*)h_ProcessLineOfSight, (void**)&o_ProcessLineOfSight);
@@ -9630,13 +9567,6 @@ __attribute__((constructor)) static void FixPatchInit(void) {
     InstallAutopilot(h);
     InstallStreet(h);
 
-    LOGI("selesai: %d fix terpasang, %d dilewati", g_ok, g_skip);
+    *skipped = g_skip;
+    return g_ok;
 }
-
-// Supaya AML menerima file ini dari folder mods (tata letak ModInfo AML).
-struct AmlModInfo {
-    char guid[48], name[48], version[24], author[48];
-    unsigned short ver[4];
-};
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 79, 0, 0}};
-__attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

@@ -2,7 +2,7 @@
 
 Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabel yang dibaca tapi tidak pernah diisi (atau sebaliknya), fungsi yang isinya dikosongkan, dan data OBB yang tidak pernah dibaca.
 
-## Sudah diaktifkan (FixPatch)
+## Sudah diaktifkan (FixPatch, sejak LimitAdjustment v0.25 ada di sana)
 | Fitur | Versi |
 |---|---|
 | Polisi jalan kaki memeriksa identitas warga | v1.79 (PI1) |

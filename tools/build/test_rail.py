@@ -83,7 +83,7 @@ for k in range(64):
 t = tempfile.mkdtemp(); src = f'''#include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include "{HERE}/../../AML/FixPatch/src/autopilot_rail.inc"
+#include "{HERE}/../../In-App/LimitAdjustment/src/fix/autopilot_rail.inc"
 __attribute__((visibility("default"))) int board(const char* p, char* c, const float* m, float* o, int now, void* f, void* g) {{ *(void**)&g_apCurve = f; *(void**)&g_apModify = g; return ApBoard(p, c, m, o[0], o[1], now, o + 2); }}'''
 open(t + '/t.c', 'w').write(src)
 subprocess.check_call([CLANG, '--target=aarch64-linux-android24', '-O2', '-fPIC', '-shared', '-nostdlib', '-fno-math-errno', '-fuse-ld=lld', '-Wall', t + '/t.c', '-o', t + '/t.so'])

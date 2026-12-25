@@ -1,4 +1,5 @@
 #include "limitadjustment.h"
+#include "fix/fix.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -126,6 +127,11 @@ __attribute__((constructor)) static void Start() {
             BootWrite(failed + 1);
             PatchesApply(GameBase());
             CrashApply(GameBase(), s_dir);
+            if (g_cfg.gameFixes) { // sesudah semua limit: sebagian fix menyambung hook limit
+                int skipped = 0;
+                const int ok = FixesApply(&skipped);
+                Log("Perbaikan game: %d titik terpasang, %d dilewati", ok, skipped);
+            }
             g_patched = true;
         }
     }
@@ -138,5 +144,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 17, 0, 0}};
+static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 25, 0, 0}};
 extern "C" __attribute__((visibility("default"))) AmlModInfo* __GetModInfo() { return &s_aml; }

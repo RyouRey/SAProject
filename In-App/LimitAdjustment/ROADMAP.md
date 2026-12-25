@@ -27,6 +27,8 @@
 
 - v0.17: assetscrash.log. Saat crash, mencatat berkas yang sedang diolah, benda/model/texture di register dan stack, 32 berkas terakhir, pemeriksaan kepala berkas, dan limit yang penuh
 
+- v0.25: semua isi mod uji coba FixPatch v1.79 (perbaikan bug, fitur PC/JPatch, fitur tersembunyi) pindah ke `src/fix/`, saklarnya `game_fixes`. E2 (bayangan 256) dibuang karena sudah diurus `shadow_limit`. Nomor v0.24 dilewati: dulu dipakai versi dyno yang dibatalkan
+
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong
 
