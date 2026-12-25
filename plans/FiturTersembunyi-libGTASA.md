@@ -28,7 +28,6 @@ Dicari dengan peta pemanggil seluruh `libGTASA.so`: 17.088 fungsi, 4.797 tidak p
 
 | Fitur | Fungsi | PC | Yang kurang | Ukuran |
 |---|---|---|---|---|
-| Perintah kumpul untuk anggota geng | `CPedGroup::PlayerGaveCommand_Gather`, `CFormation::GenerateGatherDestinations*` | tidak dipakai | tombol | sedang |
 | Menu cheat dan lompat misi bawaan pengembang | `CCheat::ProcessCheatMenu` | - | pemicu; lompat misi bisa merusak save | sedang |
 
 Tidak sepadan: telepon umum (`CPhoneInfo`, sisa GTA III), spanduk bergoyang (`ModifyMatrixForBannerInWind`), tombol irama dan hidrolik versi lama (`CWidgetRegionRhythmSelect`, `CWidgetRegionHydraulics`), pencari jalan `CPedPath`, layar ganti kulit, `FillVehicleWithPeds` (alat uji), pewarna lampu warna-warni (`SetFlashyColours`). Tornado hanya menyisakan variabel (`CWeather::TwisterPos`), kodenya tidak ada.
@@ -36,6 +35,7 @@ Tidak sepadan: telepon umum (`CPhoneInfo`, sisa GTA III), spanduk bergoyang (`Mo
 ## Tidak bisa / tidak sepadan
 | Fitur | Alasan |
 |---|---|
+| Perintah kumpul geng (`CPedGroup::PlayerGaveCommand_Gather`) | versi lama. Tombol ikut (`WIDGET_GANG_FOLLOW`) sudah memanggil geng lewat jalur baru: `TellGroupToStartFollowingPlayer` -> `CEventPlayerCommandToGroupGather` -> `ComputeResponseGather`, anggotanya lari ke CJ. Bedanya hanya versi lama mengatur mereka melingkar |
 | Sampah kertas beterbangan (`CRubbish`), derek (`CCranes`), jembatan (`CBridge`) | isinya sudah kosong, di PC juga |
 | Rekam ulang di game (`CReplay`) | `CWidgetReplay` hanya perekam layar iOS |
 | Spanduk pesawat, kapal di cakrawala, bola pantai | isinya sudah kosong (spanduk pesawat di PC juga) |
