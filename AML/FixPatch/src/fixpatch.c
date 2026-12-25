@@ -36,7 +36,7 @@
 #include <time.h>
 #include <stdatomic.h>
 
-#define FIXPATCH_VERSION "1.78"
+#define FIXPATCH_VERSION "1.79"
 #define TAG "FixPatch"
 
 static FILE* g_log;
@@ -9638,5 +9638,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 78, 0, 0}};
+static struct AmlModInfo s_aml = {"sa.fixpatch", "FixPatch", FIXPATCH_VERSION, "SAProject", {1, 79, 0, 0}};
 __attribute__((visibility("default"))) struct AmlModInfo* __GetModInfo(void) { return &s_aml; }

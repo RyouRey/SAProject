@@ -7,6 +7,8 @@
 //
 // CR1 korban tertabrak. CPopulation::AddDeadPedInFrontOfCar menaruh orang tergeletak di depan mobil, lengkap dengan
 // penjaga supaya tidak dihapus selama mobilnya ada. Yang tidak ada hanya pemanggilnya.
+//
+// PI1 (batch 70, v1.79) polisi memeriksa warga: penjelasannya di bagiannya.
 
 typedef struct { float x, y, z; } StVec;
 
@@ -220,7 +222,127 @@ static void CrFrame(uint32_t now) {
     }
 }
 
-static bool g_stChat, g_stCrash;
+// --- PI1 (batch 70, v1.79) polisi jalan kaki memeriksa identitas warga. CTaskComplexPresentIDToCop (warga menghadap polisi, memohon,
+// lalu angkat tangan 3 detik) utuh tapi tidak ada yang memberikannya. Di patroli polisi (CTaskComplexWanderCop) masih tertinggal
+// jaraknya (ms_fHasslePedRange, 10 m) dan jedanya (ms_iHasslePedFreeTime, 30 detik). Yang ditulis di sini: memilih orangnya dan
+// membawa polisinya mendekat, semuanya dengan tugas asli game.
+static void (*g_piShow)(void*, char*);
+static void (*g_piFace)(void*, char*, float, float);
+static void (*g_piAnim)(void*, int, int, float, float, int, int, const char*, bool);
+static void (*g_piClear)(char*, bool, bool);
+static char* (*g_piTask)(void*);
+static void* g_piSee;
+static uintptr_t g_piWander, g_piSeq, g_piChat;
+static struct { char *cop, *ped; uint32_t from; int step; } g_pi;
+
+static char* PiBrain(const char* ped) { return *(char* const*)(ped + 0x538); }
+static bool PiOrder(char* ped, void** steps, int n) { // perintah seperti dari skrip: sesudah selesai, orangnya kembali ke kegiatan semula
+    void* seq = g_crNew(0x70);
+    bool ok = seq != NULL;
+    for (int i = 0; i < n; i++) ok = ok && steps[i];
+    if (!ok) { LOGW("PI1 tempat tugas penuh"); return false; }
+    g_crSeq(seq);
+    for (int i = 0; i < n; i++) g_crStep(seq, steps[i]);
+    uint64_t order[8] = {0};
+    g_crOrder(order, 3, seq, false);
+    g_gaAdd(PiBrain(ped) + 0xC8, (GaEvent*)order, false);
+    g_crOrderEnd(order);
+    return true;
+}
+static void* PiFaceTo(char* other) { void* t = g_crNew(0x38); if (t) g_piFace(t, other, 0.5f, 0.2f); return t; }
+static void* PiStand(int ms) { void* t = g_crNew(0x28); if (t) g_crStand(t, ms, false, false, 8); return t; }
+static void* PiTalk(int ms) { // CTaskSimpleChat, susunannya sama dengan yang dibuat game untuk kelompok mengobrol
+    void* t = g_crNew(0x40);
+    if (t) { g_piAnim(t, 0, 12, 4, -4, ms, 416, "Chat", false); *(uintptr_t*)t = g_piChat; }
+    return t;
+}
+static bool PiFree(const char* ped) { // warga atau polisi biasa yang sedang jalan kaki dan tidak di aspal
+    const uint8_t ground = (uint8_t)ped[0xEA];
+    return (uint8_t)ped[0x548] == 1 && !(ped[0x585] & 1) && PiBrain(ped) && *(const float*)(ped + 0x544) > 0 && !(ground >= 1 && ground <= 3);
+}
+static bool PiBusy(const char* ped) { // masih menjalankan perintah kita
+    char* const* slots = (char* const*)(PiBrain(ped) + 8);
+    return slots[3] && *(uintptr_t*)slots[3] == g_piSeq;
+}
+static bool PiScared(const char* ped) { char* const* slots = (char* const*)(PiBrain(ped) + 8); return slots[1] || slots[2]; } // sedang menanggapi hal lain
+static float PiGap(const char* a, const char* b) {
+    const float *p = LzMat(a), *q = LzMat(b);
+    return p && q ? sqrtf((p[12] - q[12]) * (p[12] - q[12]) + (p[13] - q[13]) * (p[13] - q[13])) : 1e9f;
+}
+static void PiWatch(uint32_t now, bool hunted) {
+    char *cop = g_pi.cop, *ped = g_pi.ped;
+    const uint32_t age = now - g_pi.from;
+    const bool both = CrPedExists(cop) && CrPedExists(ped);
+    if (hunted || !both) { // CJ jadi buronan: polisinya harus bebas mengejar
+        if (CrPedExists(cop) && PiBusy(cop) && !PiScared(cop)) g_piClear(PiBrain(cop), true, false);
+        if (CrPedExists(ped) && PiBusy(ped) && !PiScared(ped)) g_piClear(PiBrain(ped), true, false);
+        memset(&g_pi, 0, sizeof g_pi);
+        return;
+    }
+    if (age > 600 && !PiBusy(cop) && !PiBusy(ped)) { memset(&g_pi, 0, sizeof g_pi); return; } // selesai
+    if (age > 20000) { memset(&g_pi, 0, sizeof g_pi); return; }
+    if (g_pi.step || age < 600 || PiScared(cop) || PiScared(ped) || !PiBusy(cop) || !PiBusy(ped) || PiGap(cop, ped) > 2.2f) return;
+    g_pi.step = 1; // polisinya sudah di depan orangnya
+    g_pi.from = now;
+    void* show = g_crNew(0x20);
+    if (show) g_piShow(show, cop);
+    void* a[2] = {show, PiStand(2500)};
+    void* b[3] = {PiFaceTo(ped), PiTalk(4500), PiStand(1000)};
+    PiOrder(ped, a, 2);
+    PiOrder(cop, b, 3);
+    g_gaSay(cop, 45, 500, 1, 0, 0, 0); // CONTEXT_GLOBAL_CHAT; suara polisi punya kalimatnya
+}
+static void PiFrame(uint32_t now) {
+    static uint32_t again[256];
+    static char* last;
+    char* player = g_lzPed(-1);
+    const bool hunted = *(int*)((char*)g_cgWanted(-1) + 0x2C) > 0;
+    if (g_pi.cop) { PiWatch(now, hunted); return; }
+    if (hunted || *g_qkArea || g_cgRiot() || g_crWar()) return;
+    const char* pool = (const char*)*g_mgPool;
+    if (!pool) return;
+    char* first = *(char* const*)pool;
+    const int8_t* flags = *(int8_t* const*)(pool + 8);
+    int n = *(const int*)(pool + 16);
+    if (n > 256) n = 256;
+    for (int i = 0; i < n; i++) {
+        char* cop = first + (size_t)i * 0x9C8;
+        if (flags[i] < 0 || *(int*)(cop + 0x720) != 6 || !PiFree(cop)) continue; // PEDTYPE_COP
+        char* does = g_piTask(PiBrain(cop) + 8);
+        if (!does || *(uintptr_t*)does != g_piWander || PiGap(cop, player) > 60) continue;
+        if (again[i] > now + 120000 || !again[i]) again[i] = now + 4000 + (uint32_t)(rand() % 12000); // polisi baru
+        if (now < again[i]) continue;
+        const float* c = LzMat(cop);
+        if (!c) continue;
+        for (int k = 0; k < n; k++) {
+            char* ped = first + (size_t)k * 0x9C8;
+            if (flags[k] < 0 || k == i || ped == last || !PiFree(ped)) continue;
+            const int type = *(int*)(ped + 0x720);
+            if (type != 4 && type != 5) continue;
+            char* walk = g_piTask(PiBrain(ped) + 8);
+            if (!walk || ((int (*)(void*))(*(void***)walk)[5])(walk) != ((int (*)(void*))(*(void***)does)[5])(does)) continue; // sama-sama jalan-jalan
+            const float* p = LzMat(ped);
+            const float gap = PiGap(cop, ped);
+            if (!p || gap > 10 || gap < 2.5f || fabsf(p[14] - c[14]) > 1.5f) continue;
+            const float x = p[12] - c[12], y = p[13] - c[13];
+            if (x * c[4] + y * c[5] <= 0) continue; // di depan polisinya
+            if (!((GLOS_t)g_piSee)(c + 12, p + 12, true, false, false, true, false, false, false)) continue;
+            const StVec near = {p[12] - x / gap * 1.3f, p[13] - y / gap * 1.3f, p[14]};
+            void* go = g_crNew(0x38);
+            if (go) g_crGo(go, 4, &near, 0.5f, 2, false, false); // 4 = berjalan
+            void* a[2] = {PiFaceTo(cop), PiStand(14000)};
+            void* b[3] = {go, PiFaceTo(ped), PiStand(4000)};
+            again[i] = now + 45000 + (uint32_t)(rand() % 45000);
+            last = ped;
+            if (!PiOrder(ped, a, 2) || !PiOrder(cop, b, 3)) return;
+            g_pi.cop = cop; g_pi.ped = ped; g_pi.from = now; g_pi.step = 0;
+            LOGI("PI1 polisi memeriksa warga di %.0f %.0f, %.0f m dari CJ", (double)p[12], (double)p[13], (double)PiGap(ped, player));
+            return;
+        }
+    }
+}
+
+static bool g_stChat, g_stCrash, g_stId;
 static void StFrame(void) {
     static uint32_t next;
     const uint32_t now = *g_qkMs;
@@ -229,6 +351,7 @@ static void StFrame(void) {
     if (*g_sbCut || *g_phUser || *g_phCode || !g_lzPed(-1)) return;
     if (g_stChat) CgFrame();
     if (g_stCrash) CrFrame(now);
+    if (g_stId) PiFrame(now);
 }
 
 static void InstallStreet(void* h) {
@@ -269,5 +392,20 @@ static void InstallStreet(void* h) {
         g_stCrash = PatchBL("CR1 ambulans untuk satu korban", 0x3ADB70, 0x97F9AE54, (void*)h_CrFree, (void**)&o_CrFree);
         if (g_stCrash) { g_ok++; LOGI("OK CR1 kecelakaan di jalan"); } else { LOGW("LEWATI CR1 kecelakaan di jalan"); g_skip++; }
     } else { LOGW("LEWATI CR1 kecelakaan di jalan"); g_skip += 2; }
-    if (g_stChat || g_stCrash) g_stFrame = StFrame;
+    g_piShow = (void (*)(void*, char*))Sym(h, "_ZN26CTaskComplexPresentIDToCopC1EP4CPed");
+    *(void**)&g_piFace = Sym(h, "_ZN35CTaskComplexTurnToFaceEntityOrCoordC1EP7CEntityff");
+    *(void**)&g_piAnim = Sym(h, "_ZN23CTaskSimpleRunTimedAnimC1E12AssocGroupId11AnimationIdffiiPKcb");
+    g_piClear = (void (*)(char*, bool, bool))Sym(h, "_ZN16CPedIntelligence10ClearTasksEbb");
+    g_piTask = (char* (*)(void*))Sym(h, "_ZNK12CTaskManager13GetActiveTaskEv");
+    g_piSee = Sym(h, "_ZN6CWorld21GetIsLineOfSightClearERK7CVectorS2_bbbbbbb");
+    g_piWander = (uintptr_t)Sym(h, "_ZTV21CTaskComplexWanderCop");
+    g_piSeq = (uintptr_t)Sym(h, "_ZTV20CTaskComplexSequence");
+    g_piChat = (uintptr_t)Sym(h, "_ZTV15CTaskSimpleChat");
+    g_stId = base && g_piShow && g_piFace && g_piAnim && g_piClear && g_piTask && g_piSee && g_piWander && g_piSeq && g_piChat && g_cgWanted && g_crWar &&
+             g_crNew && g_crSeq && g_crStep && g_crGo && g_crStand && g_crOrder && g_crOrderEnd && g_gaAdd && g_mgPool;
+    if (g_stId) {
+        g_piWander += 16; g_piSeq += 16; g_piChat += 16; // isi tabelnya mulai sesudah dua kata pertama
+        g_ok++; LOGI("OK PI1 polisi memeriksa warga");
+    } else { LOGW("LEWATI PI1 polisi memeriksa warga"); g_skip++; }
+    if (g_stChat || g_stCrash || g_stId) g_stFrame = StFrame;
 }

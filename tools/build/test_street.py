@@ -79,7 +79,7 @@ void* test_sym(void*, const char*); bool test_patch(uint32_t, uint32_t, void*, v
 typedef struct {{ uintptr_t vt; int time; bool acc, first; int16_t task; int16_t face; char* by; char* pad; }} GaEvent;
 static int g_ok, g_skip; static void (*g_stFrame)(void); static void (*o_FpTimer)(void);
 static char* (*g_sbVehicle)(int, bool); static char* (*g_lzPed)(int); static char* g_lzCam; static bool (*g_IsOnMission)(void); static bool (*g_grSphere)(void*, const float*, float);
-static uint32_t* g_qkMs; static int* g_qkArea; static const float* g_gnRain; static uint8_t zero[8]; static uint8_t *g_sbCut = zero, *g_phUser = zero, *g_phCode = zero; static void** g_mgPool; static void** g_apPool;
+typedef bool (*GLOS_t)(const float*, const float*, bool, bool, bool, bool, bool, bool, bool); static uint32_t* g_qkMs; static int* g_qkArea; static const float* g_gnRain; static uint8_t zero[8]; static uint8_t *g_sbCut = zero, *g_phUser = zero, *g_phCode = zero; static void** g_mgPool; static void** g_apPool;
 static void* (*g_gaAdd)(void*, GaEvent*, bool); static void (*g_gaSay)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t); static const float* (*g_apCol)(const char*); static void (*g_apReal)(char*);
 enum {{ kApPlayer = 0, kApRails = 2, kApPhysics = 3, kApLeft = 4 }};
 static const float* LzMat(const char* e) {{ return *(const float* const*)(e + 0x18); }}
@@ -96,6 +96,7 @@ __attribute__((visibility("default"))) int start(void) {{
 __attribute__((visibility("default"))) void couple(void) {{ StVec at = {{100, 200, 10}}; h_CgCouple(4, 9, 5, 10, at); }}
 __attribute__((visibility("default"))) void chats(void) {{ CgFrame(); }}
 __attribute__((visibility("default"))) void crash(uint32_t now) {{ CrFrame(now); }}
+__attribute__((visibility("default"))) void idCheck(uint32_t now) {{ PiFrame(now); }}
 __attribute__((visibility("default"))) int freeOnes(int n) {{ (void)n; return ((int (*)(void*))h_CrFree)(((void* (*)(void))Sym(0, "_Z18GetAccidentManagerv"))()); }}
 '''
 t = tempfile.mkdtemp(); open(t + '/t.c', 'w').write(src)
@@ -215,5 +216,30 @@ print('CR1 korban', f'{ahead:.1f} m di depan titik tengah mobil; tugas sopir', s
 w(dead + 0x54C, 'i', 55); w(dead + 0x92C, 'I', 0); call(mine['crash'], 232000); assert r(dead + 0x92C, 'I') == 232000
 w(dead + 0x54C, 'i', 1); call(mine['crash'], 240000); assert not r(dead + 0x584, 'Q') >> 54 & 1 and r(driver + 0x978, 'f') == 1.0
 print('CR1 korban bertahan, lalu dilepas sesudah ditolong')
+# 3. polisi memeriksa warga
+def orders(p): return [r(e + 0x18, 'Q') for e in events(p) if r(e, 'Q') == sym['_ZTV19CEventScriptCommand'] + 16]
+def walker(i, typ, vt, x, y, ground=4):
+    p = ped(i, typ, x, y, 10); w(p + 0x538, 'Q', brain[i]); w(p + 0xEA, 'B', ground); t = alloc(0xA8); w(t, 'Q', sym[vt] + 16); w(brain[i], 'Q', p); w(brain[i] + 8, '5Q', 0, 0, 0, 0, t); return p
+def obey(p): # pengganti antrean peristiwa game: perintah terakhir jadi tugas utama
+    s = orders(p)[-1]; w(brain[(p - peds) // 0x9C8] + 8 + 24, 'Q', s); q = brain[(p - peds) // 0x9C8] + 0xC8; uc.mem_write(q + 16, bytes(0x90)); w(q + 8, 'Q', 0); w(q, 'Q', keep[(p - peds) // 0x9C8]); w(q + 8, 'Q', p) ; return s
+def move(p, x, y): w(r(p + 0x18, 'Q') + 48, '2f', x, y)
+keep = [r(b + 0xC8, 'Q') for b in brain]
+for i in range(1, 40): w(pf + i, 'B', 0x80)
+cleared = []; swap('_ZN16CPedIntelligence10ClearTasksEbb', lambda: cleared.append(X(0)))
+W, WC = '_ZTV26CTaskComplexWanderStandard', '_ZTV21CTaskComplexWanderCop'
+def scene(t):
+    c = walker(20, 6, WC, 5, 0); road = walker(21, 4, W, 9, 0, 1); behind = walker(22, 4, W, 1, 0); gang = walker(23, 8, W, 10, 0); return c, walker(24, 5, W, 12, 1)
+cop, who = scene(0); before = len(said)
+call(mine['idCheck'], 300000); assert not orders(cop); call(mine['idCheck'], 317000)
+assert orders(cop) and orders(who) and not any(orders(peds + i * 0x9C8) for i in (21, 22, 23)), 'orang yang dipilih salah'
+a, b = obey(cop), obey(who); print('PI1 mendekat: polisi', steps(a), 'warga', steps(b)); assert len(steps(a)) == 3 and len(steps(b)) == 2
+goal = r(struct.unpack('<8Q', uc.mem_read(a + 0x20, 64))[0] + 0x1C, '3f'); print('   tujuan polisi', [round(v, 2) for v in goal])
+call(mine['idCheck'], 318000); assert not orders(who), 'terlalu jauh untuk diperiksa'
+move(cop, 10.8, 0.8); call(mine['idCheck'], 322000); assert len(said) == before + 1 and said[-1] == (cop, 45)
+a, b = obey(cop), obey(who); print('PI1 diperiksa: polisi', steps(a), 'warga', steps(b)); assert steps(b)[0] == call(sym['_ZNK26CTaskComplexPresentIDToCop11GetTaskTypeEv'], 0) and steps(a)[1] == 416
+show = r(b + 0x20, 'Q'); assert r(show + 0x18, 'Q') == cop
+first = call(sym['_ZN26CTaskComplexPresentIDToCop18CreateFirstSubTaskEP4CPed'], show, who); w(show + 0x10, 'Q', first)
+face = r(first + 0x10, '6f'); hands = call(sym['_ZN26CTaskComplexPresentIDToCop17CreateNextSubTaskEP4CPed'], show, who); print('   tugas aslinya: menghadap', typ(first), 'lalu', typ(hands), 'suara', said[-1][1]); assert said[-1] == (who, 69)
+w(wanted + 0x2C, 'i', 1); call(mine['idCheck'], 323000); assert set(cleared) == {brain[20], brain[24]}; w(wanted + 0x2C, 'i', 0); print('PI1 CJ jadi buronan: polisi dan warga dilepas')
 for a, b in log: print('  log:', a, b)
 print('LULUS; fungsi luar yang dilewati:', sorted(unknown))

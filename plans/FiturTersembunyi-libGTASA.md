@@ -5,6 +5,7 @@ Cara mencari: fungsi yang dipanggil di PC tapi tidak di Android, setelan/variabe
 ## Sudah diaktifkan (FixPatch)
 | Fitur | Versi |
 |---|---|
+| Polisi jalan kaki memeriksa identitas warga | v1.79 (PI1) |
 | Kelompok warga mengobrol, kecelakaan di jalan | v1.78 (CG1, CR1) |
 | Mobil jalan sendiri (tahan klakson 5 detik) | v1.74 (AP1), v1.77: memakai jalur kode mobil warga |
 | Jejak ayunan senjata, sopir bereaksi saat ditodong, bintik film | v1.73 (WS1, GA1, GN1) |
@@ -28,7 +29,6 @@ Dicari dengan peta pemanggil seluruh `libGTASA.so`: 17.088 fungsi, 4.797 tidak p
 | Fitur | Fungsi | PC | Yang kurang | Ukuran |
 |---|---|---|---|---|
 | Perintah kumpul untuk anggota geng | `CPedGroup::PlayerGaveCommand_Gather`, `CFormation::GenerateGatherDestinations*` | tidak dipakai | tombol | sedang |
-| Polisi menghentikan pejalan kaki | `CTaskComplexPresentIDToCop` (menghadap polisi, angkat tangan 3 detik) | tidak ada di gta-reversed | pemicu dan tugas untuk polisinya | sedang |
 | Menu cheat dan lompat misi bawaan pengembang | `CCheat::ProcessCheatMenu` | - | pemicu; lompat misi bisa merusak save | sedang |
 
 Tidak sepadan: telepon umum (`CPhoneInfo`, sisa GTA III), spanduk bergoyang (`ModifyMatrixForBannerInWind`), tombol irama dan hidrolik versi lama (`CWidgetRegionRhythmSelect`, `CWidgetRegionHydraulics`), pencari jalan `CPedPath`, layar ganti kulit, `FillVehicleWithPeds` (alat uji), pewarna lampu warna-warni (`SetFlashyColours`). Tornado hanya menyisakan variabel (`CWeather::TwisterPos`), kodenya tidak ada.

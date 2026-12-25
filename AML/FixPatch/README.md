@@ -1,4 +1,4 @@
-# FixPatch (mod AML) v1.78
+# FixPatch (mod AML) v1.79
 
 Perbaikan bug libGTASA.so (GTA SA Android **2.10 arm64**), dipasang di luar APK lewat AML.
 Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPatch (RusJJ) untuk batch 23; daftar lengkap kandidat ada di
@@ -9,7 +9,7 @@ Fix diambil dari SilentPatch (MIT, Silent) lewat catatan sa_modern, dan dari JPa
 2. Taruh `libFixPatch.so` di folder mods AML (`Android/data/<paket>/mods/`).
 3. Jalankan game, lalu buka log `Android/data/<paket>/cache/FixPatch.log` (juga di logcat, tag `FixPatch`).
    Setiap titik patch tertulis `OK ...` atau `LEWATI ...`, ditutup `selesai: N fix terpasang, M dilewati`.
-   N menghitung titik patch (beberapa fix punya 2 titik). v1.78 lengkap: `selesai: 470 fix terpasang, 0 dilewati`, atau 479 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `462 fix terpasang, 1 dilewati` (471 dengan Mixtape) (E2), itu normal.
+   N menghitung titik patch (beberapa fix punya 2 titik). v1.79 lengkap: `selesai: 471 fix terpasang, 0 dilewati`, atau 480 kalau folder Mixtape berisi lagu. Bersama LimitAdjustment (batas bayangan sudah dinaikkan): `463 fix terpasang, 1 dilewati` (472 dengan Mixtape) (E2), itu normal.
 
 Aman dipakai bersama mod lain: sebelum menulis, setiap alamat dicocokkan dengan isi aslinya. Kalau sudah
 diubah mod lain, fix itu dilewati (tidak menimpa). libGTASA versi lain: tidak ada patch sama sekali.
@@ -916,3 +916,16 @@ Diuji dengan `tools/build/test_rail.py`: fungsi asli libGTASA.so 2.10 dijalankan
 - Log: `CG1 kelompok mengobrol: 3 orang di X Y Z` dan `CR1 kecelakaan di X Y, N m dari CJ`.
 
 Diuji dengan `tools/build/test_street.py`: kodenya dijalankan bersama fungsi asli libGTASA.so 2.10 di emulator (penempatan, giliran bicara, korban, tugas sopir). Tanah, tabrakan, dan tampilan di situ tiruan. **Belum diuji di dalam game.**
+
+## Batch 70 (v1.79, kode yang tidak pernah dipanggil: polisi)
+
+| | Keadaan di Android | Sekarang |
+|---|---|---|
+| PI1 | `CTaskComplexPresentIDToCop` utuh tapi tidak pernah diberikan ke siapa pun; di patroli polisi masih tertinggal jarak (10 m) dan jedanya (30 detik) | polisi jalan kaki sesekali menghentikan warga dan memeriksa identitasnya |
+
+- Urutannya: warga berhenti dan menghadap polisi, polisinya mendekat, warga memohon lalu angkat tangan 3 detik, polisinya bicara, lalu keduanya lanjut jalan. Semuanya tugas asli game.
+- Hanya polisi patroli jalan kaki yang ada dalam 60 m dari CJ. Polisi yang baru muncul menunggu 4-16 detik, sesudah itu tiap 45-90 detik. Yang dipilih warga biasa di depannya, 2,5-10 m, tidak terhalang, dan tidak di aspal.
+- Tidak saat CJ berbintang, kerusuhan, perang geng, atau di dalam gedung. Kalau CJ jadi buronan di tengah pemeriksaan, keduanya langsung dilepas supaya polisinya bisa mengejar.
+- Log: `PI1 polisi memeriksa warga di X Y, N m dari CJ`.
+
+Diuji dengan `tools/build/test_street.py` (pemilihan orang, urutan tugas, pelepasan). **Belum diuji di dalam game.**
