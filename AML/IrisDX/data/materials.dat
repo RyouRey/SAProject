@@ -9,9 +9,9 @@
 # Satu aturan per baris:
 #   pola_nama_tekstur   jenis   [kekasaran   [F0   [porositas]]]
 # - pola  : nama tekstur RenderWare (huruf besar/kecil sama). * = huruf apa saja (boleh kosong), ? = satu huruf
-# - jenis : umum logam kaca daun aspal beton bata batu kayu rumput tanah pasir keramik plastik karet cat kain
+# - jenis : umum logam kaca daun aspal beton bata batu kayu rumput tanah pasir keramik plastik karet cat kain kabel
 #           (nama Inggris juga boleh: generic metal glass foliage asphalt concrete brick stone wood grass dirt
-#           sand tile plastic rubber paint fabric)
+#           sand tile plastic rubber paint fabric wire)
 # - aturan PERTAMA yang cocok dipakai: tulis nama tekstur yang spesifik di atas pola umum
 # - tekstur yang tidak cocok satu pun: permukaan biasa
 # - data game didahulukan: model dengan flag IDE kaca (kaca kode / kaca artis) = kaca seluruhnya; model pohon & palem:
@@ -3621,7 +3621,7 @@ ws_corr_2_plain                 logam 0.4
 ws_crashbarrier2                logam 0.4
 ws_sheetsteel                   logam 0.4
 
-# ---- logam 0.42 (107)
+# ---- logam 0.42 (105)
 aascaff                         logam 0.42
 aascaff128                      logam 0.42
 ab_metalholes                   logam 0.42
@@ -3717,8 +3717,6 @@ upt_fence_mesh_vgwestboiga1     logam 0.42
 upt_fence_mesh_vgwestretail1    logam 0.42
 upt_fence_mesh_vgwsavehses      logam 0.42
 upt_fence_mesh_w_towncs_t       logam 0.42
-wire2                           logam 0.42
-wire_sm                         logam 0.42
 ws_corr_metal3                  logam 0.42
 ws_corr_metallod                logam 0.42
 ws_corrugated1                  logam 0.42
@@ -4453,7 +4451,7 @@ ws_shopfront1a                  umum 0.3 0.04 0.1
 # ---- umum 0.6 0.03 0 (1)
 mp_snow                         umum 0.6 0.03 0
 
-# ---- umum 0.6 0.04 0.1 (76) pagar, rangka, kabel
+# ---- umum 0.6 0.04 0.1 (72) pagar, rangka
 a51_handrail                    umum 0.6 0.04 0.1
 ab_panel5                       umum 0.6 0.04 0.1
 ab_pillar                       umum 0.6 0.04 0.1
@@ -4479,7 +4477,6 @@ des_radiomast                   umum 0.6 0.04 0.1
 des_rails1                      umum 0.6 0.04 0.1
 desrtmetal_des_nwtownpolice     umum 0.6 0.04 0.1
 dt_fire_escape_shit_texture     umum 0.6 0.04 0.1
-dt_overwire_t                   umum 0.6 0.04 0.1
 dukbrid1_las                    umum 0.6 0.04 0.1
 duskyred_64                     umum 0.6 0.04 0.1
 duskyred_64_blockalpha          umum 0.6 0.04 0.1
@@ -4490,7 +4487,6 @@ frame_la                        umum 0.6 0.04 0.1
 gen_crain_mast                  umum 0.6 0.04 0.1
 gen_metal_docg01alfa_lahills    umum 0.6 0.04 0.1
 gridchev_64hv                   umum 0.6 0.04 0.1
-hangingwires2                   umum 0.6 0.04 0.1
 helipad_mesh_t                  umum 0.6 0.04 0.1
 helipad_strutt                  umum 0.6 0.04 0.1
 ladder64                        umum 0.6 0.04 0.1
@@ -4523,13 +4519,11 @@ steel64_vgntelepole             umum 0.6 0.04 0.1
 steel64_vgwestrailrd            umum 0.6 0.04 0.1
 sw_metalgate1                   umum 0.6 0.04 0.1
 vgspshrailing1                  umum 0.6 0.04 0.1
-ws_cablehang                    umum 0.6 0.04 0.1
 ws_castironwalk                 umum 0.6 0.04 0.1
 ws_crossbeam1                   umum 0.6 0.04 0.1
 ws_grilleshade                  umum 0.6 0.04 0.1
 ws_metalrafter1                 umum 0.6 0.04 0.1
 ws_oldpainted_roadbridge_sfse   umum 0.6 0.04 0.1
-ws_telwiresnew1                 umum 0.6 0.04 0.1
 
 # ---- umum 0.8 0.04 0 (9)
 ab_boxstack2                    umum 0.8 0.04 0
@@ -4960,6 +4954,18 @@ yankee92crate                   umum
 yelloconcw_la                   umum
 yellowbildlodlawn               umum
 
+# ---- kabel (10): garis tipis, tepinya boleh tembus supaya tidak putus-putus di kejauhan (jenis ini hanya dikenal IrisDX)
+dt_overwire_t                   kabel
+hangingwires2                   kabel
+telewires_law                   kabel
+telewireslong                   kabel
+telewireslong2                  kabel
+vgntelewires1                   kabel
+wire2                           kabel
+wire_sm                         kabel
+ws_cablehang                    kabel
+ws_telwiresnew1                 kabel
+
 # ================ BAGIAN 2: POLA UMUM (tekstur mod yang namanya tidak ada di bagian 1)
 
 # ---- kendaraan
@@ -4994,6 +5000,10 @@ lod*                            umum
 *girder*                        cat 0.6
 *frate*                         cat 0.42
 *freight*                       cat 0.42
+
+# ---- kabel
+*telewire*                      kabel
+*powerline*                     kabel
 
 # ---- tumbuhan
 *leaf*                          daun

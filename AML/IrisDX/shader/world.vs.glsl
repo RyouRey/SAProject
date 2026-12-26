@@ -121,7 +121,7 @@ out mediump vec3 dxNrm;           // normal dunia, nol = tidak ada (dihitung per
 #endif
 out mediump vec4 dxTint;          // rgb pengali warna tekstur, a keterbukaan ke langit
 out mediump vec3 dxEmit;          // cahaya: bangunan = dari prelight malam (dikali warna dasar), lainnya = bahan menyala
-flat out mediump vec4 dxMat;      // x kekasaran, y kode daya pantul, z kode jenis, w timbul (m), -1 = kaca
+flat out mediump vec4 dxMat;      // x kekasaran, y kode daya pantul, z kode jenis, w timbul (m), 0 daun, -1 kaca, -2 kabel
 #endif
 #endif
 void main() {
@@ -329,9 +329,9 @@ Out_WaterAlphaBlend = distance(WorldPos.xy, CameraPosition.xy) * WaterSpecs.y;
 		dxMat = vec4(r, t == 1 ? DX_METAL : dxPackF0(f0), dxPack(kind, po), 0.0);
 #if DX_BUMP
 		// tinggi timbul (m) per beda terang tekstur
-		dxMat.w = t == 2 ? -1.0 : leaf ? 0.0 : t == 1 || t >= 13 ? 0.010 : t == 8 || t == 12 ? 0.018 : 0.032;
+		dxMat.w = t == 2 ? -1.0 : t == 17 ? -2.0 : leaf ? 0.0 : t == 1 || t >= 13 ? 0.010 : t == 8 || t == 12 ? 0.018 : 0.032;
 #else
-		dxMat.w = t == 2 ? -1.0 : 0.0;
+		dxMat.w = t == 2 ? -1.0 : t == 17 ? -2.0 : leaf ? 0.0 : 0.01;
 #endif
 #endif
 	}

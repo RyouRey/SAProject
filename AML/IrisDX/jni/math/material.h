@@ -9,7 +9,7 @@
 namespace iris::material {
 
 enum TypeId { GENERIC = 0, METAL = 1, GLASS = 2, FOLIAGE = 3, ASPHALT = 4, CONCRETE = 5, BRICK = 6, STONE = 7, WOOD = 8,
-              GRASS = 9, DIRT = 10, SAND = 11, TILE = 12, PLASTIC = 13, RUBBER = 14, PAINT = 15, FABRIC = 16, TYPE_COUNT = 17 };
+              GRASS = 9, DIRT = 10, SAND = 11, TILE = 12, PLASTIC = 13, RUBBER = 14, PAINT = 15, FABRIC = 16, WIRE = 17, TYPE_COUNT = 18 };
 
 const char* TypeName(int type);              // nama Indonesia ("logam")
 int         FindType(const char* name);      // nama Indonesia / Inggris, -1 kalau tidak dikenal

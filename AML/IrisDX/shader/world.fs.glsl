@@ -84,6 +84,7 @@ flat in mediump vec4 dxMat;
 // gambar berlubang bertanda camnorm di texdb game (daun, rumput, pagar, kabel): game menguji alfa TEKSTUR dulu, sesudah itu alfanya
 // ditimpa alfa warna (padat). Jadi alfa tekstur = bentuknya, dan tidak boleh hilang
 #define DX_CUTOUT (IRIS_P_ALPHATEST && IRIS_P_ALPHA_FROM_COLOR && IRIS_PD_Diffuse && IRIS_PD_Out_Tex0)
+#define DX_HOLES (IRIS_P_ALPHATEST && IRIS_PD_Diffuse && IRIS_PD_Out_Tex0 && (DX_CUTOUT || DX_KIND == DX_K_BUILDING || DX_KIND == DX_K_OBJECT))
 // alfa seperti shader asli game (tanpa tekstur pantulan), sebelum ditimpa alfa warna
 mediump float dxAlpha(mediump float texA)
 {
@@ -127,8 +128,7 @@ void dxMain()
 	mediump float h = dxLuma(tex.rgb);
 	mediump vec2 dh = vec2(dFdx(h), dFdy(h));
 #endif
-#if DX_CUTOUT || (DX_BUMP && IRIS_P_ALPHATEST)
-	mediump float da = fwidth(tex.a);
+#if DX_HOLES
 	highp vec2 ts = vec2(textureSize(Diffuse, 0)), tx = dFdx(Out_Tex0) * ts, ty = dFdy(Out_Tex0) * ts;
 	mediump float small = clamp(0.5 * log2(max(max(dot(tx, tx), dot(ty, ty)), 1e-6)), 0.0, 1.0);       // 0 gambar diperbesar (dekat), 1 diperkecil (jauh)
 #endif
@@ -147,16 +147,17 @@ void dxMain()
 		return;
 	}
 #endif
-#if DX_CUTOUT || (DX_BUMP && IRIS_P_ALPHATEST)
-	// Dekat: padat atau berlubang saja dengan tepi satu piksel layar, supaya daun di belakangnya tidak dikelilingi garis langit (piksel
-	// tembus yang digambar lebih dulu menutupi kedalaman). Jauh: satu piksel menutup banyak lubang -> tercampur sebanyak isinya, jadi
-	// kabel & ranting tidak putus-putus
+#if DX_HOLES
+	// padat atau berlubang saja, seperti game: piksel yang tertulis selalu menutup penuh. Piksel setengah tembus ikut mencatat kedalaman,
+	// jadi daun di belakangnya yang digambar belakangan ditolak dan yang tampak malah langit (garis putih di dalam pohon). Jauh: ambang
+	// lebih rendah, karena gambar yang diperkecil alfanya merata dan daunnya menipis. Kabel satu-satunya yang boleh setengah tembus
+	bool wire = dxMat.w < -1.5 && !dxSolid();
 #if !DX_CUTOUT
-	if(dxMat.w == 0.0)
+	if(wire || dxMat.w == 0.0)
 #endif
 	{
-		alpha = mix(step(0.0, (alpha - 0.4) / max(da, 0.02)), min(alpha * 1.4, 1.0), small);
-		if(alpha < (dxSolid() ? 0.4 : 0.08)) { discard; }
+		if(alpha < (wire ? mix(0.4, 0.06, small) : mix(0.5, 0.42, small))) { discard; }
+		alpha = wire ? mix(1.0, min(alpha * 1.4, 1.0), small) : 1.0;
 	}
 #if DX_CUTOUT && IRIS_PD_Out_Color
 	alpha *= Out_Color.a;
@@ -194,7 +195,7 @@ void dxMain()
 #if DX_KIND == DX_K_VEHICLE
 	mediump float on = alpha >= 0.08 ? 1.0 : 0.0;
 #else
-	mediump float on = alpha >= (dxMat.w < 0.0 ? 0.08 : dxDecal() ? 2.0 : 0.5) ? 1.0 : 0.0;
+	mediump float on = alpha >= (dxMat.w == -1.0 ? 0.08 : dxDecal() ? 2.0 : 0.5) ? 1.0 : 0.0;
 #endif
 	fragColor = vec4(dxLinear(base) * dxEmit, alpha);
 	dxT1 = vec4(dxOct(N), dxTint.a, on);

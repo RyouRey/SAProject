@@ -29,6 +29,7 @@ const MatType kTypes[TYPE_COUNT] =
     { "karet",   "rubber",    0.85f,  0.04f, 0.0f },
     { "cat",     "paint",     0.35f,  0.04f, 0.05f },
     { "kain",    "fabric",    0.95f,  0.03f, 0.7f },
+    { "kabel",   "wire",      0.95f,  0.02f, 0.0f },   // garis tipis: tepinya boleh tembus supaya tidak putus-putus di kejauhan
 };
 
 uint32_t Q(float v, float scale)
