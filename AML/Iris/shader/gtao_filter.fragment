@@ -1,0 +1,57 @@
+// Iris - gtao_filter.fragment: penghalus 3x3 peka kedalaman + riwayat terreproyeksi
+//   spasial : rata-rata 3x3 berbobot kemiripan kedalaman (noise irisan per piksel hilang, tepi benda tidak luber)
+//   temporal: peta frame lalu di posisi titik yang sama (reproyeksi kamera), dipakai kalau kedalamannya cocok,
+//             dijepit ke sebaran tetangga; riwayat yang lebih gelap dilepas cepat (bayangan benda yang sudah
+//             pindah tidak tertinggal)
+precision highp float;
+precision highp int;
+layout(binding = 0) uniform highp sampler2D uRaw;    // hasil gtao.fragment (r visibilitas, g kedalaman)
+layout(binding = 1) uniform highp sampler2D uHist;   // peta frame lalu
+uniform vec4 uProj;     // x, y view window, z near, w far
+uniform vec4 uSize;     // xy ukuran kedalaman, zw ukuran peta AO
+uniform vec4 uParams;   // x bobot riwayat, y riwayat ada, z toleransi kedalaman relatif, w toleransi mutlak (m)
+uniform mat4 uHistVP;   // posisi ruang pandang frame ini -> q peta frame lalu (uv = q.xy / q.w)
+layout(location = 0) out vec2 oAO;
+
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    ivec2 maxPx = ivec2(uSize.zw) - 1;
+    vec2 c = texelFetch(uRaw, p, 0).rg;
+    float d = c.g;
+    float tol = uParams.z * d + uParams.w;
+    float sum = 0.0, sum2 = 0.0, wsum = 0.0, lo = 1.0, hi = 0.0;
+    for(int y = -1; y <= 1; ++y)
+    for(int x = -1; x <= 1; ++x)
+    {
+        vec2 s = texelFetch(uRaw, clamp(p + ivec2(x, y), ivec2(0), maxPx), 0).rg;
+        float w = clamp(1.0 - abs(s.g - d) / tol, 0.0, 1.0) * ((x == 0 && y == 0) ? 2.0 : 1.0);
+        sum += s.r * w; sum2 += s.r * s.r * w; wsum += w;
+        if(w > 0.0) { lo = min(lo, s.r); hi = max(hi, s.r); }
+    }
+    float ao = wsum > 0.0 ? sum / wsum : c.r;
+    float sd = wsum > 0.0 ? sqrt(max(sum2 / wsum - ao * ao, 0.0)) : 0.0;
+
+    if(uParams.y > 0.5 && d < uProj.w * 0.99)
+    {
+        vec2 ndc = (vec2(p) + 0.5) / uSize.zw * 2.0 - 1.0;
+        vec4 q = uHistVP * vec4(ndc * uProj.xy * d, d, 1.0);
+        if(q.w > 0.05)
+        {
+            vec2 uv = q.xy / q.w;
+            if(uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0)
+            {
+                vec2 h = textureLod(uHist, uv, 0.0).rg;
+                float ok = clamp(1.0 - abs(h.g - q.w) / (uParams.z * q.w + uParams.w), 0.0, 1.0);
+                // riwayat dijepit ke sebaran tetangga (rata-rata +- simpangan, Salvi 2016) di dalam rentang min-maks
+                float hr = clamp(h.r, max(lo, ao - sd) - 0.02, min(hi, ao + sd) + 0.02);
+                // riwayat lebih gelap dari sekarang (penghalang yang sudah pindah, mis. karakter berlari) dilepas cepat;
+                // lebih terang dari sekarang = noise irisan biasa, diratakan penuh
+                float wt = uParams.x * ok;
+                if(hr < ao - 0.5 * sd) wt *= 0.4;
+                ao = mix(ao, hr, wt);
+            }
+        }
+    }
+    oAO = vec2(ao, d);
+}

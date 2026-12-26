@@ -1,0 +1,16 @@
+// Iris - sky_sun.vertex: kotak di sekitar matahari, diproyeksikan seperti bulan
+precision highp float;
+#include "sky.glsl"
+#include "sky_view.glsl"
+uniform vec3 uSunDir, uSunRight, uSunUp;
+uniform float uQuadTan;                 // tan setengah lebar kotak
+out vec2 vLocal;                        // -1..1 di bidang singgung (x kanan, y atas), kali uQuadTan = tan sudut
+out vec3 vDir;                          // arah dunia (belum satuan)
+void main()
+{
+    vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+    vec3 dir = uSunDir + (c.x * uSunRight + c.y * uSunUp) * uQuadTan;
+    gl_Position = skyProject(dir);
+    vLocal = c;
+    vDir = dir;
+}

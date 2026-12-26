@@ -1,0 +1,31 @@
+// Iris - cloud_light.fragment: volume cahaya awan, satu lapisan tinggi per draw (berulang mendatar, kerangka awan)
+//   r = kedalaman optik ke cahaya utama (matahari / bulan), g = kedalaman optik tegak lurus ke atas (cahaya langit)
+precision highp float;
+#include "cloud.glsl"
+uniform vec4 uV;            // x 1 / ukuran mendatar, y lapisan, z jumlah lapisan
+layout(location = 0) out vec4 o;
+void main()
+{
+    float h0 = (uV.y + 0.5) / uV.z;
+    vec3 q = vec3(gl_FragCoord.xy * uV.x * CL_PERIOD, h0 * uC0.y);
+    // ---- ke cahaya: langkah membesar (dekat = rinci), sampai keluar puncak lapisan
+    vec3 L = normalize(vec3(uL0.xy, max(uL0.z, uL0.w)));
+    float len = min((1.0 - h0) * uC0.y / L.z, 9000.0 * CL_PERIOD / 24576.0);
+    float t = 0.0, tau = 0.0;
+    const int N = 9;
+    for(int i = 0; i < N; ++i)
+    {
+        float a = float(i + 1) / float(N), t1 = len * a * a, tm = 0.5 * (t + t1);
+        vec3 p = q + L * tm;
+        tau += cloudCoarse(p, p.z / uC0.y, clamp(log2((t1 - t) / (2.0 * CL_VOXEL)), 1.0, 4.0)) * (t1 - t);
+        t = t1;
+    }
+    // ---- ke atas
+    float up = 0.0, dz = (1.0 - h0) * uC0.y / 5.0;
+    for(int i = 0; i < 5; ++i)
+    {
+        vec3 p = q + vec3(0.0, 0.0, (float(i) + 0.5) * dz);
+        up += cloudCoarse(p, p.z / uC0.y, 2.0) * dz;
+    }
+    o = vec4(min(vec2(tau, up) * uC0.z, 500.0), 0.0, 1.0);
+}

@@ -1,0 +1,71 @@
+// Iris - probe_update.fragment: satu sisi cubemap probe pantulan (SSR.md)
+// Probe = kubus 64 px per sisi di titik C (posisi kamera saat probe dibuat). Tiap texel = arah d dari C: sinar dilacak
+// di peta SSR frame ini (seperti SSR, tapi dari C). Kena -> radiansi mutlak / 1000 + jarak (m); sinar tetap di layar
+// sampai ujung & yang di sana langit -> warna langit game (awan, senja) jarak 1e4; selain itu (di luar layar) isi lama
+// dipertahankan: probe mengingat sekitar yang pernah terlihat.
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uCap;      // peta SSR: rgb pre-exposed, a kedalaman pandang (m)
+layout(binding = 1) uniform highp samplerCube uPrev;   // probe sebelumnya
+uniform vec4 uFace;     // x sisi 0..5 (+X -X +Y -Y +Z -Z), y ukuran sisi
+uniform vec4 uC;        // xyz pusat probe, w 1 / (exposure x 1000)
+uniform vec4 uCam;      // xyz kamera frame ini
+uniform vec4 uSR;
+uniform vec4 uUp;
+uniform vec4 uAt;
+uniform vec4 uVW;       // xy view window, z near
+layout(location = 0) out vec4 o;
+
+vec3 faceDir(int f, vec2 st)
+{
+    if(f == 0) return vec3(1.0, -st.y, -st.x);
+    if(f == 1) return vec3(-1.0, -st.y, st.x);
+    if(f == 2) return vec3(st.x, 1.0, st.y);
+    if(f == 3) return vec3(st.x, -1.0, -st.y);
+    if(f == 4) return vec3(st.x, -st.y, 1.0);
+    return vec3(-st.x, -st.y, -1.0);
+}
+vec2 proj(vec3 q, out float qz)
+{
+    qz = dot(q, uAt.xyz);
+    return vec2(dot(q, uSR.xyz), dot(q, uUp.xyz)) / (qz * uVW.xy) * 0.5 + 0.5;
+}
+bool onScreen(vec2 uv) { return uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0; }
+
+void main()
+{
+    vec2 st = gl_FragCoord.xy / uFace.y * 2.0 - 1.0;
+    vec3 d = normalize(faceDir(int(uFace.x + 0.5), st));
+    vec3 C = uC.xyz;
+    const float kMax = 300.0;
+    float tPrev = 0.0;
+    bool inside = true;
+    float lastZ = 0.0; vec2 lastUV = vec2(0.0);
+    for(int i = 1; i <= 24; ++i)
+    {
+        float f = float(i) / 24.0, t = 0.1 + kMax * f * f;
+        float qz; vec2 uv = proj(C + d * t - uCam.xyz, qz);
+        if(qz < uVW.z || !onScreen(uv)) { inside = false; break; }
+        float dz = qz - textureLod(uCap, uv, 0.0).a;
+        lastZ = qz; lastUV = uv;
+        if(dz > 0.002 * qz + 0.02)
+        {
+            float a = tPrev, b = t;
+            for(int k = 0; k < 5; ++k)
+            {
+                float m = 0.5 * (a + b), mz; vec2 um = proj(C + d * m - uCam.xyz, mz);
+                if(mz - textureLod(uCap, um, 0.0).a > 0.002 * mz + 0.02) b = m; else a = m;
+            }
+            float hz; vec2 uh = proj(C + d * b - uCam.xyz, hz);
+            if(hz - textureLod(uCap, uh, 0.0).a < 0.5 + 0.05 * b + (b - a))
+            {
+                o = vec4(textureLod(uCap, uh, 0.0).rgb * uC.w, b);
+                return;
+            }
+        }
+        tPrev = t;
+    }
+    // sampai ujung masih di layar & yang di sana langit: arah langit
+    if(inside && textureLod(uCap, lastUV, 0.0).a > 5.0e4) { o = vec4(textureLod(uCap, lastUV, 0.0).rgb * uC.w, 1.0e4); return; }
+    o = textureLod(uPrev, d, 0.0);
+}

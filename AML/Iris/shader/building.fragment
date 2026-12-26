@@ -1,0 +1,314 @@
+#version 320 es
+// Iris - building.fragment: bangunan dunia dengan pencahayaan fisika (physics.glsl)
+//
+// Fisika (UBO WorldState aktif, di luar interior, PHYS_ENABLE 1):
+//   albedo   = tekstur (sRGB -> linear) x tekstur detail x warna material
+//   cahaya   = matahari + langit + pantulan tanah + bulan (WorldState) + lampu dari prelight malam
+//   oklusi   = prelight siang (perkiraan sampai ada shadow map)
+//   normal   = normal verteks kalau ada & searah, selain itu normal geometri per piksel
+//   udara    = peredaman + hamburan Rayleigh/aerosol, lalu exposure, tone mapping, sRGB
+// Alpha (alpha test, AlphaModulate, alpha prelight) tetap persis seperti game.
+// Jalur asli = semua baris pixel shader asli game (RQShader::BuildPixelSource) dalam GLSL ES 3.20.
+// Pengaturan: iris_config.glsl
+
+precision mediump float;
+#include "physics.glsl"
+#if IRIS_PHYSICS_AVAILABLE && IRIS_P_DIFFUSE
+#define IRIS_PHYS 1
+#else
+#define IRIS_PHYS 0
+#endif
+#if IRIS_PD_Diffuse
+uniform sampler2D Diffuse;
+#endif
+#if IRIS_PD_Out_Tex0
+in IRIS_UVP vec2 Out_Tex0;
+#endif
+#if IRIS_PD_EnvMap
+uniform sampler2D EnvMap;
+#endif
+#if IRIS_PD_EnvMapCoefficient
+uniform lowp float EnvMapCoefficient;
+#endif
+#if IRIS_PD_Out_Tex1
+in mediump vec2 Out_Tex1;
+#endif
+#if IRIS_PD_Out_Refl
+in mediump vec3 Out_Refl;
+#endif
+#if IRIS_PD_DetailTiling
+uniform float DetailTiling;
+#endif
+#if IRIS_PD_Out_FogAmt
+in mediump float Out_FogAmt;
+#endif
+#if IRIS_PD_FogColor
+uniform lowp vec3 FogColor;
+#endif
+#if IRIS_PD_Out_Color
+in lowp vec4 Out_Color;
+#endif
+#if IRIS_PD_Out_Spec
+in lowp vec3 Out_Spec;
+#endif
+#if IRIS_PD_AlphaModulate
+uniform lowp float AlphaModulate;
+#endif
+#if IRIS_PD_Out_WaterDetail
+in mediump vec2 Out_WaterDetail;
+#endif
+#if IRIS_PD_Out_WaterDetail2
+in mediump vec2 Out_WaterDetail2;
+#endif
+#if IRIS_PD_Out_WaterAlphaBlend
+in mediump float Out_WaterAlphaBlend;
+#endif
+layout(location = 0) out vec4 fragColor;
+
+#if IRIS_PHYS
+in highp vec4 irisRel;
+#if IRIS_SSR
+flat in highp vec3 irisCamW;
+#endif
+flat in highp vec4 irisMatDB;   // database material (physMaterialDB)
+in highp vec3 irisShadowC;
+in mediump vec4 irisNrm;
+in lowp vec4 irisDay;
+in lowp vec4 irisNight;
+in lowp vec3 irisMat;
+#if PHYS_WET
+in highp vec2 irisWXY;
+#endif
+
+// warna layar (sRGB) bangunan dengan pencahayaan fisika
+mediump vec3 irisBuilding(lowp vec4 tex, mediump vec3 geoN, mediump float wetFw)
+{
+    PhysLights L = physLights();
+#if !IRIS_P_ENVTEX1
+    irisDefer = physDeferWanted();                     // cahaya langsung & lampu titik di hdr_deferred
+#endif
+
+    // ---- material
+    mediump vec3 baseS = tex.rgb;
+#if IRIS_P_DETAILMUL
+    baseS = clamp(baseS * texture(EnvMap, Out_Tex0.xy * DetailTiling IRIS_BIAS(-0.5)).xyz * 2.0, 0.0, 1.0);
+#endif
+    PhysSurface s;
+    s.albedo    = clamp(vec3(physToLinear(baseS) * physToLinear(irisMat)) * PHYS_ALBEDO_SCALE, 0.0, 1.0);
+    s.roughness = PHYS_BUILDING_ROUGHNESS;
+    s.f0        = vec3(PHYS_BUILDING_F0);
+    mediump float ao = pow(clamp(physLuma(irisDay.rgb) / PHYS_PRELIGHT_REF, 0.0, 1.0), PHYS_PRELIGHT_AO_POW);
+    s.ao        = physCombineAO(ao, irisRel.xyz, s.albedo);   // + GTAO layar (hanya cahaya tidak langsung)
+    s.sunVis    = mix(1.0, ao, PHYS_PRELIGHT_SUN_OCCL);
+    s.foliage   = bool(IRIS_F_CAMNORMAL);
+    mediump float porosity = PHYS_BUILDING_POROSITY;
+    physMaterialDB(s, irisMatDB, porosity);             // materials.dat
+
+    // ---- normal
+    highp vec3 rel = irisRel.xyz;
+    irisShadeRel = rel;                                // lampu titik (physShadeParts)
+    irisPointLit = true;
+    highp vec3 V = normalize(-rel);                   // highp: pantulan genangan/kaca (lihat physShadeParts)
+    mediump vec3 N = geoN;
+    mediump float nl = length(irisNrm.xyz);
+    if(nl > 0.5)
+    {
+        mediump vec3 vn = irisNrm.xyz / nl;
+        if(dot(vn, V) < 0.0) vn = -vn;
+        if(dot(vn, geoN) > PHYS_NORMAL_TRUST) N = vn;
+    }
+
+    // ---- bayangan dinamis: di dalam area peta menggantikan perkiraan oklusi prelight untuk cahaya langsung
+    bool shIn;
+    mediump float sh = physShadow(irisShadowC, N, shIn);
+    if(shIn) s.sunVis = sh * mix(1.0, ao, PHYS_SHADOW_PRELIGHT_OCCL);
+
+    // ---- relief, celah & kekasaran dari gambar tekstur (bayangan tetap memakai normal geometri)
+#if PHYS_TEX_PBR && IRIS_P_DIFFUSE && !IRIS_P_COLORONLY
+    mediump vec3 relief = physTexRelief(Diffuse, Out_Tex0, physMaterialType(irisMatDB), s);
+#endif
+
+    // ---- hujan: basah & genangan (setelah bayangan: genangan mengubah normal untuk pantulan)
+    mediump vec2 wet = vec2(0.0);
+#if PHYS_WET
+    physDetailNormal(N, irisWXY, wetFw, physMaterialType(irisMatDB));   // relief mikro aspal/beton/batu
+    // keterbukaan ke hujan: prelight siang permukaan ini x zona tanpa hujan / terowongan peta game (#6)
+    mediump float rainOpen = smoothstep(PHYS_WET_AO_LO, PHYS_WET_AO_HI, ao) * physRainOpen(vec3(irisWXY, rel.z + irisRel.w));
+    if(!s.foliage) wet = physWetSurface(s, N, irisWXY, rainOpen, porosity, length(rel), wetFw);
+    if(!s.foliage) physWallStreaks(s, N, vec3(irisWXY, rel.z + irisRel.w), rainOpen, wetFw,
+                                   physMaterialType(irisMatDB) == PHYS_MT_GLASS);   // aliran air di dinding & kaca
+#endif
+#if PHYS_TEX_PBR && IRIS_P_DIFFUSE && !IRIS_P_COLORONLY
+    physTexReliefApply(N, relief, wet);
+#endif
+
+    // ---- lampu kota yang dipanggang di prelight malam (lux -> pre-exposed), nyala ikut Iris
+    mediump vec3 lamp = vec3(0.0);
+#if IRIS_VD_Color2 && PHYS_BAKED_LAMPS
+    highp vec3 lampS = max(vec3(irisNight.rgb) - vec3(irisDay.rgb) * PHYS_NIGHT_AMBIENT, 0.0);
+    lamp = vec3(physToLinear(lampS) * (PHYS_LAMP_LUX * L.pre * L.lamps));
+#endif
+
+    // ---- kaca jendela: jenis kaca di materials.dat -> tanpa difus, pantulan Fresnel + interior palsu
+#if PHYS_GLASS_INTERIOR && PHYS_WET
+    bool glass = physMaterialType(irisMatDB) == PHYS_MT_GLASS;
+    mediump vec3 glassT = vec3(0.0);
+    if(glass)
+    {
+        mediump float mx = max(s.albedo.r, max(s.albedo.g, s.albedo.b));
+        glassT = 0.8 * s.albedo / max(mx, 0.02);       // rona kaca dari tekstur, transmisi kaca bening ~80%
+        s.albedo = vec3(0.0);
+        lamp = vec3(0.0);                               // lampu prelight malam diganti ruangan yang menyala
+    }
+#endif
+    s.roughness = physSpecularAA(s.roughness);      // kilau tidak berkedip di kejauhan
+#if IRIS_SSR
+    physSSRPrepare(irisCamW, rel, N, V, s.roughness);   // pantulan layar
+#endif
+    mediump vec3 Lo = physShade(s, L, N, V, lamp);
+#if PHYS_GLASS_INTERIOR && PHYS_WET
+    if(glass)
+    {
+        mediump float F = physLuma(physF_SchlickRough(s.f0, clamp(dot(N, V), 1e-4, 1.0), s.roughness));
+        highp vec3 wpos = vec3(irisWXY, rel.z + irisRel.w);
+        Lo += (1.0 - F) * glassT * physGlassInterior(wpos, normalize(rel), L);
+    }
+#endif
+#if PHYS_WET && PHYS_PUDDLE && PHYS_SPECULAR
+    if(wet.y > 0.85)                     // tepi genangan: normal campuran (turunan layar per 2x2) terlalu kasar untuk kilau
+        Lo += smoothstep(0.85, 1.0, wet.y) * s.sunVis * physCloudShadow(rel) * (irisDefer ? physShadowAlways(irisShadowC, N) : 1.0) * (physDiscGlint(N, V, L.sunDir, L.sun, s.roughness, s.f0) + physDiscGlint(N, V, L.moonDir, L.moon, s.roughness, s.f0));
+#endif
+#if IRIS_P_ENVTEX1
+    // peta pantulan bawaan bangunan (kaca): pola peta x radiansi langit
+    mediump vec3 envL = vec3(physToLinear(texture(EnvMap, Out_Tex1).xyz)) * (physLuma(L.sky) * PHYS_INV_PI * PHYS_ENVFX_GAIN);
+    Lo = mix(Lo, envL, EnvMapCoefficient);
+    irisAmbL *= 1.0 - EnvMapCoefficient;
+#endif
+    Lo = physAtmosphere(Lo, rel, irisRel.w, L);
+    mediump vec3 c = physOutput(Lo);
+#if PHYS_EDGE_FADE && IRIS_PD_FogColor
+    c = irisEdgeFade(c, FogColor, rel, smoothstep(PHYS_EDGE_START, 0.9, irisNrm.w));
+#endif
+
+#if PHYS_DEBUG_VIEW == 1
+    c = N * 0.5 + 0.5;
+#elif PHYS_DEBUG_VIEW == 2
+    c = vec3(ao);
+#elif PHYS_DEBUG_VIEW == 3
+    c = physToSrgb(s.albedo);
+#elif PHYS_DEBUG_VIEW == 4
+    c = physToSrgb(vec3(lamp / max(L.pre * PHYS_LAMP_LUX, 1e-20)));
+#elif PHYS_DEBUG_VIEW == 5
+    highp vec3 E = vec3(L.sun * max(dot(N, L.sunDir), 0.0) * s.sunVis + physAmbient(L, N) * s.ao + lamp);
+    c = physFalseColorLux(dot(E, vec3(0.2126, 0.7152, 0.0722)) / max(L.pre, 1e-20));
+#elif PHYS_DEBUG_VIEW == 6
+    c = physTransmittance(rel, irisRel.w);
+#elif PHYS_DEBUG_VIEW == 8
+    c = shIn ? vec3(sh) : vec3(0.2, 0.3, 1.0);
+#elif PHYS_DEBUG_VIEW == 9
+    c = vec3(wet.x * (1.0 - wet.y), wet.x * (1.0 - wet.y), 0.0) + vec3(0.0, 0.3, 1.0) * wet.y;
+#endif
+    return c;
+}
+#endif
+void main()
+{
+#if IRIS_PHYS
+mediump vec3 irisGeoN = physGeometricNormal(irisRel.xyz);     // turunan layar: sebelum discard
+physSpecularAAPrep(irisNrm.xyz);                             // variasi normal per piksel (sebelum discard)
+#if PHYS_TEX_PBR && IRIS_P_DIFFUSE && !IRIS_P_COLORONLY
+physTexReliefPrep(irisRel.xyz, Out_Tex0, vec2(textureSize(Diffuse, 0)));
+#endif
+#if PHYS_WET
+mediump float irisWetFw = length(fwidth(irisWXY));
+#else
+mediump float irisWetFw = 0.0;
+#endif
+#endif
+lowp vec4 fcolor;
+#if IRIS_P_DIFFUSE == 1
+lowp vec4 diffuseColor = texture(Diffuse, Out_Tex0, -1.5);
+#elif IRIS_P_DIFFUSE == 2
+lowp vec4 diffuseColor = texture(Diffuse, Out_Tex0);
+#elif IRIS_P_DIFFUSE == 3
+lowp vec4 diffuseColor = texture(Diffuse, Out_Tex0, -0.5);
+#endif
+#if IRIS_P_FCOLOR_DIFFUSE
+fcolor = diffuseColor;
+#endif
+#if IRIS_P_WATERDETAIL
+float waterDetail = texture(EnvMap, Out_WaterDetail IRIS_BIAS(-1.0)).x + texture(EnvMap, Out_WaterDetail2 IRIS_BIAS(-1.0)).x;
+#endif
+#if IRIS_P_WATERMUL
+fcolor *= vec4(Out_Color.xyz * waterDetail * 1.1, Out_Color.w);
+#endif
+#if IRIS_P_DETAILMUL
+fcolor *= vec4(Out_Color.xyz * texture(EnvMap, Out_Tex0.xy * DetailTiling IRIS_BIAS(-0.5)).xyz * 2.0, Out_Color.w);
+#endif
+#if IRIS_P_MULCOLOR
+fcolor *= Out_Color;
+#endif
+#if IRIS_P_WATERALPHA
+fcolor.a += Out_WaterAlphaBlend;
+#endif
+#if IRIS_P_ENVTEX1
+fcolor.xyz = mix(fcolor.xyz, texture(EnvMap, Out_Tex1).xyz, EnvMapCoefficient);
+#endif
+#if IRIS_P_COLORONLY
+fcolor = Out_Color;
+#endif
+#if IRIS_P_ZERO
+fcolor = vec4(0.0);
+#endif
+#if IRIS_P_SPHERE
+vec2 ReflPos = normalize(Out_Refl.xy) * (Out_Refl.z * 0.5 + 0.5);
+#endif
+#if IRIS_P_SPHERE_REMAP
+ReflPos = (ReflPos * vec2(0.5,0.5)) + vec2(0.5,0.5);
+#endif
+#if IRIS_P_REFLTEX
+lowp vec4 ReflTexture =  texture(EnvMap, ReflPos);
+#endif
+#if IRIS_P_REFLMIX
+fcolor.xyz = mix(fcolor.xyz,ReflTexture.xyz, EnvMapCoefficient);
+#endif
+#if IRIS_P_REFLALPHA
+fcolor.w += ReflTexture.b * 0.125;
+#endif
+#if IRIS_P_SPEC
+fcolor.xyz += Out_Spec;
+#endif
+#if IRIS_P_FOG
+fcolor.xyz = mix(fcolor.xyz, FogColor, Out_FogAmt);
+#endif
+#if IRIS_P_BRIGHTEN
+fcolor.xyz += fcolor.xyz * 0.5;
+#endif
+fragColor = fcolor;
+#if IRIS_P_ALPHA_FROM_COLOR && IRIS_P_ALPHA_FROM_COLOR_FIRST
+fragColor.a = Out_Color.a;
+#endif
+#if IRIS_P_ALPHATEST == 1
+if (diffuseColor.a < IRIS_ALPHA_REF) { discard; }
+#elif IRIS_P_ALPHATEST == 2
+if (fragColor.a < IRIS_ALPHA_REF) { discard; }
+#endif
+#if IRIS_SHADOWS
+if(physShadowCasting())                      // pass bayangan: hanya alpha test, kaca tipis tidak menghalangi cahaya
+{
+    if(fragColor.a < 0.4) { discard; }
+    fragColor = vec4(0.0);
+    return;
+}
+#endif
+#if IRIS_P_ALPHA_FROM_COLOR && !IRIS_P_ALPHA_FROM_COLOR_FIRST
+fragColor.a = Out_Color.a;
+#endif
+#if IRIS_P_ALPHAMOD
+fragColor.a *= AlphaModulate;
+#endif
+#if IRIS_PHYS
+if(physActive()) fragColor.rgb = irisBuilding(diffuseColor, irisGeoN, irisWetFw);
+#endif
+fragColor = irisFinalOut(fragColor);
+}

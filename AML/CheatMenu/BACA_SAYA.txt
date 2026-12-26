@@ -1,0 +1,134 @@
+CheatMenu 1.4.1 - mod AML terpisah (tidak terkait GFXMod)
+GTA SA Android 2.10 64-bit
+
+PASANG
+1. Salin mods/libCheatMenu.so ke folder mods AML. Selesai, tidak perlu ikon atau SAUtils.
+2. Kalau mau build sendiri di Termux:  bash build.sh   (sekali di awal: pkg install -y clang binutils)
+
+BARU DI 1.4.1
+- PERBAIKAN: tombol melayang hilang kalau SAUtils ada (termasuk SAUtils di dalam ModernUI). 1.4 memilih widget
+  SAUtils, padahal ikonnya tidak ketemu dan ukuran bawaannya hanya titik kecil. Sekarang tombol buatan sendiri
+  selalu dipakai, kecuali WidgetButton=1.
+- PERBAIKAN: ini dan log ditulis ke folder paket game yang sedang jalan (mis. com.launcher.gtasa), bukan selalu
+  com.rockstargames.gtasa. Di launcher sendiri, posisi tombol dan slot teleport 1.4 tidak pernah tersimpan.
+
+PAKAI
+- Ketuk tombol melayang -> jendela CheatMenu terbuka.
+- Kiri: 13 kategori. Kanan: isi kategori, dikelompokkan per bagian. Geser ke atas/bawah untuk gulir.
+- Saklar = nyala/mati (ketuk di mana saja di barisnya). Tombol di kanan baris = sekali jalan.
+- Pilihan < nilai >: ketuk < atau > untuk ganti satu (TAHAN untuk bergulir cepat), atau ketuk nilainya untuk
+  membuka daftar lengkap. Memilih di daftar langsung dipakai (mis. pilih mobil = langsung dibuat).
+- Sentuhan di luar jendela tetap sampai ke game, jadi bisa main sambil menu terbuka.
+
+JENDELA (baru 1.4)
+- Geser judul "CheatMenu" = pindahkan jendela.
+- Tarik sudut kanan bawah (garis miring) = perbesar/perkecil jendela. Jendela sempit (< 600) -> kategori
+  pindah jadi baris mendatar di atas, bisa digeser ke samping.
+- Tombol judul: ^ = ciutkan (tinggal judul, ketuk judul untuk membentangkan), kotak = layar penuh / kembali
+  jadi jendela, X = tutup. Ketuk dua kali judul = layar penuh. Seret judul saat layar penuh = jadi jendela lagi.
+- Kategori Menu: ukuran huruf & tombol, ketebalan panel, kembalikan posisi & ukuran.
+- Posisi, ukuran, layar penuh, ciut, dan kategori terakhir tersimpan di CheatMenu.ini.
+
+BARU DI 1.4
+- Tampilan baru: satu jendela dengan daftar kategori di kiri, baris dikelompokkan per bagian dalam kartu,
+  tombol lebih tenang, daftar pilihan lengkap (ketuk nilai), bisa digeser/diubah ukuran/diciutkan/layar penuh.
+- Kategori dipilah ulang supaya isinya sesuai nama:
+  Pemain (kesehatan, kemampuan, polisi, uang & statistik), Penampilan (skin, pakaian, bentuk tubuh),
+  Senjata (ambil, amunisi, kemampuan senjata, buang), Kendaraan (spawn, naik, kendaraan yang dinaiki, semua
+  kendaraan), Modifikasi (komponen TransFender, paintjob, warna), Misi (misi, cutscene, simpan),
+  Animasi (gaya jalan, bertarung, animasi), Dunia (waktu, cuaca, kota), Efek layar (HUD, radar, efek kamera),
+  Teleport, Cheat game, Shader, Menu.
+- Kategori Shader: atur SA Core Patch langsung dari menu (butuh SA Core Patch 1.24 atau lebih baru).
+  Pilih bagian (Umum, Matahari & langit, Exposure, Bayangan, Lampu, Lampu kendaraan & sorot, AO, HDR & bloom),
+  geser penggeser atau tekan - / +. Nilai berubah langsung di game. Tanda * = berlaku setelah game dibuka ulang.
+  "Simpan ke SACorePatch.ini" supaya tetap setelah game ditutup; "Nilai bawaan" mengembalikan bagian yang dipilih.
+
+BARU DI 1.3
+Dari skrip CLEO yang dulu dikirim:
+- Misi (mission selector): 117 misi cerita, langsung dimulai (LOAD_AND_LAUNCH_MISSION seperti skrip CLEO).
+  Juga: gagalkan misi, bekukan timer misi, buka menu simpan, putar 144 cutscene, hentikan cutscene.
+- Penumpang (passenger): berdiri di depan kendaraan -> "Naik jadi penumpang". Kalau kendaraan
+  kosong, sopir dibuat otomatis. Sopir mengantar ke tanda di peta (kalau ada) atau jalan-jalan.
+  Juga "Pindah kursi" saat di dalam kendaraan.
+- Pakaian (apparel): baju, celana, sepatu, kalung, jam, kacamata, topi, kostum, rambut, tato.
+  Daftar dan nama diambil dari data toko game (shopping.dat + teks GXT), gratis. Lepas per bagian
+  atau semua. Hanya untuk skin CJ.
+- Tuning (TransFender): semua mod yang cocok untuk mobil yang sedang dinaiki, per bagian (spoiler,
+  bumper, velg, knalpot, atap, nitro, hidrolik, stereo, dll), paintjob 1-3, warna 1 & 2, lepas mod.
+  Nitro, hidrolik, stereo dan velg bisa untuk semua mobil.
+Dari ARM CheatMenu:
+- Pemain: isi darah/armor, darah terisi sendiri, kunci tingkat dicari, tak terlihat, lari tanpa
+  lelah, mabuk, matikan kendali, bentuk tubuh (kurus/gemuk/berotot), atur statistik (stamina, otot,
+  lemak, darah maks, daya tarik, respek, paru-paru, skill senjata/menyetir/terbang/judi), bunuh diri.
+- Senjata: isi peluru, tanpa isi ulang, kerusakan x10, jangkauan jauh, tepat sasaran, jalan sambil
+  bidik & tembak, dua tangan, buang senjata di tangan, hapus semua senjata.
+- Kendaraan: spawn di depanmu (atau langsung jadi pengemudi), pesawat/heli muncul di udara, masuk
+  kendaraan terdekat, tegakkan, tanpa kerusakan, tidak jatuh dari motor, mesin, lampu, kunci pintu,
+  buka/tutup/copot pintu, tak terlihat, laju + kunci laju, kondisi, kotoran, hapus mobil sekitar.
+- Dunia: menit, ikuti jam HP, pejalan kaki (terpisah dari lalu lintas mobil), bunuh semua warga,
+  hapus warga sekitar.
+- Visual: HUD, radar, penglihatan malam, inframerah, efek CCTV, udara panas, filter gelap, kredit.
+- Gaya: 22 gaya jalan, 6 gaya bertarung, 1700+ animasi (128 file IFP), animasi berulang, hentikan.
+Tidak dimasukkan dari ARM: kamera bebas, editor timecyc, partikel, efek tubuh warga (kepala besar
+dll), daftar task, skin tambahan dari file, teleport ke koordinat (butuh keyboard), musik/tema/bahasa.
+
+CATATAN 1.3
+- Fitur 1.3 menjalankan perintah skrip game (opcode) langsung dari mod, sama seperti skrip CLEO,
+  jadi tidak perlu CLEO.
+- Mulai misi: tidak sedang misi dan tidak di kendaraan. Memulai misi di luar urutan cerita bisa
+  merusak alur cerita/save (sama seperti skrip CLEO mission selector).
+- "Lalu lintas" sekarang hanya mobil; jumlah pejalan kaki diatur di "Pejalan kaki".
+- Data misi/cutscene/animasi dari ARM CheatMenu (ARM, Grinch_ Cheat Menu), lihat tools/genarmdata.py.
+
+BARU DI 1.2
+- PERBAIKAN: saklar 1.0/1.1 memakai nomor cheat versi PC, padahal urutan cheat di HP berbeda
+  (HP punya paket senjata 4 dan 5 cheat debug di depan). Akibatnya saklar seperti Kebal, Amunisi,
+  Nitro, Mobil terbang menyalakan cheat yang salah. Sekarang memakai nomor versi HP (dicek dari libGTASA 2.10).
+- Tab Cheat: ke-100 cheat bawaan game, dikelompokkan (Pemain, Senjata, Kendaraan, Spawn,
+  Cuaca & waktu, Warga & kota, Debug) + "Yang aktif" untuk melihat/mematikan cheat yang sedang menyala.
+  Cheat dijalankan persis seperti saat kodenya diketik.
+- Pemain: tambah uang, ganti skin (ID 0-299, termasuk karakter cerita seperti Big Smoke, Sweet,
+  Ryder, Woozie, Catalina, Claude), napas tak terbatas, kurus.
+- Senjata: ambil senjata apa saja (1-46) per jenis; satchel sekalian detonatornya.
+- Kendaraan: spawn semua kendaraan (206 model, per jenis: mobil, motor & sepeda, perahu, pesawat,
+  helikopter, RC & trailer; kereta tidak bisa), cat warna 1 & 2 (128 warna, ada contoh warnanya),
+  mobil jalan di atas air.
+- Dunia: cuaca lengkap 23 jenis (LS/SF/LV/desa/gurun, badai pasir, bawah air, interior).
+
+CATATAN FITUR BARU
+- Ganti skin: turun dari kendaraan dulu. Karakter cerita dimuat ke slot karakter khusus 9/10 game
+  (seperti skrip CLEO Skin Selector); hindari ganti skin karakter cerita saat misi sedang berjalan.
+  Pilih "0 CJ" untuk kembali ke CJ dengan pakaiannya.
+- Cat kendaraan: harus sedang di dalam kendaraan.
+
+PENGATURAN (configs/CheatMenu.ini, dibuat otomatis)
+[Menu]
+WidgetButton=0   0 = tombol melayang buatan CheatMenu (bisa digeser, posisi tersimpan), 1 = widget SAUtils
+Scale=1.0        ukuran menu
+Opacity=0.92     keburaman panel
+[SAUtilsWidget]
+X, Y, Size       posisi & ukuran widget SAUtils (hanya WidgetButton=1; butuh configs/cheatmenu_icon.png)
+
+TELEPORT
+- "Ke tanda di peta": pasang tanda di peta jeda (ketuk peta), tutup peta, lalu tekan Pergi.
+  Tanah dicari otomatis (bisa mendarat di atap kalau tanda tepat di gedung).
+- "Lokasi": Grove St, Pershing, Downtown LS, Vinewood, Chinatown SF, Downtown SF, The Strip LV,
+  Caligula's, Four Dragons, Old Strip LV. Posisinya pusat zona peta game (info.zon), jadi bisa
+  mendarat di atap/halaman.
+- "Simpan ke" slot 1-5: simpan posisi sekarang. "Pergi ke": kembali ke posisi itu persis.
+  Slot tersimpan di CheatMenu.ini bagian [Teleport], tetap ada setelah game ditutup.
+- Kalau sedang di kendaraan, kendaraannya ikut diteleport.
+- Tidak bisa dari dalam interior (keluar dulu).
+- Area sekitar tujuan dimuat dulu (CStreaming::LoadScene), jadi layar bisa diam sebentar.
+- Kota yang belum terbuka di cerita tetap memberi bintang polisi: nyalakan "Tidak pernah dicari polisi".
+
+LOG
+Android/data/<nama paket game>/files/cheatmenu_log.txt
+Berisi simbol game mana yang ketemu dan berapa dari 100 cheat yang tersedia. Item yang simbolnya
+tidak ada tampil redup dan bertuliskan "Tidak tersedia" saat diketuk.
+
+CATATAN
+- Cheat memakai fungsi cheat bawaan game, jadi efeknya sama dengan kode cheat asli.
+- "Perbaiki" memakai fungsi perbaikan bawaan cheat (darah penuh + kendaraan diperbaiki, tanpa uang).
+- Semua aksi menu dijalankan di awal frame game (CGame::Process), bukan saat menggambar.
+- Font: Roboto (SIL OFL 1.1, lihat tools/OFL.txt).

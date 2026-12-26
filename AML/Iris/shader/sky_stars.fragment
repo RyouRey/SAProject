@@ -1,0 +1,17 @@
+// Iris - sky_stars.fragment: titik bintang Gaussian (energi total = iluminansi bintang)
+precision mediump float;
+#include "sky.glsl"
+in mediump vec3 vRad;
+in mediump vec2 vSize;
+flat in highp vec3 vDir;
+layout(location = 0) out vec4 fragColor;
+void main()
+{
+    vec2 d = (gl_PointCoord - 0.5) * vSize.y;
+    float s2 = vSize.x * vSize.x;
+    float g = exp(-dot(d, d) / (2.0 * s2)) / (6.2831853 * s2);       // jumlah semua piksel = 1
+    fragColor = vec4(skyDisplayAdd(vec3(skyBackground(vDir)), vRad * (g * float(skyCloud(vDir)))), 0.0);
+#if IRIS_DEFERRED
+    irisDefOut1 = vec4(0.0); irisDefOut2 = vec4(0.0); irisDefOut3 = vec4(0.0); irisDefOut4 = vec4(0.0);   // G-buffer tetap (blending tambah)
+#endif
+}

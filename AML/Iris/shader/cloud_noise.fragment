@@ -1,0 +1,63 @@
+// Iris - cloud_noise.fragment: noise 3D awan, satu irisan per draw (dibuat sekali di GPU, berulang di ketiga sumbu)
+//   uN.w 0 = bentuk : Perlin 4 oktaf yang dibelah Worley (gumpalan kembang kol), dikikis Worley 3 oktaf
+//   uN.w 1 = rincian: Worley 3 oktaf
+precision highp float;
+precision highp int;       // hash 32 bit (bawaan int di fragment = mediump 16 bit)
+uniform vec4 uN;            // x 1 / ukuran, y irisan, z cadangan, w jenis
+layout(location = 0) out vec4 o;
+uvec3 pcg(uvec3 v)
+{
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return v;
+}
+vec3 h3(ivec3 c, int per, uint seed) { return vec3(pcg(uvec3((c % per + per) % per) + uvec3(seed, seed * 7u, seed * 13u)) >> 8u) * (1.0 / 16777216.0); }
+float perlin(vec3 p, int per, uint seed)
+{
+    ivec3 i = ivec3(floor(p)); vec3 f = p - vec3(i);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float r[8];
+    for(int k = 0; k < 8; ++k)
+    {
+        ivec3 c = ivec3(k & 1, (k >> 1) & 1, k >> 2);
+        vec3 g = h3(i + c, per, seed) * 2.0 - 1.0;
+        r[k] = dot(g, f - vec3(c));
+    }
+    return mix(mix(mix(r[0], r[1], u.x), mix(r[2], r[3], u.x), u.y), mix(mix(r[4], r[5], u.x), mix(r[6], r[7], u.x), u.y), u.z);
+}
+float worley(vec3 p, int per, uint seed)         // 1 di titik sel .. 0
+{
+    ivec3 i = ivec3(floor(p)); vec3 f = p - vec3(i);
+    float d = 4.0;
+    for(int z = -1; z <= 1; ++z) for(int y = -1; y <= 1; ++y) for(int x = -1; x <= 1; ++x)
+    {
+        ivec3 c = ivec3(x, y, z);
+        vec3 q = vec3(c) + h3(i + c, per, seed) - f;
+        d = min(d, dot(q, q));
+    }
+    return 1.0 - min(sqrt(d), 1.0);
+}
+void main()
+{
+    vec3 p = vec3(gl_FragCoord.xy, uN.y + 0.5) * uN.x;
+    float r;
+    if(uN.w < 0.5)
+    {
+        float pe = 0.0, a = 1.0, s = 0.0; int f = 5;
+        for(int k = 0; k < 4; ++k) { pe += a * perlin(p * float(f), f, uint(k) + 1u); s += a; a *= 0.5; f *= 2; }
+        pe = clamp(0.5 + 0.95 * pe / s, 0.0, 1.0);
+        float w0 = worley(p * 7.0, 7, 21u) * 0.625 + worley(p * 14.0, 14, 22u) * 0.25 + worley(p * 28.0, 28, 23u) * 0.125;
+        float pw = w0 + pe * (1.0 - w0);                                 // Perlin-Worley
+        float w1 = worley(p * 13.0, 13, 31u) * 0.6 + worley(p * 26.0, 26, 32u) * 0.4;
+        r = clamp((pw - (1.0 - w1) * 0.45) / (1.0 - (1.0 - w1) * 0.45), 0.0, 1.0);
+        r = clamp((r - 0.389) / 0.512, 0.0, 1.0);                         // sebaran 0..1, rata-rata ~0.5
+    }
+    else
+    {
+        r = worley(p * 5.0, 5, 41u) * 0.6 + worley(p * 11.0, 11, 42u) * 0.27 + worley(p * 21.0, 21, 43u) * 0.13;
+        r = clamp((r - 0.15) / 0.7, 0.0, 1.0);
+    }
+    o = vec4(r, 0.0, 0.0, 1.0);
+}

@@ -1,0 +1,27 @@
+// Iris - sky_dome.fragment: kubah langit fisika menurut arah pandang, menimpa gradasi langit game sebelum benda langit,
+// awan & dunia. Radiansi = peta langit math/atmo x luminans cahaya langit WorldState (physBackdrop), jadi sama persis
+// dengan latar yang dituju kabut & tepi jarak pandang.
+precision highp float;
+#include "physics.glsl"
+uniform vec3 uCamR, uCamU, uCamF;       // sumbu kamera dunia frame ini
+uniform vec2 uCamVW;                    // view window (tan setengah sudut)
+uniform vec4 uView;                     // xy asal viewport, zw 1 / ukuran
+uniform float uWeight;                  // bobot langit Iris (1 - nilai asli game)
+layout(location = 0) out vec4 fragColor;
+void main()
+{
+    vec2 q = ((gl_FragCoord.xy - uView.xy) * uView.zw * 2.0 - 1.0) * uCamVW;
+    vec3 v = normalize(uCamF + uCamR * q.x + uCamU * q.y);
+    PhysLights L = physLights();
+    vec4 b = physBackdrop(L, v);
+    vec3 c = physEncode(b.rgb);
+#if IRIS_FRAME
+    if(!physHDR()) c = vec3(physDither(vec3(c)));
+#endif
+    fragColor = vec4(c, uWeight);
+#if IRIS_DEFERRED
+    // G-buffer langit: tanpa permukaan; alpha target 1 = transmisi awan volumetrik (awal hitungan lapisan di
+    // depan langit, dipakai sunclip & optik matahari di resolve)
+    irisDefOut1 = vec4(0.0, 0.0, 0.0, b.a); irisDefOut2 = vec4(0.0); irisDefOut3 = vec4(0.0); irisDefOut4 = vec4(0.0);
+#endif
+}

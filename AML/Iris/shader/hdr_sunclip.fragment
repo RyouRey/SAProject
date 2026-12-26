@@ -1,0 +1,64 @@
+// Iris - hdr_sunclip.fragment: piringan matahari hanya di langit yang terlihat (HDR.md)
+//   Masalah: piringan HDR (~3e4 kali langit) digambar sebelum dunia. Tembok, daun & pagar yang digambar dengan
+//   campuran alpha < 1 (tekstur game sering alpha 254/255) meneruskan 3e4 x (1 - alpha) -> titik terang tembus.
+//   pass langit menggambar piringan dibatasi D = uClip.w (pre-exposed, kebocoran <= D (1 - alpha)).
+//   D = 0.001 -> piringan praktis hanya dari pass ini; tembok alpha 0.9-0.97 (tanda T < 5%) tidak bocor lagi.
+//   Pass ini (scissor kotak piringan, setelah salinan RT, sebelum bloom & resolve):
+//     piksel langit (kedalaman = jauh): tambah sisa piringan L (1 - s), s = min(1, D / L_puncak), dikali
+//       t = bagian piringan yang tembus, dari transmisi lapisan G-buffer (target 1 alpha): pass langit menulis 1,
+//       tiap lapisan yang digambar sesudahnya mengalikannya dengan faktor tujuan blending game (awan & asap tipis
+//       meredupkan, sprite aditif tidak, benda tanpa blending -> 0). Bukan alpha RT: di HP alpha RT di matahari
+//       selalu 1 saat pass ini (game menulis alpha), jadi piringan tidak pernah tampak. Tanpa G-buffer: tembus penuh
+//     piksel benda: benda di depan matahari hanya terlihat dari sisi belakangnya (langit + tembusan daun ~10%,
+//       Lambert) -> radiansi dibatasi (E_langit + E/10) / pi = uClip.z
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uSrc;     // RT game (sRGB diperluas, nilai sebelum kurva)
+layout(binding = 4) uniform highp sampler2D uDepth;   // kedalaman game frame ini (ukuran viewport)
+uniform vec4 uClip;     // xy asal viewport game (piksel), z batas radiansi benda (sebelum EV), w batas piringan D (pre-exposed)
+uniform vec4 uSunT;     // xy matahari di bidang singgung kamera
+uniform vec4 uSunE;     // rgb iradiansi matahari WorldState (sebelum EV)
+uniform vec4 uVW;       // xy view window (tan setengah sudut), zw 1 / ukuran viewport
+uniform vec4 uMode;     // x 1 = uLayer berlaku
+layout(binding = 5) uniform highp sampler2D uLayer;   // G-buffer target 1 (a = transmisi lapisan), koordinat RT
+layout(location = 0) out vec4 o;
+const highp float SUN_R = 0.0046531;
+// bagian piringan yang tembus dari transmisi lapisan T. Di bawah 20% dianggap padat (5% tidak cukup): tembok & daun
+// game sering beralpha tekstur 0.8-0.99 padahal maksudnya padat, dan 6% dari ~3e4 tetap titik menyilaukan. Di atasnya
+// naik linear (awan tipis alpha 0.5 -> T 0.5 -> 0.375)
+float sunTransmit(float T)
+{
+    return clamp((clamp(T, 0.0, 1.0) - 0.2) / 0.8, 0.0, 1.0);
+}
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 src = texelFetch(uSrc, p + ivec2(uClip.xy), 0);
+    vec3 x = vec3(physLinearExt(src.rgb));
+    float k = exp2(float(PHYS_EV_COMP));
+    // fwidth harus dihitung di semua piksel (sebelum discard)
+    vec2 pt = ((vec2(p) + 0.5) * uVW.zw * 2.0 - 1.0) * uVW.xy;
+    vec3 a = normalize(vec3(pt, 1.0)), b = normalize(vec3(uSunT.xy, 1.0));
+    float xr = acos(clamp(dot(a, b), -1.0, 1.0)) / SUN_R;
+    float fw = max(fwidth(xr), 1e-4);
+    if(texelFetch(uDepth, p, 0).r < 0.99999)
+    {
+        float cap = uClip.z * k;
+        float peak = max(x.r, max(x.g, x.b));
+        if(!(peak > cap)) discard;
+        o = vec4(physSrgbExt(x * (cap / peak)), src.a);
+        return;
+    }
+    if(!(uClip.w > 0.0)) discard;
+    float cover = clamp((1.0 - xr) / fw + 0.5, 0.0, 1.0);
+    if(cover <= 0.0) discard;
+    float mu = sqrt(max(1.0 - xr * xr, 0.0));
+    float norm = 1.0 / (PHYS_PI * SUN_R * SUN_R * 0.8);
+    vec3 Ld = uSunE.rgb * (k * norm * cover * (1.0 - 0.6 * (1.0 - mu)));
+    float pk = max(uSunE.r, max(uSunE.g, uSunE.b)) * k * norm;
+    float s = min(1.0, uClip.w / max(pk, 1e-6));
+    if(s >= 1.0) discard;
+    float t = uMode.x > 0.5 ? sunTransmit(texelFetch(uLayer, p + ivec2(uClip.xy), 0).a) : 1.0;
+    if(t <= 0.0) discard;
+    o = vec4(physSrgbExt(x + Ld * ((1.0 - s) * t)), src.a);
+}

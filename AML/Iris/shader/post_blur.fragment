@@ -1,0 +1,35 @@
+#version 320 es
+// Iris - post effect (kode asli: blurPShader)
+// Perubahan wajib versi 320: varying -> in, texture2D -> texture, gl_FragColor -> fragColor.
+precision highp float;
+uniform sampler2D Diffuse;
+in mediump vec2 Out_Tex0;
+in mediump float Out_Z;
+uniform mediump vec4 RedGrade;
+uniform mediump vec4 GreenGrade;
+uniform mediump vec4 BlueGrade;
+layout(location = 0) out vec4 fragColor;
+void main(){
+	vec4 color;
+	if(Out_Z < 0.0)
+	{
+		// blur saat ngebut dari LimitAdjustment (SB1): nilai negatif = tarikan ke pinggir, bagian tengah tetap tajam
+		const float kW[9] = float[9](0.16, 0.14, 0.13, 0.12, 0.11, 0.10, 0.09, 0.08, 0.07);
+		vec2 dir = vec2(0.5) - Out_Tex0;
+		vec2 dist = dir * (smoothstep(0.02, 0.26, dot(dir, dir)) * -Out_Z);
+		color = vec4(0.0);
+		for(int i = 0; i < 9; ++i) color += texture(Diffuse, Out_Tex0 + dist * (float(i) * 0.125)) * kW[i];
+	}
+	else
+	{
+		vec2 dist = vec2(0.001, 0.001) * Out_Z;
+		color = texture(Diffuse, Out_Tex0) * 0.25;
+		color += texture(Diffuse, Out_Tex0 + dist) * 0.175;
+		color += texture(Diffuse, Out_Tex0 - dist) * 0.175;
+		color += texture(Diffuse, Out_Tex0 + vec2(dist.x, -dist.y)) * 0.2;
+		color += texture(Diffuse, Out_Tex0 + vec2(-dist.x, dist.y)) * 0.2;
+	}
+	fragColor.x = dot(color, RedGrade);
+	fragColor.y = dot(color, GreenGrade);
+	fragColor.z = dot(color, BlueGrade);
+}

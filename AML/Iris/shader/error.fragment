@@ -1,0 +1,19 @@
+#version 320 es
+// Iris - shader penanda error
+// Dipakai saat program sebuah kategori gagal compile/link: objeknya tampil magenta (vertex kategori yang sama).
+precision mediump float;
+layout(location = 0) out vec4 fragColor;
+#if IRIS_DEFERRED
+// target G-buffer: transmisi 0 = menimpa permukaan deferred di belakangnya, tanpa cahaya deferred
+layout(location = 1) out highp vec4 irisDefOut1;
+layout(location = 2) out highp vec4 irisDefOut2;
+layout(location = 3) out mediump vec4 irisDefOut3;
+layout(location = 4) out highp vec4 irisDefOut4;
+#endif
+void main()
+{
+    fragColor = vec4(1.0, 0.0, 1.0, 1.0);
+#if IRIS_DEFERRED
+    irisDefOut1 = vec4(0.0); irisDefOut2 = vec4(0.0); irisDefOut3 = vec4(0.0); irisDefOut4 = vec4(0.0);
+#endif
+}

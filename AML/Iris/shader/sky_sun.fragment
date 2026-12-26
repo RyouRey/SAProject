@@ -1,0 +1,53 @@
+// Iris - sky_sun.fragment: piringan matahari fisika (menggantikan corona matahari game)
+//   jari-jari sudut 0.2666 derajat, penggelapan tepi (limb darkening) I(mu) = 1 - 0.6 (1 - mu); energi = iradiansi
+//   matahari WorldState (yang juga menerangi dunia, sudah ekstingsi & awan): L(mu) = E / (pi r^2 (1 - 0.6/3)) x I(mu).
+//   Langit terang di sekitarnya (hamburan aerosol) sudah ada di kubah langit (sky_dome).
+//   HDR: nilai sebelum kurva (puluhan ribu kali langit) -> bloom & silau muncul sendiri di resolve. Tanpa HDR: selisih
+//   tampilan seperti bulan (piringan jenuh putih).
+precision highp float;
+#include "sky.glsl"
+uniform float uQuadTan;
+uniform float uDiscCap;                             // batas piringan di RT HDR (pre-exposed), 0 = tanpa batas
+in vec2 vLocal;
+in vec3 vDir;
+layout(location = 0) out vec4 fragColor;
+const highp float SUN_R = 0.0046531;                // 0.2666 derajat (rad)
+
+void main()
+{
+    highp float th = atan(length(vLocal * uQuadTan));   // sudut dari pusat matahari
+    if(th >= atan(uQuadTan * 0.98)) discard;
+    highp vec3 E = vec3(0.0);
+#if IRIS_PHYSICS_AVAILABLE
+    E = cwSunIrr.rgb * skyCloud(vDir);
+#endif
+    highp float x = th / SUN_R;
+    highp float cover = clamp((1.0 - x) / max(fwidth(x), 1e-4) + 0.5, 0.0, 1.0);          // tepi halus 1 piksel
+    highp float mu = sqrt(max(1.0 - x * x, 0.0));
+    highp vec3 Ld = E * (cover * (1.0 - 0.6 * (1.0 - mu)) / (PHYS_PI * SUN_R * SUN_R * 0.8));
+    highp vec3 bg = skyBackground(vDir);
+    highp vec3 o;
+#if IRIS_FRAME
+    if(physHDR())
+    {
+        highp float k = exp2(float(PHYS_EV_COMP));
+        // piringan di RT dibatasi uDiscCap (pre-exposed; 0.001 = praktis tidak ada): daun & tembok dengan alpha < 1
+        // tidak lagi meneruskan ~3e4 x (1 - alpha). Sisa energinya ditambahkan pass hdr_sunclip hanya di piksel langit.
+        highp vec3 Ldk = Ld * k;
+        if(uDiscCap > 0.0)
+        {
+            highp float pk = max(E.r, max(E.g, E.b)) * k / (PHYS_PI * SUN_R * SUN_R * 0.8);
+            Ldk *= min(1.0, uDiscCap / max(pk, 1e-6));
+        }
+        o = physSrgbExt(bg * k + Ldk) - physSrgbExt(bg * k);
+    }
+    else
+#endif
+        o = vec3(skyDisplayAdd(vec3(bg), vec3(min(Ld, vec3(6.0e4)))));
+    fragColor = vec4(max(o, 0.0), 0.0);
+#if IRIS_DEFERRED
+    // G-buffer: warna tetap (blending tambah), alpha diganti: target 1 = transmisi 1 (awal hitungan lapisan di depan
+    // matahari, dipakai hdr_sunclip), target 2-4 = 0 (langit, tanpa permukaan deferred)
+    irisDefOut1 = vec4(0.0, 0.0, 0.0, 1.0); irisDefOut2 = vec4(0.0); irisDefOut3 = vec4(0.0); irisDefOut4 = vec4(0.0);
+#endif
+}

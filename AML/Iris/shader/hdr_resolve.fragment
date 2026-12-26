@@ -1,0 +1,191 @@
+// Iris - hdr_resolve.fragment: render target HDR -> warna layar (HDR.md)
+//   x = dekode sRGB diperluas (nilai sebelum kurva) -> x' = (1 - s) x + s B (bloom: bagian s cahaya tersebar
+//   menurut PSF) -> kurva layar physShoulder (sama dengan PHYS_TONEMAP) -> sRGB 0..1 -> dither
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uScene;   // salinan render target (resolusi penuh)
+layout(binding = 1) uniform highp sampler2D uBloom;   // B_0 (setengah resolusi, disimpan /64)
+layout(binding = 2) uniform highp sampler2D uRays;    // sinar matahari volumetrik (setengah resolusi): koreksi <= 0, pre-shoulder
+uniform float uRaysOn;  // 1 = tambahkan uRays
+uniform vec4 uParams;   // x kekuatan bloom s (0 = tanpa), y cadangan, zw asal viewport game (piksel)
+uniform vec4 uSize;     // xy 1 / ukuran viewport
+layout(binding = 4) uniform highp sampler2D uDepth;   // kedalaman game frame ini (matahari tertutup benda?)
+layout(binding = 5) uniform highp sampler2D uLayer;   // G-buffer target 1 (a = transmisi lapisan di depan langit), koordinat RT
+uniform vec4 uSunT;     // xy posisi matahari di bidang singgung kamera (x kanan, y atas; z = 1 depan), z di layar (1/0), w 1 = uLayer berlaku, + 2 = alpha adegan (awan per piksel) berlaku
+uniform vec4 uSunE;     // rgb iradiansi matahari WorldState (pre-exposed), w aktif
+uniform vec4 uVW;       // xy view window (tan setengah sudut)
+uniform vec4 uOpt;      // x fraksi silau (ekor PSF), y fraksi starburst (difraksi bilah), z R^2 per hantu, w jumlah bilah
+uniform vec4 uAur;      // aureol aerosol: x koefisien (omega tau f / norma), y theta0^2, z 1/thetaM^2, w 1/panjang jalur penuh (1/m)
+uniform vec4 uNF;       // x near, y far (kedalaman dunia)
+layout(binding = 3) uniform highp sampler2D uStreak; // starburst semua sumber terang (seperempat resolusi, disimpan /64)
+uniform vec4 uStarL;    // x fraksi starburst fS (0 = mati)
+uniform vec4 uVig;      // xy view window (tan setengah sudut), z eksponen 2 x kekuatan (cos^4 = (1/(1+r^2))^2), w aktif
+uniform vec4 uPurk;     // x 1 / (exposure x 2^EVcomp): nilai RT -> luminans mutlak (cd/m2), y 1 = penglihatan malam aktif
+layout(location = 0) out vec4 o;
+
+// ---- optik kamera untuk matahari (sumber titik yang posisinya diketahui; HDR.md "Optik matahari")
+// Energi tiap efek = bagian dari iradiansi matahari yang SAMPAI ke lensa (E x bagian piringan yang terlihat).
+//   silau (sun glare / veiling glare): hamburan di lensa & mata, PSF ekor panjang ~ 1/theta^2 (Spencer 1995):
+//       L(theta) = fG E / (2 pi ln(thetaMax/theta0)) / (theta^2 + theta0^2)    (integral = fG E)
+//   starburst: difraksi tepi bilah bukaan (N bilah -> N atau 2N jari): tiap jari L = A E /(t^2 + t0^2) x
+//       exp(-(p/w)^2), A dari energi fS dibagi rata; lebar jari ~ lambda -> merah sedikit lebih lebar
+//   hantu lens flare: pantulan ganda dua permukaan lensa = gambar bukaan (segienam) tak fokus di m x posisi
+//       matahari dari pusat optik; fluks R^2 E, radiansi = R^2 E / luas hantu; jari-jari sedikit beda per warna
+//       (dispersi) + warna sisa lapisan antipantul (ungu/hijau/kuning) -> tepi berwarna
+// langit di piksel uv tembus sampai ke lensa: kedalaman jauh x transmisi lapisan tanpa kedalaman (awan, asap, daun) dari
+// G-buffer, < 20% = padat (sama dengan hdr_sunclip). Bukan alpha RT: di HP selalu 1 (ditimpa game).
+float skyOpen(vec2 uv)
+{
+    if(textureLod(uDepth, uv, 0.0).r < 0.99999) return 0.0;
+    if(uSunT.w < 0.5) return 1.0;
+    float T = mod(uSunT.w, 2.0) > 0.5 ? texelFetch(uLayer, ivec2(uParams.zw + uv / uSize.xy), 0).a : 1.0;
+    if(uSunT.w > 1.5) T *= texelFetch(uScene, ivec2(uv / uSize.xy), 0).a;
+    return clamp((clamp(T, 0.0, 1.0) - 0.2) / 0.8, 0.0, 1.0);
+}
+float sunVisible()
+{
+    if(uSunT.z < 0.5) return 1.0;                                   // di luar layar: tidak bisa diperiksa
+    vec2 uv = vec2(uSunT.x / uVW.x, uSunT.y / uVW.y) * 0.5 + 0.5;
+    vec2 rr = vec2(0.0047 / uVW.x, 0.0047 / uVW.y) * 0.5;           // jari-jari piringan dalam uv
+    float v = 0.0;
+    for(int k = 0; k < 9; ++k)
+    {
+        vec2 o2 = k == 0 ? vec2(0.0) : vec2(cos(float(k) * 0.785398), sin(float(k) * 0.785398)) * (k % 2 == 0 ? 0.6 : 1.0);
+        vec2 q = clamp(uv + o2 * rr, vec2(0.0), vec2(1.0));
+        v += skyOpen(min(q, vec2(1.0) - uSize.xy * 0.5));
+    }
+    return v / 9.0;
+}
+float hexDist(vec2 d, float rot)
+{
+    float c = cos(rot), s = sin(rot);
+    d = abs(vec2(c * d.x - s * d.y, s * d.x + c * d.y));
+    return max(d.x * 0.866025 + d.y * 0.5, d.y);                     // 1 = tepi segienam (jari-jari dalam)
+}
+vec3 sunOptics(vec2 uv)
+{
+    vec3 E0 = uSunE.rgb * exp2(float(PHYS_EV_COMP));
+    vec2 pt = (uv * 2.0 - 1.0) * uVW.xy;                            // piksel di bidang singgung
+    vec2 st = uSunT.xy;
+    vec3 a = normalize(vec3(pt, 1.0)), b = normalize(vec3(st, 1.0));
+    float th = acos(clamp(dot(a, b), -1.0, 1.0));
+    vec3 L = vec3(0.0);
+    // aureol aerosol: hamburan ke depan oleh debu/kabut di udara, puncak difraksi ~1/theta^2. Ada di langit
+    // apa pun arah kamera & walau piringan tertutup benda; di depan benda hanya sebanding jalur udara sampai benda
+    if(uAur.x > 0.0)
+    {
+        // aureol = cahaya yang dihamburkan udara di depan LANGIT saja. Di depan benda (tembok, atap
+        // terowongan) versi sebelumnya menambah bagian jalur udara sampai benda, dengan anggapan udara itu disinari
+        // matahari: di terowongan, kolong & gang gelap udaranya justru di bayangan -> titik matahari di tembok.
+        // Kabut physAtmosphere + sinar matahari volumetrik (peta bayangan) sudah menangani udara di depan benda.
+        float frac = skyOpen(uv), t2 = th * th;
+        L += E0 * (uAur.x * frac * exp(-t2 * uAur.z) / (t2 + uAur.y));
+    }
+    vec3 E = E0 * sunVisible();
+    if(max(E.r, max(E.g, E.b)) <= 0.0) return L;
+    // silau lensa (veiling glare): ekor PSF di lensa, menimpa seluruh gambar; tidak bergantung arah kamera
+    const float t0 = 0.006, tMax = 1.5708;
+    L += E * (uOpt.x / (6.283185 * log(tMax / t0)) / (th * th + t0 * t0));
+    // starburst & hantu (bawaan mati): vignetting mekanis, penuh <= 3 derajat dari sumbu, hilang >= 15 derajat
+    E *= smoothstep(0.9659, 0.9986, b.z);
+    if(max(E.r, max(E.g, E.b)) <= 0.0) return L;
+    // starburst
+    if(uOpt.y > 0.0)
+    {
+        float n = uOpt.w, spikes = mod(n, 2.0) > 0.5 ? n : n * 0.5;    // N genap: N jari (N/2 garis); ganjil: 2N jari (N garis)
+        vec2 d = pt - st;
+        for(int k = 0; k < 8; ++k)
+        {
+            if(float(k) >= spikes) break;
+            float ang = 0.2618 + float(k) * 3.14159265 / spikes;
+            vec2 dir = vec2(cos(ang), sin(ang));
+            float t = dot(d, dir), pp = abs(d.x * dir.y - d.y * dir.x);
+            const vec3 w0 = vec3(0.0021, 0.0018, 0.0015);           // lebar ~ panjang gelombang
+            vec3 A = uOpt.y / spikes * 0.005 / (5.5683 * w0);       // integral jari = fS / jumlah garis (t1 = 0.005)
+            L += E * A * exp(-(pp * pp) / (w0 * w0 + 0.0004 * t * t)) / (t * t + 0.000025);
+        }
+    }
+    // hantu lens flare
+    if(uOpt.z > 0.0)
+    {
+        const float M[7] = float[7](-0.22, -0.48, -0.75, -1.10, -1.65, 0.38, 1.35);
+        const float RHO[7] = float[7](0.012, 0.030, 0.020, 0.055, 0.090, 0.018, 0.040);
+        const vec3 TINT[7] = vec3[7](vec3(0.9, 0.6, 1.0), vec3(0.6, 1.0, 0.7), vec3(1.0, 0.8, 0.5), vec3(0.7, 0.7, 1.0),
+                                     vec3(0.9, 1.0, 0.6), vec3(1.0, 0.6, 0.8), vec3(0.6, 0.9, 1.0));
+        for(int i = 0; i < 7; ++i)
+        {
+            vec3 g;
+            for(int c = 0; c < 3; ++c)
+            {
+                float rho = RHO[i] * (1.0 + 0.04 * float(c - 1));      // dispersi: merah lebih besar
+                float hd = hexDist(pt - st * M[i], 0.2618) / rho;
+                // cakram bukaan tak fokus: tepi lembut ~25% jari-jari (blur defocus), sedikit lebih terang di tepi
+                float edge = smoothstep(1.0, 0.75, hd);
+                g[c] = edge * (0.85 + 0.15 * smoothstep(0.4, 0.9, hd)) / (3.0 * rho * rho);          // luas efektif ~3 rho^2
+            }
+            L += E * uOpt.z * TINT[i] * g;
+        }
+    }
+    return L;
+}
+
+// ---- penglihatan malam / efek Purkinje
+// Mata punya dua jenis sel: kerucut (warna, siang) dan batang (tanpa warna, puncak kepekaan 507 nm). Di bawah ~3 cd/m2
+// batang mulai ikut (mesopik), di bawah ~0.001 cd/m2 hanya batang (skotopik): warna hilang, merah menggelap, biru
+// menerang (geser Purkinje), dan yang tersisa terlihat abu-abu kebiruan.
+//   luminans skotopik  Ys = Y (1.33 (1 + (Y+Z)/X) - 1.68)          (Larson, Rushmeier & Piatko 1997; XYZ dari Rec.709)
+//   bagian batang      s  = 0.04 / (0.04 + Ys_mutlak)             (Durand & Dorsey 2000; Ys mutlak dalam cd/m2 skotopik)
+//   warna batang       Ys / 2.573 x biru(x = y = 0.25)            (Jensen dkk. 2000; 2.573 = Ys/Y putih D65, jadi
+//                                                                 permukaan putih tetap seterang aslinya)
+// Per piksel dari luminansnya sendiri: lampu & benda yang disinarinya tetap berwarna, bagian yang hanya kena cahaya
+// bulan/langit malam memudar.
+vec3 purkinje(vec3 x)
+{
+    float X = dot(x, vec3(0.4124, 0.3576, 0.1805));
+    float Y = dot(x, vec3(0.2126, 0.7152, 0.0722));
+    float Z = dot(x, vec3(0.0193, 0.1192, 0.9505));
+    if(Y <= 0.0 || X <= 0.0) return x;
+    float Ys = max(Y * (1.33 * (1.0 + (Y + Z) / X) - 1.68), 0.0);
+    float s = 0.04 / (0.04 + Ys * uPurk.x);
+    const vec3 kRod = vec3(0.7062, 0.9899, 1.9657) / 2.573;         // xy (0.25, 0.25), luminans 1, dinormalkan ke putih D65
+    return mix(x, Ys * kRod, s);
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy - uParams.zw);
+    vec3 x = physLinearExt(texelFetch(uScene, p, 0).rgb);
+    vec2 uvp = (vec2(p) + 0.5) * uSize.xy;
+    if(uParams.x > 0.0)
+        x = mix(x, textureLod(uBloom, uvp, 0.0).rgb * 64.0, uParams.x);
+    if(uSunE.w > 0.5) x += sunOptics(uvp);
+    if(uRaysOn > 0.5)
+    {
+        // udara di bayangan (sinar matahari volumetrik, <= 0): 4 sampel bilinear di sekitar piksel meratakan
+        // geseran acak langkah; tidak pernah menggelapkan lebih dari 75% (langit game tidak berisi kabut fisika)
+        vec2 uv = uvp, t = 1.5 * uSize.xy;
+        vec3 r = textureLod(uRays, uv + vec2(-t.x, -t.y), 0.0).rgb + textureLod(uRays, uv + vec2(t.x, -t.y), 0.0).rgb
+               + textureLod(uRays, uv + vec2(-t.x, t.y), 0.0).rgb + textureLod(uRays, uv + vec2(t.x, t.y), 0.0).rgb;
+        // dikurangi sebagai faktor terang (warna dipertahankan); per kanal dengan batas 25% menggeser warna
+        // di tempat gelap (pita merah/hijau mengikuti bentuk lengkung terowongan)
+        const vec3 kY = vec3(0.2126, 0.7152, 0.0722);
+        float Y = dot(x, kY), dY = dot(min(r * 0.25, 0.0), kY);
+        if(Y > 1e-6) x *= max(Y + dY, 0.25 * Y) / Y;
+    }
+    // starburst sumber terang: bagian fS cahaya tiap titik pindah ke jari difraksi (hdr_streak)
+    if(uStarL.x > 0.0) x = mix(x, textureLod(uStreak, uvp, 0.0).rgb * 64.0, uStarL.x);
+    // vignetting alami: iradiansi bidang gambar = L cos^4(theta) (sudut dari sumbu optik; jarak ke bukaan
+    // cos^2, bukaan miring cos, piksel miring cos). Semua cahaya di bidang gambar ikut (bloom, silau, jari)
+    if(uVig.w > 0.5)
+    {
+        vec2 pt = (uvp * 2.0 - 1.0) * uVig.xy;
+        x *= pow(1.0 / (1.0 + dot(pt, pt)), uVig.z);
+    }
+    if(uPurk.y > 0.5) x = purkinje(x);
+    // matahari HDR ~1e5: jenuh di kurva; dibatasi dulu supaya tidak tak hingga di mediump (fp16, Mali)
+    mediump vec3 c = physToSrgb(physShoulder(vec3(min(x, vec3(6.0e4)))));
+#if PHYS_DITHER
+    c = physDither(c);
+#endif
+    o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}

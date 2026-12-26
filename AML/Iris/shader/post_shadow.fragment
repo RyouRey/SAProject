@@ -1,0 +1,12 @@
+#version 320 es
+// Iris - post effect (kode asli: shadowResolvePShader)
+// Perubahan wajib versi 320: varying -> in, texture2D -> texture, gl_FragColor -> fragColor.
+precision mediump float;
+uniform sampler2D Diffuse;
+in mediump vec2 Out_Tex0;
+uniform mediump vec4 RedGrade;
+layout(location = 0) out vec4 fragColor;
+void main(){
+	vec4 color = texture(Diffuse, Out_Tex0);
+	fragColor = vec4(0, 0, 0, (1.0 - color.x) * RedGrade.a);
+}

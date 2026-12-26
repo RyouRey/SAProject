@@ -1,0 +1,57 @@
+// Iris - exposure_meter.fragment: warna layar -> luminans mutlak untuk exposure (EXPOSURE.md)
+//
+// Kebalikan physOutput: sRGB -> linear -> balik tone mapping (PHYS_TONEMAP) -> balik kompensasi exposure
+// (PHYS_EV_COMP) = luminans pre-exposed -> dibagi exposure frame ini (cwSunIrr.w) = luminans (cd/m2).
+// Keluaran (w log2 L, w): mipmap sampai 1x1 = rata-rata logaritmik (geometris) berbobot w, w = bobot tengah layar
+// (Gauss, sigma 0.25 lebar layar) seperti metering "center-weighted" kamera.
+// Tanpa HDR: buffer warna game 8 bit -> bagian yang jenuh (putih) terbaca lebih gelap dari aslinya.
+// Dengan HDR ([HDR] Enabled=1): RT float, nilai sebelum kurva dibaca langsung (sorotan terang ikut terukur).
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uColor;    // salinan warna frame (256x128)
+uniform vec4 uSize;                                     // xy ukuran salinan
+layout(location = 0) out vec2 oM;
+
+// balik tone mapping untuk satu warna linear (setelah tone mapping) -> sebelum tone mapping (sudah x 2^EVcomp)
+vec3 invTonemap(vec3 t)
+{
+#if PHYS_TONEMAP == 1 || PHYS_TONEMAP == 3
+    // puncak: newPeak = 1 - d^2 / (peak + d - start)  ->  peak = d^2 / (1 - newPeak) - d + start (desaturasi diabaikan)
+#if PHYS_TONEMAP == 3
+    const float startC = 0.76;
+#else
+    const float startC = 0.80;
+#endif
+    const float d = 1.0 - startC;
+    float np = max(t.r, max(t.g, t.b));
+    if(np < startC) return t;
+    np = min(np, 0.999);
+    float peak = d * d / (1.0 - np) - d + startC;
+    return t * (peak / np);
+#elif PHYS_TONEMAP == 2
+    // kurva RRT+ODT per kanal (matriks warna diabaikan): y = (c^2 + 0.0245786c - 0.000090537) / (0.983729c^2 + 0.432951c + 0.238081)
+    vec3 y = min(t, vec3(0.999));
+    vec3 A = 0.983729 * y - 1.0, B = 0.4329510 * y - 0.0245786, C = 0.238081 * y + 0.000090537;
+    return max((-B - sqrt(max(B * B - 4.0 * A * C, 0.0))) / (2.0 * A), 0.0);
+#else
+    return t;
+#endif
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec3 c = texelFetch(uColor, p, 0).rgb;
+    // RT HDR (cfHDR.x = 1 sampai resolve): nilai sudah sebelum kurva, tanpa batas atas -> tidak perlu dibalik
+    vec3 x = physHDR() ? vec3(physLinearExt(c)) : invTonemap(vec3(physToLinear(c)));
+    float Lpre = dot(x, vec3(0.2126, 0.7152, 0.0722)) * exp2(-float(PHYS_EV_COMP));
+    float pre = 1.0;
+#if IRIS_PHYSICS_AVAILABLE
+    pre = max(cwSunIrr.w, 1e-30);
+#endif
+    float L = max(Lpre / pre, 1e-4);                     // batas bawah 1e-4 cd/m2 (hitam total tidak -inf)
+    vec2 uv = (vec2(p) + 0.5) / uSize.xy - 0.5;
+    uv.y *= 0.5;                                         // layar lebar: bobot tengah sama dalam derajat kira-kira
+    float w = exp(-dot(uv, uv) / (2.0 * 0.25 * 0.25));
+    oM = vec2(w * log2(L), w);
+}

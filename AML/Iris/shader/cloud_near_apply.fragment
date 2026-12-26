@@ -1,0 +1,35 @@
+// Iris - cloud_near_apply.fragment: awan setengah resolusi di atas adegan HDR (linear): hasil = adegan x transmisi + awan.
+//   Diperbesar dengan bobot kecocokan jarak benda, jadi tepi pesawat & gedung tidak bocor.
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uScene;       // salinan adegan (sRGB diperluas)
+layout(binding = 1) uniform highp sampler2D uC0;
+layout(binding = 2) uniform highp sampler2D uC1;
+layout(binding = 3) uniform highp sampler2D uDepth;
+layout(binding = 4) uniform highp sampler2D uLayer;       // G-buffer target 1: a = transmisi lapisan di depan langit (koordinat RT)
+uniform vec4 uP;            // x near, y far, z pengali radiansi (exposure x acuan), w bobot 0..1
+uniform vec4 uCV;           // xy view window, zw asal viewport di RT (z < 0 = tanpa uLayer)
+uniform vec4 uSz;           // xy ukuran viewport penuh, zw 1 / ukuran
+layout(location = 0) out vec4 o;
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec2 q = ((vec2(p) + 0.5) * uSz.zw * 2.0 - 1.0) * uCV.xy;
+    float zw = texelFetch(uDepth, p, 0).r;
+    float obj = zw >= 0.99999 ? 6.0e4 : min(uP.x * uP.y / max(uP.y - zw * (uP.y - uP.x), 1e-6) * sqrt(1.0 + dot(q, q)), 6.0e4);
+    vec2 h = (vec2(p) - 0.5) * 0.5; ivec2 b = ivec2(floor(h)), hs = textureSize(uC0, 0) - 1; vec2 f = h - vec2(b);
+    vec4 sum = vec4(0.0); float sw = 0.0;
+    for(int k = 0; k < 4; ++k)
+    {
+        ivec2 d = ivec2(k & 1, k >> 1), l = clamp(b + d, ivec2(0), hs);
+        float w = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y) + 0.02;
+        vec2 k1 = texelFetch(uC1, l, 0).xy;                       // jarak benda & awan; awan di depan kedua benda selalu cocok
+        w *= 1e-3 + (k1.y * 1.3 + 20.0 < min(k1.x, obj) ? 1.0 : clamp(1.0 - abs(k1.x - obj) / (0.1 * obj + 1.5), 0.0, 1.0));
+        sum += texelFetch(uC0, l, 0) * w; sw += w;
+    }
+    vec4 c = sum / sw, s = texelFetch(uScene, p, 0);
+    // lapisan tembus pandang tanpa kedalaman di depan langit (baling-baling, asap): awan hanya di baliknya
+    float over = zw >= 0.99999 && uCV.z >= 0.0 ? clamp(texelFetch(uLayer, p + ivec2(uCV.zw), 0).a, 0.0, 1.0) : 1.0;
+    vec3 x = physLinearExt(s.rgb) * (1.0 - uP.w * over * (1.0 - c.a)) + physPreShoulder(vec3(c.rgb * uP.z)) * (uP.w * over);
+    o = vec4(physSrgbExt(x), mix(1.0, c.a, uP.w));                    // a: silau matahari di resolve
+}

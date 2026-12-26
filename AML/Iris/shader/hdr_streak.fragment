@@ -1,0 +1,53 @@
+// Iris - hdr_streak.fragment: starburst semua sumber terang (difraksi bilah bukaan) (HDR.md)
+// Difraksi tepi bilah lurus menyebarkan bagian fS cahaya SETIAP titik ke garis tegak lurus bilah. Jari tiap titik
+// di garis tengah ~ 1/t^2 dengan lebar ~ t (sama dengan starburst analitik matahari di hdr_resolve). Di gambar penuh
+// hanya sumber yang jauh lebih terang dari sekitarnya (lampu malam, pantulan matahari) yang jarinya terlihat.
+// Tingkat L rantai bloom (texel 2^L, sumber titik di sana selebar ~2^L) memberi potongan jari t = k 2^L, k = 3..12,
+// bobot 1/k^2, energi sama per tingkat: di garis tengah e w_k / 4^L ~ 1/t^2, tiap t ditutup 2 tingkat, lebar
+// potongan 2^L <= t/3 (tetap garis, bukan bulatan). Sampel bilinear per texel tingkat itu: tanpa titik putus-putus.
+// Hasil: S = rata-rata garis, total bobot 1 (tanpa texel pusat) -> resolve: x = (1 - fS) x + fS S (energi tetap).
+// Texel > 512 (matahari) sudah dipotong di hdr_down: jari matahari tetap dari jalur analitik.
+precision highp float;
+layout(binding = 0) uniform highp sampler2D uL0;    // rantai turun bloom tingkat 0..4 (disimpan /64)
+layout(binding = 1) uniform highp sampler2D uL1;
+layout(binding = 2) uniform highp sampler2D uL2;
+layout(binding = 3) uniform highp sampler2D uL3;
+layout(binding = 4) uniform highp sampler2D uL4;
+uniform vec4 uStar;     // x jumlah garis, y sudut garis pertama (rad), z jumlah tingkat (1..5), w cadangan
+uniform vec4 uSize;     // xy 1 / ukuran target ini
+uniform vec4 uTexel[5]; // xy 1 / ukuran tingkat L, z energi tingkat (jumlah 1)
+layout(location = 0) out vec4 o;
+
+const int K0 = 3, K1 = 12;   // potongan jari per tingkat: k = 3..12 texel tingkat itu
+
+vec3 line(sampler2D s, vec2 uv, vec2 step)
+{
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for(int k = K0; k <= K1; ++k)
+    {
+        float w = 1.0 / float(k * k);
+        acc += w * (textureLod(s, uv + step * float(k), 0.0).rgb + textureLod(s, uv - step * float(k), 0.0).rgb);
+        wsum += 2.0 * w;
+    }
+    return acc / wsum;
+}
+
+void main()
+{
+    vec2 uv = gl_FragCoord.xy * uSize.xy;
+    int n = int(uStar.x + 0.5), levels = int(uStar.z + 0.5);
+    vec3 S = vec3(0.0);
+    for(int i = 0; i < 8; ++i)
+    {
+        if(i >= n) break;
+        float ang = uStar.y + float(i) * 3.14159265 / float(n);
+        vec2 d = vec2(cos(ang), sin(ang));
+        S += uTexel[0].z * line(uL0, uv, d * uTexel[0].xy);
+        if(levels > 1) S += uTexel[1].z * line(uL1, uv, d * uTexel[1].xy);
+        if(levels > 2) S += uTexel[2].z * line(uL2, uv, d * uTexel[2].xy);
+        if(levels > 3) S += uTexel[3].z * line(uL3, uv, d * uTexel[3].xy);
+        if(levels > 4) S += uTexel[4].z * line(uL4, uv, d * uTexel[4].xy);
+    }
+    o = vec4(S / max(float(n), 1.0), 1.0);
+}

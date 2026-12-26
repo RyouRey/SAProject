@@ -1,0 +1,36 @@
+// Iris - hdr_down.fragment: turun setengah resolusi untuk bloom (HDR.md)
+//   tingkat pertama: dari salinan render target (sRGB diperluas) -> dekode tiap texel lalu rata-rata 4x4
+//   tingkat berikut: 4 sampel bilinear (= kotak 4x4) dari tingkat sebelumnya (sudah linear)
+// Rata-rata biasa (bukan rata-rata Karis): energi cahaya tetap, kecuali texel > 512 (matahari, lihat di bawah).
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uSrc;
+uniform vec4 uParams;   // xy 1 / ukuran sumber, z 1 = sumber terkode (tingkat pertama), w cadangan
+layout(location = 0) out vec4 o;
+void main()
+{
+    vec2 dst = gl_FragCoord.xy;                       // pusat texel tujuan
+    vec3 sum = vec3(0.0);
+    if(uParams.z > 0.5)
+    {
+        ivec2 base = ivec2(floor(dst * 2.0)) - 2;      // blok 4x4 berpusat di 2x2 sumber
+        ivec2 mx = textureSize(uSrc, 0) - 1;
+        for(int y = 0; y < 4; ++y)
+        for(int x = 0; x < 4; ++x)
+        {
+            // texel di atas 512 (piringan matahari ~3e4) dipotong: hamburan lensa matahari sudah dihitung
+            // analitik di resolve (silau, hanya saat kamera menghadap matahari), jadi tidak dihitung dua kali
+            vec3 c = physLinearExt(texelFetch(uSrc, clamp(base + ivec2(x, y), ivec2(0), mx), 0).rgb);
+            sum += c * min(1.0, 512.0 / max(max(c.r, max(c.g, c.b)), 1e-6));
+        }
+        sum *= 1.0 / 16.0 / 64.0;                        // rantai bloom disimpan /64: matahari HDR (~1e5) muat di half float
+    }
+    else
+    {
+        vec2 uv = dst * 2.0 * uParams.xy;                 // pusat blok 2x2 sumber
+        vec2 t = uParams.xy;
+        sum = 0.25 * (textureLod(uSrc, uv + vec2(-t.x, -t.y), 0.0).rgb + textureLod(uSrc, uv + vec2(t.x, -t.y), 0.0).rgb +
+                      textureLod(uSrc, uv + vec2(-t.x,  t.y), 0.0).rgb + textureLod(uSrc, uv + vec2(t.x,  t.y), 0.0).rgb);
+    }
+    o = vec4(sum, 1.0);
+}

@@ -1,0 +1,69 @@
+// Iris - cloud_near_resolve.fragment: gabung hasil frame ini (1 dari 4 piksel) dengan riwayat setengah resolusi. Titik awan
+//   dicari di frame lalu lewat jaraknya (gerak kamera & angin); riwayat dibatasi ke sebaran tetangga frame ini, ditolak kalau
+//   keluar layar atau bendanya berbeda.
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uNew0;
+layout(binding = 1) uniform highp sampler2D uNew1;
+layout(binding = 2) uniform highp sampler2D uOld0;
+layout(binding = 3) uniform highp sampler2D uOld1;
+layout(binding = 4) uniform highp sampler2D uDepth;
+uniform vec4 uP;            // x near, y far, zw offset piksel frame ini
+uniform vec4 uCR, uCU, uCF; // kamera sekarang (w = view window x, y)
+uniform vec4 uQR, uQU, uQF; // kamera frame lalu (w = view window x, y)
+uniform vec4 uMove;         // xyz gerak kamera - angin sejak frame lalu (m), w 1 = riwayat ada
+uniform vec4 uSz;           // xy ukuran viewport penuh, zw 1 / ukuran
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+// 1 = sampel d (x jarak benda, y jarak awan) berlaku untuk piksel dengan benda sejauh obj: bendanya sama jauh, atau awannya di
+// depan kedua benda
+float match(vec2 d, float obj, float tol) { return d.y * 1.3 + 20.0 < min(d.x, obj) ? 1.0 : clamp(2.0 - 2.0 * abs(d.x - obj) / (tol * min(obj, d.x) + 2.0), 0.0, 1.0); }
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy), ls = textureSize(uNew0, 0) - 1;
+    vec2 q = ((vec2(p) * 2.0 + 1.0) * uSz.zw * 2.0 - 1.0) * vec2(uCR.w, uCU.w);
+    vec3 r = uCF.xyz + uCR.xyz * q.x + uCU.xyz * q.y;
+    float len = length(r), zw = texelFetch(uDepth, min(p * 2, ivec2(uSz.xy) - 1), 0).r;
+    float obj = zw >= 0.99999 ? 6.0e4 : min(uP.x * uP.y / max(uP.y - zw * (uP.y - uP.x), 1e-6) * len, 6.0e4);
+    // tetangga frame ini, ditimbang jarak piksel & kecocokan benda (awan di depan kedua benda: selalu cocok)
+    ivec2 lp = p / 2;
+    vec4 mn = vec4(1e9), mx = vec4(-1e9), sum = vec4(0.0); float sw = 0.0, sd = 0.0;
+    for(int y = -1; y <= 1; ++y) for(int x = -1; x <= 1; ++x)
+    {
+        ivec2 l = clamp(lp + ivec2(x, y), ivec2(0), ls);
+        vec4 c = texelFetch(uNew0, l, 0); vec2 d = texelFetch(uNew1, l, 0).xy;
+        vec2 e = vec2(l * 2) + uP.zw - vec2(p);
+        float w = exp(-0.5 * dot(e, e)) * (1e-5 + match(d, obj, 0.15));
+        sum += c * w; sd += d.y * w; sw += w;
+        if(w > 1e-3) { mn = min(mn, c); mx = max(mx, c); }
+    }
+    vec4 now = sum / sw; float dist = sd / sw;
+    if(mn.a > mx.a) { mn = now; mx = now; }
+    bool fresh = p.x % 2 == int(uP.z) && p.y % 2 == int(uP.w);
+    if(fresh) { ivec2 l = min(lp, ls); now = texelFetch(uNew0, l, 0); dist = texelFetch(uNew1, l, 0).y; }
+    o0 = now; o1 = vec4(obj, dist, 0.0, 0.0);
+    if(uMove.w > 0.5)
+    {
+        vec3 P = r * (dist / len) + uMove.xyz;                                  // titik awan relatif kamera frame lalu
+        float z = dot(P, uQF.xyz);
+        if(z > 0.1)
+        {
+            vec2 u = vec2(dot(P, uQR.xyz) / (z * uQR.w), dot(P, uQU.xyz) / (z * uQU.w)) * 0.5 + 0.5;
+            if(all(greaterThan(u, vec2(0.0))) && all(lessThan(u, vec2(1.0))))
+            {
+                // riwayat: 4 tetangga, hanya yang bendanya sama (match), jadi tepi pesawat & gedung tidak bocor
+                vec2 g = u * vec2(textureSize(uOld0, 0)) - 0.5; ivec2 b = ivec2(floor(g)), hs = textureSize(uOld0, 0) - 1; vec2 f = g - vec2(b);
+                vec4 hs4 = vec4(0.0); float hw = 0.0;
+                for(int k = 0; k < 4; ++k)
+                {
+                    ivec2 d = ivec2(k & 1, k >> 1), l = clamp(b + d, ivec2(0), hs);
+                    float w = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y) * match(texelFetch(uOld1, l, 0).xy, obj, 0.25);
+                    hs4 += texelFetch(uOld0, l, 0) * w; hw += w;
+                }
+                if(hw > 0.05)
+                    o0 = mix(clamp(hs4 / hw, mn - (mx - mn) * 0.15 - 0.002, mx + (mx - mn) * 0.15 + 0.002), now, fresh ? 0.22 : 0.04);
+            }
+        }
+    }
+    o0 = vec4(max(o0.rgb, vec3(0.0)), clamp(o0.a, 0.0, 1.0));
+}

@@ -1,0 +1,58 @@
+// Iris - godrays.fragment: sinar matahari / crepuscular rays VOLUMETRIK (HDR.md), setengah resolusi
+//   Kabut fisika (physAtmosphere) sudah menambahkan hamburan matahari di udara antara kamera & permukaan
+//   seolah seluruh udara itu kena matahari:  sun(s) = E (bR PR(mu) + omega bM HG(mu, g)),  sumbangan
+//   integral_0^d sun e^(-ext s) ds.  Udara yang berada di BAYANGAN (gedung, pohon) tidak menghamburkan apa pun.
+//   Pass ini menghitung bagian yang hilang itu dengan berjalan di sepanjang sinar pandang dan membaca peta
+//   bayangan cascade (bayangan 3D sungguhan):
+//       delta = - integral_0^min(d, R) sun (1 - vis(t)) e^(-ext t) dt        (<= 0, pre-shoulder linear)
+//   Udara terang di antara udara gelap = berkas cahaya. Koefisien udara, fase & E sama dengan physAtmosphere,
+//   jadi bila tidak ada yang terhalang delta = 0 tepat (tidak menambah cahaya dari mana pun).
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uDepth;   // kedalaman game frame ini (salinan AO, ukuran viewport)
+uniform vec3 uCam;      // posisi kamera (dunia)
+uniform vec3 uSR, uUp, uAt;   // basis kamera (kanan layar, atas, depan)
+uniform vec4 uVW;       // xy view window (tan setengah sudut), zw 1 / ukuran target
+uniform vec4 uProj;     // x near, y far (dipakai dunia), z jangkauan R (m), w kekuatan
+uniform vec4 uFull;     // xy ukuran kedalaman (viewport penuh)
+layout(location = 0) out vec4 o;
+
+void main()
+{
+    o = vec4(0.0);
+#if IRIS_SHADOWS && IRIS_PHYSICS_AVAILABLE && PHYS_FOG
+    vec2 uv = gl_FragCoord.xy * uVW.zw;
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec3 dc = vec3(ndc * uVW.xy, 1.0);
+    float invLen = inversesqrt(dot(dc, dc));
+    vec3 v = normalize(uSR * dc.x + uUp * dc.y + uAt * dc.z);
+    float zw = texelFetch(uDepth, ivec2(uv * uFull.xy), 0).r;
+    float n = uProj.x, f = uProj.y;
+    bool sky = zw >= 0.99999;
+    float dist = sky ? uProj.z : n * f / max(f - zw * (f - n), 1e-6) / invLen;   // jarak sepanjang sinar
+    float tmax = min(dist, uProj.z);
+    if(tmax < 0.5) return;
+    // koefisien udara rata-rata sepanjang jalur (sama dengan physAtmosphere untuk titik ini)
+    vec3 rel = v * dist;
+    float fR = physDensityAlong(uCam.z, rel.z, 8000.0);
+    float fM = physDensityAlong(uCam.z, rel.z, 1200.0);
+    vec3 bR = cwFogRay.rgb * fR, bM = cwFogMie.rgb * fM, ext = bR + bM;
+    float mu = dot(v, cwSunDir.xyz), g = cwFogRay.w;
+    float dd = max(1.0 + g * g - 2.0 * g * mu, 1e-6);
+    float hg = (1.0 - g * g) / (4.0 * PHYS_PI * dd * sqrt(dd));
+    vec3 sun = cwSunIrr.rgb * (bR * (0.0596831 * (1.0 + mu * mu)) + bM * (cwFogMie.w * hg));
+    // jalan 32 langkah, geser acak per piksel (noise gradien) -> diratakan di resolve
+    const int N = 32;
+    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float dt = tmax / float(N);
+    vec3 acc = vec3(0.0);
+    for(int i = 0; i < N; ++i)
+    {
+        float t = (float(i) + j) * dt;
+        float unlit = 1.0 - physShadowTap(uCam + v * t);
+        acc += unlit * exp(-ext * (t * PHYS_FOG_SCALE));
+    }
+    vec3 delta = -sun * acc * (dt * PHYS_FOG_SCALE) * uProj.w;
+    o = vec4(delta * exp2(float(PHYS_EV_COMP)), 1.0);
+#endif
+}

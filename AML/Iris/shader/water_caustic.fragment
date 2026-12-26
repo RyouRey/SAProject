@@ -1,0 +1,10 @@
+// Iris - water_caustic.fragment: terang = luas asal / luas jatuh (cahaya tidak bertambah, hanya terkumpul). Dijumlahkan antar segitiga
+precision highp float;
+in vec2 vO;
+flat in vec4 vC;
+layout(location = 0) out vec4 o;
+void main()
+{
+    vec2 a = dFdx(vO), b = dFdy(vO);
+    o = vC * min(abs(a.x * b.y - a.y * b.x), 48.0);
+}

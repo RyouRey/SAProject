@@ -1,0 +1,220 @@
+// Iris - hdr_deferred.fragment (DEFERRED.md)
+//   Pencahayaan deferred: sekali per piksel layar, bukan di tiap lapisan benda yang tertimpa.
+//   Shader dunia fisika (bangunan, objek, ped, kendaraan; tanpa blending di RT dunia) menghitung semua yang murah
+//   (cahaya sekitar, pantulan lingkungan/probe, lampu prelight, emisif, udara) lalu menulis G-buffer:
+//     uE  = radiansi forward lain (linear, setelah udara), a = transmisi lapisan di atasnya (blending game x pudar tepi)
+//     uA  = cahaya sekitar yang ikut AO (difus + pantulan lingkungan, setelah udara)
+//     uAlb= albedo (logam/kaca: F0 berwarna) sRGB, a = visibilitas matahari tanpa peta (prelight / pengali bayangan)
+//     uNrm= normal oktahedral, data permukaan (physSurfUnpack: kekasaran, oklusi lama, F0, daun, logam)
+//   Di sini: bayangan cascade (PCF), contact shadow, cahaya langsung matahari & bulan (difus Lambert + GGX
+//   matahari), lampu titik + bayangan kubus, sinar SSR (menggantikan pantulan langit/probe di uA sebesar keyakinannya),
+//   AO frame ini (pantulan berulang) -> radiansi permukaan, kurva awal
+//   sama dengan physOutput, lalu digabung dengan target 0 (kabut tepi & lapisan tembus):
+//     hasil = target0 + transmisi x warna(permukaan)       (ruang warna sRGB diperluas, sama dengan blending game)
+//   Rumus cahaya identik dengan physShadeParts / physPointLights (physics.glsl), jadi hasilnya sama dengan forward.
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uScene;
+layout(binding = 1) uniform highp sampler2D uE;
+layout(binding = 2) uniform highp sampler2D uA;
+layout(binding = 3) uniform mediump sampler2D uAlb;
+layout(binding = 5) uniform highp sampler2D uNrm;     // unit 4 tidak dipakai (milik game)
+// unit 6 & 7 milik SSR (probe & peta pantulan)
+layout(binding = 16) uniform highp sampler2D uAO;     // peta AO frame ini (r visibilitas, g kedalaman linear m)
+layout(binding = 18) uniform highp sampler2D uDepth;   // kedalaman game frame ini (salinan, ukuran viewport)
+uniform vec4 uView;     // xy asal viewport game (piksel), zw 1 / ukuran viewport
+uniform vec4 uProj;     // x near, y far (yang dipakai dunia), z toleransi kedalaman relatif, w mutlak (m)
+uniform vec4 uMap;      // xy ukuran peta AO, zw 1 / ukuran
+uniform vec4 uParams;   // x kekuatan AO frame ini (0 = tanpa peta), y 1 = contact shadow
+uniform vec4 uCS;       // xyz arah ke cahaya bayangan di ruang pandang (x kanan, y atas, z depan)
+uniform vec4 uCV;       // xy view window (tan setengah sudut pandang)
+uniform vec4 uCamPos;   // xyz posisi kamera (dunia)
+uniform vec4 uCamR;     // xyz sumbu kanan kamera
+uniform vec4 uCamU;     // xyz sumbu atas
+uniform vec4 uCamF;     // xyz arah pandang
+layout(location = 0) out vec4 o;
+
+// AO frame ini, diperbesar peka kedalaman. conf = bobot texel yang kedalamannya cocok (0 = memakai texel terdekat
+// / tanpa data, untuk tampilan diagnosa 11)
+float irisAOConf = 1.0;
+float upsampleAO(vec2 uv, float d)
+{
+    vec2 f = fract(uv * uMap.xy - 0.5);
+    vec4 a = textureGather(uAO, uv, 0);
+    vec4 z = textureGather(uAO, uv, 1);
+    vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+    vec4 dz = abs(z - d);
+    w *= clamp(1.0 - dz / (uProj.z * d + uProj.w), 0.0, 1.0);
+    float sw = w.x + w.y + w.z + w.w;
+    irisAOConf = clamp(sw * 2.0, 0.0, 1.0);
+    if(sw > 1e-3) return min(dot(w, a) / sw, 1.0);
+    float m = min(min(dz.x, dz.y), min(dz.z, dz.w));
+    if(m > 0.3 * d + 0.3) { irisAOConf = -1.0; return 1.0; }
+    float v = dz.x == m ? a.x : dz.y == m ? a.y : dz.z == m ? a.z : a.w;
+    return min(v, 1.0);
+}
+float linearDepthAt(vec2 uv)
+{
+    ivec2 sz = textureSize(uDepth, 0);
+    float zw = texelFetch(uDepth, clamp(ivec2(uv * vec2(sz)), ivec2(0), sz - 1), 0).r;
+    float n = uProj.x, fz = uProj.y;
+    return n * fz / max(fz - zw * (fz - n), 1e-6);
+}
+// contact shadow: 0 = terang .. 1 = terhalang
+float contactOcclusion(ivec2 p, float d)
+{
+    if(d > 60.0 || uCS.z <= -0.999) return 0.0;
+    vec2 uv = (vec2(p) + 0.5) * uView.zw;
+    vec3 P = vec3((uv * 2.0 - 1.0) * uCV.xy * d, d);
+    float len = 0.3 + 0.01 * d;
+    float thick = 0.25 + 0.01 * d;
+    float j = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
+    float t0 = 0.02 + 0.002 * d;
+    float occ = 0.0;
+    for(int i = 0; i < 16; ++i)
+    {
+        float t = t0 + (float(i) + j) * (len / 16.0);
+        vec3 Q = P + uCS.xyz * t;
+        if(Q.z < uProj.x) break;
+        vec2 q = Q.xy / (Q.z * uCV.xy) * 0.5 + 0.5;
+        if(q.x <= 0.0 || q.y <= 0.0 || q.x >= 1.0 || q.y >= 1.0) break;
+        float dz = Q.z - linearDepthAt(q);
+        if(dz > 0.004 * Q.z + 0.01 && dz < thick)
+            occ = max(occ, 1.0 - smoothstep(0.6 * len, len, t));
+    }
+    return occ;
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);                      // piksel viewport (salinan mulai 0)
+    ivec2 ps = p + ivec2(uView.xy);                        // piksel RT game
+    vec4 c4 = texelFetch(uScene, ps, 0);
+    vec4 nr = texelFetch(uNrm, ps, 0);
+    vec4 e4 = texelFetch(uE, ps, 0);
+    float T = clamp(e4.a, 0.0, 1.0);
+    // alpha adegan: 1 = ada permukaan deferred (water_compose). Tanpa: langit, forward, tertutup penuh
+    if(nr.z == 0.0 || T <= 0.0) { o = vec4(c4.rgb, nr.z == 0.0 ? 0.0 : 1.0); return; }
+    vec3 a3 = texelFetch(uA, ps, 0).rgb;
+    vec4 al = texelFetch(uAlb, ps, 0);
+
+    // ---- posisi dari kedalaman frame ini
+    vec2 uv = (vec2(p) + 0.5) * uView.zw;
+    float d = linearDepthAt(uv);
+    vec2 ndc = uv * 2.0 - 1.0;
+    highp vec3 rel = (uCamR.xyz * (ndc.x * uCV.x) + uCamU.xyz * (ndc.y * uCV.y) + uCamF.xyz) * d;
+    highp vec3 wpos = uCamPos.xyz + rel;
+
+    // ---- permukaan
+    bool foliage, metal;
+    float rough, ao0, f0;
+    physSurfUnpack(nr.zw, rough, ao0, f0, foliage, metal);
+    vec3 c3 = physSrgbDec(al.rgb);
+    PhysSurface s;
+    s.albedo    = metal ? vec3(0.0) : c3;
+    s.f0        = metal ? c3 : vec3(f0);
+    s.roughness = rough;
+    s.ao        = 1.0;
+    s.sunVis    = al.a;
+    s.foliage   = foliage;
+    vec3 N = physOctDecode(nr.xy);
+    highp vec3 V = normalize(-rel);
+    PhysLights L = physLights();
+    // ---- cahaya langsung matahari & bulan (physShadeParts)
+    highp vec3 Nh = N;
+    highp float nv0 = dot(Nh, V);
+    if(nv0 < 0.02) Nh = normalize(Nh + V * (0.02 - nv0));
+    float NoV = clamp(dot(Nh, V), 1e-4, 1.0);
+    float ndlS = dot(N, L.sunDir);
+    float ndlM = dot(N, L.moonDir);
+    if(foliage)
+    {
+        ndlS = 0.35 + 0.65 * abs(ndlS);
+        ndlM = 0.35 + 0.65 * abs(ndlM);
+    }
+    ndlS = max(ndlS, 0.0);
+    ndlM = max(ndlM, 0.0);
+
+    // ---- bayangan awan, cascade (PCF) & contact shadow: satu kali per piksel, hanya kalau ada cahaya langsung yang bisa
+    // dibayangi. vis hanya mengalikan cahaya matahari & bulan, jadi di permukaan yang membelakangi keduanya (atau sudah
+    // tertutup penuh menurut data game) hasilnya nol dengan atau tanpa bayangan. Batasnya tepat nol: hasil sama bit demi bit
+    float vis = 0.0;
+    if(s.sunVis > 0.0 && any(greaterThan(L.sun * ndlS + L.moon * ndlM, vec3(0.0))))
+    {
+        mediump float ck = physCloudShadow(rel);
+        L.sun *= ck; L.moon *= ck;
+        bool inside;
+        vis = s.sunVis * physShadowImpl(physShadowCoord(wpos), N, inside, true);
+        if(uParams.y > 0.5 && vis > 0.0) vis *= 1.0 - contactOcclusion(p, d);    // sudah gelap total: contact tak mengubah apa pun
+    }
+    vec3 Edir = (L.sun * ndlS + L.moon * ndlM) * vis;
+    vec3 diff = s.albedo * PHYS_INV_PI * Edir * (1.0 - s.f0);
+    vec3 spec = vec3(0.0);
+#if PHYS_SPECULAR
+    if(!foliage)
+    {
+        highp float a = max(s.roughness * s.roughness, 0.002);
+        highp vec3 H = normalize(L.sunDir + V);
+        highp float NoH = max(dot(Nh, H), 0.0);
+        float VoH = max(dot(V, H), 0.0);
+        highp float sp = physD_GGX(NoH, a) * physV_SmithGGX(NoV, ndlS, a);
+        spec = min(sp, 64.0) * physF_Schlick(s.f0, VoH) * L.sun * ndlS * vis;
+    }
+#endif
+    // ---- lampu titik & bayangan kubus (physPointLights)
+#if IRIS_LIGHTS
+    irisShadeRel = rel;
+    highp vec3 pEd, pLs;
+    physPointLights(s, Nh, N, V, NoV, L.pre, pEd, pLs);
+    diff += s.albedo * PHYS_INV_PI * pEd * (1.0 - s.f0);
+    spec += pLs;
+#endif
+
+    // ---- gabung: radiansi forward + cahaya sekitar x AO frame ini + cahaya langsung (setelah udara)
+    vec3 A = max(a3, 0.0), E = e4.rgb;
+    vec3 Tr = physTransmittance(rel, uCamPos.z);
+#if IRIS_SSR && PHYS_SPECULAR
+    // ---- pantulan layar: satu sinar per piksel. A = (difus sekitar + BRDF x pantulan langit/peta/probe) x oklusi x
+    // udara, ditulis shader benda; bagian pantulannya = A - difus (dihitung ulang dari albedo), diganti isi SSR sebesar
+    // keyakinannya = mix(env, ssr, conf) di shader benda. Tanpa kena: A tidak disentuh
+    if(!foliage)
+    {
+        physSSRTrace(uCamPos.xyz, rel, N, V, s.roughness, vec2(ps) + 0.5);
+        if(irisSSR.a > 0.0)
+        {
+            vec3 k = ao0 * Tr;
+            vec3 Ad = s.albedo * PHYS_INV_PI * physAmbient(L, N) * (1.0 - s.f0) * k;
+            vec3 S = clamp(A - Ad, vec3(0.0), A);
+            // sisa pembulatan pantulan lama (physRound11: |sisa| <= 1/128, biru 1/64) ikut di E: diganti juga, supaya langit
+            // terang yang diganti pantulan gelap tidak meninggalkan bintik
+            vec3 q = A * vec3(1.0 / 128.0, 1.0 / 128.0, 1.0 / 64.0);
+            E -= irisSSR.a * mix(vec3(0.0), E, lessThanEqual(abs(E), q));
+            A += irisSSR.a * (physEnvBRDF(s.f0, NoV, s.roughness) * irisSSR.rgb * k - S);
+        }
+    }
+#endif
+    vec3 D = max(E + A, 0.0) + Tr * (diff + spec);
+    if(uParams.x > 0.0)
+    {
+        float v = upsampleAO(uv, d);
+        float t = min(ao0, physAOMultiBounce(v, metal ? c3 : s.albedo));
+        float k = uParams.x * max(1.0 - t / max(ao0, 1e-3), 0.0);
+        D = max(D - A * k, D * 0.02);
+    }
+    vec3 enc = physSrgbExt(physPreShoulder(physSanitize(D)));
+    o = vec4(c4.rgb + T * enc, 1.0);
+#if PHYS_DEBUG_VIEW == 10 || PHYS_DEBUG_VIEW == 11
+    // tampilan AO: warna layar -> nilai RT sebelum kurva (resolve memasang kurva yang sama)
+    vec3 dc;
+    {
+        float v = uParams.x > 0.0 ? upsampleAO(uv, d) : 1.0;
+#if PHYS_DEBUG_VIEW == 10
+        dc = vec3(min(ao0, physAOMultiBounce(v, metal ? c3 : s.albedo)));
+#else
+        if(uParams.x <= 0.0 || irisAOConf < 0.0) dc = vec3(1.0, 0.0, 0.0);              // tanpa peta / tanpa data
+        else dc = mix(vec3(v, v, 0.0), vec3(v), irisAOConf);                          // kekuningan = keyakinan rendah
+#endif
+    }
+    o = vec4(physSrgbExt(physInvShoulder(vec3(physToLinear(dc)))), 1.0);
+#endif
+}

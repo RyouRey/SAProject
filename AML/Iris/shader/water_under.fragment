@@ -1,0 +1,153 @@
+// Iris - water_under.fragment (WATER.md): kamera menyelam. Yang terlihat di dalam air, per piksel:
+//     L = L_ujung x e^(-K s) + cahaya yang dihamburkan air di sepanjang s
+//   ujung      = benda / dasar (sudah diterangi hdr_deferred; di sini cahayanya dikurangi & dikumpulkan air di atasnya), atau
+//                permukaan air dilihat dari bawah: di dalam kerucut 48,6 derajat dunia atas yang terbias (jendela Snell),
+//                di luarnya cermin sempurna (pantulan dalam total)
+//   hamburan   = 2 K B / pi per meter (B = warna tubuh air water_compose, jadi laut dari atas & dari dalam sama), cahayanya
+//                berkurang menurut kedalaman, terkumpul ke arah matahari (Henyey-Greenstein)
+//   berkas     = bagian langsung hamburan itu x pola cahaya riak & bayangan di sepanjang pandangan (water_shafts)
+precision highp float;
+#include "physics.glsl"
+#include "water_dive.glsl"
+layout(binding = 17) uniform highp sampler2D uShaft;       // water_shafts: x pola x bayangan rata-rata, y panjang pandang (m)
+layout(location = 0) out vec4 o;
+
+// berkas matahari dari water_shafts (1/4 resolusi), hanya dari texel yang panjang pandangnya mirip
+float shafts(vec2 uv, float S)
+{
+    vec2 sz = vec2(textureSize(uShaft, 0)), g = uv * sz - 0.5; ivec2 b = ivec2(floor(g)), m = ivec2(sz) - 1; vec2 f = g - vec2(b); float a = 0.0, sw = 0.0;
+    for(int i = 0; i < 4; ++i)
+    {
+        ivec2 d = ivec2(i & 1, i >> 1); vec2 q = texelFetch(uShaft, clamp(b + d, ivec2(0), m), 0).xy;
+        float w = ((d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y) + 1e-3) / (0.05 + abs(q.y - S) / S);
+        a += q.x * w; sw += w;
+    }
+    return a / sw;
+}
+
+// sinar q + d s (relatif kamera) di kedalaman layar: jarak ke benda yang ditembusnya, -1 = tidak ada di layar. wet: benda di bawah
+// permukaan (setinggi zs) yang dicari, selain itu di atasnya
+float trace(vec3 q, vec3 d, float range, float zs, bool wet, out vec2 u)
+{
+    float a = 0.0, b = 0.0, dz = abs(dot(d, uCF.xyz)); bool hit = false;
+    for(int i = 1; i <= 10 && !hit; ++i)
+    {
+        float k = float(i) * 0.1; a = b; b = range * k * k;
+        vec3 x = q + d * b; float z = dot(x, uCF.xyz);
+        if(z < uP.x) return -1.0;
+        u = vec2(dot(x, uCR.xyz) / uCR.w, dot(x, uCU.xyz) / uCU.w) / z * 0.5 + 0.5;
+        if(min(min(u.x, u.y), min(1.0 - u.x, 1.0 - u.y)) <= 0.0) return -1.0;
+        float g = z - viewZ(ivec2(u * uSz.xy));
+        hit = g > 0.0 && g < 0.3 + 1.5 * dz * (b - a);                     // jauh di depan sinar: benda lain yang menghalangi, lewati
+    }
+    if(!hit) return -1.0;
+    for(int i = 0; i < 5; ++i)
+    {
+        float m = 0.5 * (a + b); vec3 x = q + d * m; float z = max(dot(x, uCF.xyz), 1e-3);
+        vec2 t = vec2(dot(x, uCR.xyz) / uCR.w, dot(x, uCU.xyz) / uCU.w) / z * 0.5 + 0.5;
+        if(z > viewZs(t)) { b = m; u = t; } else a = m;
+    }
+    float h = zs - (uCam.z + rayAt(u).z * viewZs(u));
+    return (wet ? h > 0.0 : h < 0.0) ? b : -1.0;
+}
+float edgeFade(vec2 u) { vec2 e = min(u, 1.0 - u); return smoothstep(0.0, 0.07, min(e.x, e.y)); }
+
+// benda di piksel uv (rel relatif kamera) menurut cahaya yang benar-benar sampai di dalam air
+vec3 submerged(PhysLights L, vec3 lit, vec3 rel, vec2 uv, float hs)
+{
+    vec3 Ta = vec3(physTransmittance(rel, uCam.z)), Sa = vec3(physAtmosphere(vec3(0.0), rel, uCam.z, L));      // udara yang dianggap dunia ada di sana
+    return max(lit - Sa, 0.0) / max(Ta, vec3(0.02)) * downLight(L, rel, uv, clamp(hs - uCam.z - rel.z, 0.0, WATER_MAX_DEPTH), gK, gMss, gB, gLw.z);
+}
+
+// yang dipantulkan ke arah m dari permukaan di w kalau tidak ada di layar: dasar rata setinggi yang di bawah kamera
+vec3 bedBelow(vec2 w, vec3 m, float zs, float sh, float fp)
+{
+    float D = zs - uDive.y;
+    if(D > 60.0) return glow(0.0, m, 400.0, sh);
+    D = max(D, 0.05); float len = D / -m.z, path = D / gLw.z; vec3 alb = uBody.x > 2.5 ? vec3(0.45, 0.50, 0.52) : vec3(0.30, 0.26, 0.20);
+    float c = causticAt(w + m.xy * len + gLw.xy * path, path, gMss, gB, fp + uCam.w * len);
+    return (gEd * (sh * c) * exp(-gK * path) + gEs * exp(-gK * (1.2 * D))) * alb * PHYS_INV_PI * exp(-gK * len) + glow(0.0, m, len, sh);
+}
+
+// permukaan air dari bawah, dilihat ke arah v sejauh t
+vec3 ceiling(PhysLights L, vec3 l, vec3 Sn, vec4 s, vec3 v, float t)
+{
+    vec3 rel = v * t; vec2 w = uCam.xy + rel.xy;
+    float fp = uCam.w * t / sqrt(max(abs(v.z), 0.02)); bool pool = uBody.x > 2.5;
+    vec4 rn = rainRipples(w, fp, physRainOpen(vec3(w, s.x + 1.0)));
+    vec3 rp = ripples(w, fp, gMss) + rn.xyz;
+    float cov = 0.0; vec2 ws = vec2(0.0), fq = w;
+    if(!pool) surfAt(w, shoreAt(w), s.x, cov, ws, fq);
+    vec3 N = normalize(vec3(-clamp(s.yz + rp.xy + ws, -1.2, 1.2), 1.0));
+    float ci = dot(v, N); if(ci < 0.02) { N = normalize(N + v * (0.02 - ci)); ci = max(dot(v, N), 0.02); }
+
+    // Fresnel air -> udara. Riak yang tidak terurai melunakkan tepi jendela
+    float c2 = 1.0 - N_WATER * N_WATER * (1.0 - ci * ci), wd = max(2.5 * sqrt(max(rp.z, 0.0)), 0.004);
+    c2 = c2 > wd ? c2 : c2 < -wd ? 0.0 : (c2 + wd) * (c2 + wd) / (4.0 * wd);
+    float ct = sqrt(c2), rs = (N_WATER * ci - ct) / (N_WATER * ci + ct), rq = (ci - N_WATER * ct) / (ci + N_WATER * ct), F = 0.5 * (rs * rs + rq * rq);
+    bool shIn; float sh = physCloudShadow(rel);
+#if IRIS_SHADOWS
+    sh *= physShadow(physShadowCoord(uCam.xyz + rel), vec3(0.0, 0.0, 1.0), shIn);
+#endif
+    vec3 c = vec3(0.0); vec2 u; float Tp;
+    if(F < 0.99)
+    {
+        float k = max(N_WATER * ci - ct, 0.05); vec3 d = N_WATER * v - k * N;
+        d = normalize(mix(v, vec3(d.xy, max(d.z, 0.01)), uOpt.w));
+        vec3 A = physBackdrop(L, d).rgb;
+#if IRIS_SSR
+        physProbePrepare(uCam.xyz + rel, d, clamp(sqrt(sqrt(max(rp.z, 1e-5))), 0.05, 0.6));
+        A = mix(A, vec3(irisProbe.rgb), float(irisProbe.a));
+#endif
+        if(trace(rel, d, 150.0, s.x, false, u) > 0.0) A = mix(A, underAt(u, Tp), edgeFade(u));
+        // matahari / bulan lewat riak: peluang kemiringan yang membelokkannya tepat ke mata
+        float q = max(k, 0.2), var = rp.z + 2.2e-5 / (q * q) + 0.25 * uCam.w * uCam.w; vec2 ds = (l.xy - d.xy) / q;
+        A += Sn * (sh * min(max(l.z, 0.0) * exp(-dot(ds, ds) / var) / (PHYS_PI * var * q * q), 600.0));
+        c = A * (N_WATER * N_WATER * (1.0 - F));                           // berkas cahaya menyempit di air: radiansinya n^2 kali
+    }
+    if(F > 0.01)
+    {
+        vec3 m = reflect(v, N); m = normalize(vec3(m.xy, min(m.z, -0.02)));
+        float len = trace(rel, m, 25.0, s.x, true, u), e = len > 0.0 ? edgeFade(u) : 0.0;
+        vec3 R = e < 1.0 ? bedBelow(w, m, s.x, sh, fp) : vec3(0.0);
+        if(e > 0.0) R = mix(R, submerged(L, underAt(u, Tp), rayAt(u) * viewZs(u), u, s.x) * exp(-gK * len) + glow(0.0, m, len, sh), e);
+        c += R * F;
+    }
+    if(cov > 0.005)
+    {
+        // buih dari bawah: meneruskan sebagian cahaya, menyebar
+        float thick, fa = lace(fq, cov, fp, thick);
+        c = mix(c, (gEd * sh + gEs) * (PHYS_INV_PI * mix(0.45, 0.2, thick)), fa);
+    }
+    return c;
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec2 uv = (vec2(p) + 0.5) * uSz.zw;
+    float side = uLens.w > 1.5 ? lensSide(uv) : -1.0e3;
+    if(side >= 0.0) discard;                                               // bagian lensa di atas air: water_compose
+    vec3 r = rayAt(uv); float len = length(r); vec3 v = r / len;
+    PhysLights L = physLights();
+
+    vec3 l, Sn; medium(L, l, Sn);
+    float tb = viewZ(p) * len, d0 = max(uLens.x - uCam.z, 0.0); vec4 s; float ts = topDist(uv, v, s);
+    float S = min(min(ts, tb), 400.0), hs = mix(uLens.x, uBody.y, smoothstep(4.0, 30.0, tb));
+
+    vec3 post, E = vec3(0.0); float Tp;
+    vec3 lit = under(p, post, Tp);
+    vec4 raw = texelFetch(uScene, p, 0);
+    if(Tp > 0.99 && raw.a < 0.5) { post = vec3(0.0); lit = physLinearExt(raw.rgb) / exp2(float(PHYS_EV_COMP)); }      // langit yang digambar dunia (matahari, bintang) bukan lapisan
+    if(min(gK.r, min(gK.g, gK.b)) * S < 9.0)                              // lebih jauh: tidak ada yang sampai
+        E = ts < tb ? ceiling(L, l, Sn, s, v, ts) : tb < 5.0e4 ? submerged(L, lit, v * tb, uv, hs) : vec3(0.0);
+    vec3 c = E * exp(-gK * S) + glow(d0, v, S, shafts(uv, S) * physCloudShadow(vec3(0.0)));
+
+    // garis air di lensa: selaput air yang naik di kaca, membelokkan cahaya ke tempat gelap
+    if(side > -uBody.z) c *= mix(0.18, 1.0, smoothstep(0.45, 1.0, -side / uBody.z));
+#if PHYS_DEBUG_VIEW == 1
+    c = physInvShoulder(vec3(physToLinear(v * 0.5 + 0.5))) / exp2(float(PHYS_EV_COMP));
+#endif
+    // lapisan sesudah air (gelembung, percikan): dekat kamera, ikut terserap sedikit
+    o = vec4(post * pow(exp(-gK * min(0.5 * S, 3.0)), vec3(0.4545)) + Tp * physSrgbExt(vec3(physPreShoulder(min(c, 2.0e4)))), raw.a);      // min: exposure kedalaman x matahari tidak melewati half float
+}

@@ -1,0 +1,50 @@
+// Iris - water_shafts.fragment (WATER.md): berkas matahari di dalam air, 1/4 resolusi, sebelum water_under
+//   Riak mengumpulkan cahaya menjadi garis-garis terang (kaustik); di sepanjang air yang dilewatinya garis itu terlihat sebagai
+//   berkas. x = rata-rata (pola cahaya x bayangan) di sepanjang pandangan, dibobot cahaya yang sampai ke mata: 1 = air terang
+//   merata, jadi cahayanya tidak bertambah. y = panjang pandang (m), untuk memperbesar tanpa merembes di tepi benda
+precision highp float;
+#include "physics.glsl"
+#include "water_dive.glsl"
+layout(location = 0) out vec4 o;
+
+// petak kaustik diperbesar 1/k kali. b = hamburan yang mengaburkan pola selebar itu, fp = tapak sampel (m)
+float beam(vec2 q, float path, float fp, float k, float b, vec2 shift)
+{
+    k *= uCaustic.x;
+    float X = 0.25 * path * sqrt(0.8 * gMss) * k;
+    float i = clamp(log2(max(X, 1e-6) / 0.0025) * 0.756471, 0.0, 3.0), over = max(X * X - 0.0390625 * 0.0390625, 0.0), blur = path * path * (0.0125 * gMss + 2.2e-5) * k * k;
+    vec4 w = max(1.0 - abs(vec4(i) - vec4(0.0, 1.0, 2.0, 3.0)), 0.0);
+    vec2 u = vec2(dot(q, uCaustic.yz), dot(q, vec2(-uCaustic.z, uCaustic.y))) * k + shift;
+    float c = dot(textureLod(uDyn, vec3(u, 0.0), floor(log2(max(max(fp * k, 2.0 * sqrt(blur + over)) * 256.0, 1.0)) + 0.5)), w);      // mip bulat: satu cuplikan bilinear
+    return (c - 1.0) * min(X / 0.0025, 1.0) * exp(-b * path);
+}
+
+void main()
+{
+    vec2 uv = gl_FragCoord.xy * uP.zw;                                     // zw = 1 / ukuran target ini
+    vec3 r = rayAt(uv); float len = length(r); vec3 v = r / len, l, Sn;
+    medium(physLights(), l, Sn);
+    vec4 s; float S = min(min(topDist(uv, v, s), viewZ(ivec2(uv * uSz.xy)) * len), 400.0);
+    o = vec4(1.0, S, 0.0, 0.0);
+    const int N = 64;
+    float d0 = max(uLens.x - uCam.z, 0.0), kg = dot(gK, vec3(0.2, 0.5, 0.3)), rng = min(S, 3.0 / kg), a = 0.0, sw = 0.0;
+    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uBody.w * 5.588238, vec2(0.06711056, 0.00583715))));
+    float lat = 0.6 * length(cross(v, gLw)) * rng * 2.0 / float(N);        // lebar satu langkah melintang berkas (mip: sigma kotak = 0,29 lebarnya)
+    bool on = uCaustic.x > 0.0 && uDive.x > 0.0; float shade = 1.0;
+    for(int i = 0; i < N; ++i)
+    {
+        float x = (float(i) + j) / float(N), t = rng * x * x, d = max(d0 - v.z * t, 0.0), path = d / gLw.z, w = x * exp(-kg * (t + path));
+        vec3 q = v * t; float c = 1.0;
+        if(on)
+        {
+            // riak pendek mengumpulkan cahaya di dekat permukaan, gelombang 3x lebih panjang lebih dalam
+            vec2 e = uCam.xy + q.xy + gLw.xy * path; float fp = max(lat * x, uCam.w * t * 2.0), m = smoothstep(2.0, 9.0, path);
+            c = m < 1.0 ? (1.0 - m) * beam(e, path, fp, 1.0, gB, vec2(0.0)) : 0.0;
+            if(m > 0.0) c += m * beam(e, path, fp, 0.3333333, 0.4 * gB, uDive.zw);
+            c = max(1.0 + c * uCaustic.w * uDive.x, 0.0);
+        }
+        if((i & 1) == 0) shade = physShadowTap(uCam.xyz + q);
+        a += w * c * shade; sw += w;
+    }
+    if(sw > 0.0) o.x = a / sw;
+}

@@ -1,0 +1,12 @@
+// Iris - water_surface.fragment: x tinggi permukaan (m), yz kemiringan ombak, w jenis: 0 bukan air, 1..2 laut & sungai
+//   (1 + keterbukaan), 3 = kolam (kedalaman terbatas di water.dat)
+precision highp float;
+in vec3 vS;
+in vec4 vP;
+flat in vec3 vCut;
+layout(location = 0) out vec4 o;
+void main()
+{
+    if(dot(vCut, vec3(vP.xy, 1.0)) < 0.0) discard;
+    o = vec4(vS, vP.w > 0.5 ? 3.0 : 1.0 + vP.z);
+}

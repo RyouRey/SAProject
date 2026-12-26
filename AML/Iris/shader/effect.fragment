@@ -1,0 +1,144 @@
+#version 320 es
+// Iris - fragment shader (kode asli GTA SA 2.10: RQShader::BuildPixelSource)
+//
+// Isi file ini = semua baris pixel shader asli game, ditulis ulang ke GLSL ES 3.20.
+// Perubahan yang WAJIB karena versi 320:
+//   varying -> in,  texture2D -> texture,  gl_FragColor -> fragColor (out, location 0)
+//   "fcolor = 0.0;" asli tidak valid di GLSL ES -> fcolor = vec4(0.0);
+// Logika tidak diubah. Makro IRIS_* disuntikkan Iris per kombinasi flag
+// (lihat komentar di file .vertex). Nilai ambang alpha test asli: IRIS_ALPHA_REF.
+
+precision mediump float;
+#include "physics.glsl"
+#if IRIS_PD_Diffuse
+uniform sampler2D Diffuse;
+#endif
+#if IRIS_PD_Out_Tex0
+in mediump vec2 Out_Tex0;
+#endif
+#if IRIS_PD_EnvMap
+uniform sampler2D EnvMap;
+#endif
+#if IRIS_PD_EnvMapCoefficient
+uniform lowp float EnvMapCoefficient;
+#endif
+#if IRIS_PD_Out_Tex1
+in mediump vec2 Out_Tex1;
+#endif
+#if IRIS_PD_Out_Refl
+in mediump vec3 Out_Refl;
+#endif
+#if IRIS_PD_DetailTiling
+uniform float DetailTiling;
+#endif
+#if IRIS_PD_Out_FogAmt
+in mediump float Out_FogAmt;
+#endif
+#if IRIS_PD_FogColor
+uniform lowp vec3 FogColor;
+#endif
+#if IRIS_PD_Out_Color
+in lowp vec4 Out_Color;
+#endif
+#if IRIS_PD_Out_Spec
+in lowp vec3 Out_Spec;
+#endif
+#if IRIS_PD_AlphaModulate
+uniform lowp float AlphaModulate;
+#endif
+#if IRIS_PD_Out_WaterDetail
+in mediump vec2 Out_WaterDetail;
+#endif
+#if IRIS_PD_Out_WaterDetail2
+in mediump vec2 Out_WaterDetail2;
+#endif
+#if IRIS_PD_Out_WaterAlphaBlend
+in mediump float Out_WaterAlphaBlend;
+#endif
+layout(location = 0) out vec4 fragColor;
+void main()
+{
+lowp vec4 fcolor;
+#if IRIS_P_DIFFUSE == 1
+lowp vec4 diffuseColor = texture(Diffuse, Out_Tex0, -1.5);
+#elif IRIS_P_DIFFUSE == 2
+lowp vec4 diffuseColor = texture(Diffuse, Out_Tex0);
+#elif IRIS_P_DIFFUSE == 3
+lowp vec4 diffuseColor = texture(Diffuse, Out_Tex0, -0.5);
+#endif
+#if IRIS_P_FCOLOR_DIFFUSE
+fcolor = diffuseColor;
+#endif
+#if IRIS_P_WATERDETAIL
+float waterDetail = texture(EnvMap, Out_WaterDetail IRIS_BIAS(-1.0)).x + texture(EnvMap, Out_WaterDetail2 IRIS_BIAS(-1.0)).x;
+#endif
+#if IRIS_P_WATERMUL
+fcolor *= vec4(Out_Color.xyz * waterDetail * 1.1, Out_Color.w);
+#endif
+#if IRIS_P_DETAILMUL
+fcolor *= vec4(Out_Color.xyz * texture(EnvMap, Out_Tex0.xy * DetailTiling IRIS_BIAS(-0.5)).xyz * 2.0, Out_Color.w);
+#endif
+#if IRIS_P_MULCOLOR
+fcolor *= Out_Color;
+#endif
+#if IRIS_P_WATERALPHA
+fcolor.a += Out_WaterAlphaBlend;
+#endif
+#if IRIS_P_ENVTEX1
+fcolor.xyz = mix(fcolor.xyz, texture(EnvMap, Out_Tex1).xyz, EnvMapCoefficient);
+#endif
+#if IRIS_P_COLORONLY
+fcolor = Out_Color;
+#endif
+#if IRIS_P_ZERO
+fcolor = vec4(0.0);
+#endif
+#if IRIS_P_SPHERE
+vec2 ReflPos = normalize(Out_Refl.xy) * (Out_Refl.z * 0.5 + 0.5);
+#endif
+#if IRIS_P_SPHERE_REMAP
+ReflPos = (ReflPos * vec2(0.5,0.5)) + vec2(0.5,0.5);
+#endif
+#if IRIS_P_REFLTEX
+lowp vec4 ReflTexture =  texture(EnvMap, ReflPos);
+#endif
+#if IRIS_P_REFLMIX
+fcolor.xyz = mix(fcolor.xyz,ReflTexture.xyz, EnvMapCoefficient);
+#endif
+#if IRIS_P_REFLALPHA
+fcolor.w += ReflTexture.b * 0.125;
+#endif
+#if IRIS_P_SPEC
+fcolor.xyz += Out_Spec;
+#endif
+#if IRIS_P_FOG
+fcolor.xyz = mix(fcolor.xyz, FogColor, Out_FogAmt);
+#endif
+#if IRIS_P_BRIGHTEN
+fcolor.xyz += fcolor.xyz * 0.5;
+#endif
+fragColor = fcolor;
+#if IRIS_P_ALPHA_FROM_COLOR && IRIS_P_ALPHA_FROM_COLOR_FIRST
+fragColor.a = Out_Color.a;
+#endif
+#if IRIS_P_ALPHATEST == 1
+if (diffuseColor.a < IRIS_ALPHA_REF) { discard; }
+#elif IRIS_P_ALPHATEST == 2
+if (fragColor.a < IRIS_ALPHA_REF) { discard; }
+#endif
+#if IRIS_SHADOWS
+if(physShadowCasting())                      // pass bayangan: hanya alpha test, kaca tipis tidak menghalangi cahaya
+{
+    if(fragColor.a < 0.4) { discard; }
+    fragColor = vec4(0.0);
+    return;
+}
+#endif
+#if IRIS_P_ALPHA_FROM_COLOR && !IRIS_P_ALPHA_FROM_COLOR_FIRST
+fragColor.a = Out_Color.a;
+#endif
+#if IRIS_P_ALPHAMOD
+fragColor.a *= AlphaModulate;
+#endif
+fragColor = irisFinalOut(fragColor);
+}

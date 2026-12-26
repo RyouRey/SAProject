@@ -1,0 +1,43 @@
+// Iris - sky_stars.vertex: bintang fisika (Yale Bright Star Catalog, J2000)
+// Posisi: vektor ekuator -> dunia (waktu sideris lokal & lintang, math/skyobj EqToWorld) -> layar dengan kamera
+// dunia frame ini (sky_view.glsl).
+precision highp float;
+#include "sky.glsl"
+#include "sky_view.glsl"
+layout(location = 0) in vec3 aDir;      // ekuator J2000, satuan
+layout(location = 1) in vec4 aStar;     // rgb iluminansi di luar atmosfer (mikro-lux), w magnitudo V
+uniform mat3 uEqToWorld;
+uniform vec4 uStarP;                    // x sudut ruang 1 piksel (sr), y sigma (px), z kedip, w batas magnitudo
+uniform vec4 uMoonP;                    // xyz arah bulan, w cos jari-jari tutupan (>1 = tanpa bulan)
+out mediump vec3 vRad;                  // radiansi pre-exposed total titik (per piksel kalau terkumpul di 1 piksel)
+out mediump vec2 vSize;                 // x sigma (px), y ukuran titik (px)
+flat out highp vec3 vDir;               // arah bintang (dunia)
+void main()
+{
+    vec3 w = uEqToWorld * aDir;
+    vec4 p = skyProject(w);
+    vDir = w;
+    bool hide = w.z < -0.035 || p.x > 1.5 || aStar.w > uStarP.w || dot(w, uMoonP.xyz) > uMoonP.w;
+    vSize = vec2(uStarP.y, ceil(uStarP.y * 6.0));
+    if(hide)
+    {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 1.0;
+        vRad = vec3(0.0);
+        return;
+    }
+    gl_Position = p;
+    gl_PointSize = vSize.y;
+
+    vec3 E = aStar.rgb * 1e-6 * skyTransmit(w.z);
+    // sintilasi: makin dekat horizon (udara lebih tebal) makin kuat
+    float tw = 1.0;
+#if IRIS_PHYSICS_AVAILABLE
+    float m = min(skyAirmass(w.z), 6.0);
+    float ph = dot(aDir, vec3(127.1, 311.7, 74.7));
+    float t = cwTime.w;
+    tw = 1.0 + uStarP.z * (m / 6.0 + 0.1) * (0.6 * sin(t * 7.3 + ph) + 0.4 * sin(t * 13.1 + ph * 1.7));
+#endif
+    PhysLights L = physLights();
+    vRad = vec3(E * max(tw, 0.0) / uStarP.x * L.pre);
+}

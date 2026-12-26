@@ -1,0 +1,126 @@
+// Iris - gtao.fragment: ground-truth ambient occlusion (Jimenez, Wu, Pesce, Jarabo 2016; XeGTAO)
+//
+// Per piksel peta AO: titik P di ruang pandang (x kanan, y atas, z = jarak ke depan, meter) dari kedalaman
+// game. Untuk tiap irisan (bidang lewat arah pandang V dan arah layar omega) dicari sudut horizon di kedua
+// sisi sejauh jari-jari dunia, lalu visibilitas berbobot kosinus terhadap normal diintegralkan analitik:
+//   a = 1/4 (-cos(2 h1 - n) + cos n + 2 h1 sin n) + 1/4 (-cos(2 h2 - n) + cos n + 2 h2 sin n)
+// Rata-rata irisan (x panjang normal terproyeksi) = bagian cahaya langit seragam yang sampai ke permukaan
+// (1 = terbuka). Permukaan datar tanpa penghalang = 1 untuk sudut pandang mana pun.
+// Keluaran RG16F: r visibilitas (belum dijepit, 0..2), g kedalaman linear (m) untuk cek reproyeksi.
+precision highp float;
+precision highp int;
+layout(binding = 0) uniform highp sampler2D uDepth;   // kedalaman game resolusi penuh (salinan)
+uniform vec4 uProj;     // x, y view window (tan setengah sudut), z near, w far (m)
+uniform vec4 uSize;     // xy ukuran kedalaman, zw ukuran peta AO
+uniform vec4 uParams;   // x jari-jari dunia (m), y jumlah irisan, z langkah per sisi, w nomor frame
+uniform vec4 uParams2;  // x batas jari-jari layar (texel AO), y pangkat (kekuatan), z & w jarak pudar (m)
+layout(location = 0) out vec2 oAO;
+
+const float PI = 3.14159265;
+const float HALF_PI = 1.57079633;
+
+float linDepth(float z) { return uProj.z * uProj.w / (uProj.w - z * (uProj.w - uProj.z)); }
+
+vec3 viewPos(ivec2 px)
+{
+    float d = linDepth(texelFetch(uDepth, px, 0).r);
+    vec2 ndc = (vec2(px) + 0.5) / uSize.xy * 2.0 - 1.0;
+    return vec3(ndc * uProj.xy * d, d);
+}
+
+// noise gradien bersela (Jimenez 2014): pola 2D rendah frekuensi rendah, cocok dengan penghalus 3x3
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+void main()
+{
+    ivec2 ao = ivec2(gl_FragCoord.xy);
+    vec2 scale = uSize.xy / uSize.zw;
+    ivec2 maxPx = ivec2(uSize.xy) - 1;
+    ivec2 c = min(ivec2(vec2(ao) * scale), maxPx);
+    float z = texelFetch(uDepth, c, 0).r;
+    if(z >= 1.0) { oAO = vec2(1.0, uProj.w); return; }               // langit
+
+    vec3 P = viewPos(c);
+    float d = P.z;
+    float fade = 1.0 - smoothstep(uParams2.z, uParams2.w, d);
+    float R = uParams.x;
+    float rpx = R * 0.5 * uSize.w / (uProj.y * d);                    // jari-jari dunia di layar (texel AO)
+    if(fade <= 0.0 || rpx < 1.0) { oAO = vec2(1.0, d); return; }
+    rpx = min(rpx, uParams2.x);
+
+    // normal dari kedalaman: sisi dengan beda kedalaman lebih kecil (tidak melintasi tepi benda)
+    vec3 Pl = viewPos(max(c - ivec2(1, 0), ivec2(0)));
+    vec3 Pr = viewPos(min(c + ivec2(1, 0), maxPx));
+    vec3 Pd = viewPos(max(c - ivec2(0, 1), ivec2(0)));
+    vec3 Pu = viewPos(min(c + ivec2(0, 1), maxPx));
+    vec3 dxa = Pr - P, dxb = P - Pl, dya = Pu - P, dyb = P - Pd;
+    vec3 dx = ((abs(dxa.z) < abs(dxb.z) && dot(dxa, dxa) > 0.0) || dot(dxb, dxb) == 0.0) ? dxa : dxb;
+    vec3 dy = ((abs(dya.z) < abs(dyb.z) && dot(dya, dya) > 0.0) || dot(dyb, dyb) == 0.0) ? dya : dyb;
+    vec3 N = cross(dy, dx);
+    vec3 V = normalize(-P);
+    N = dot(N, N) > 1e-20 ? normalize(N) : V;
+    if(dot(N, V) < 0.0) N = -N;
+
+    int dirs = int(uParams.y + 0.5), steps = int(uParams.z + 0.5);
+    float falloffRange = 0.615 * R;
+    float falloffMul = -1.0 / falloffRange;
+    float falloffAdd = (R - falloffRange) / falloffRange + 1.0;
+    float n1 = fract(ign(vec2(ao)) + uParams.w * 0.618034);
+    float n2 = fract(ign(vec2(ao) + vec2(17.0, 59.0)) + uParams.w * 0.7548777);
+    float minS = 1.0 / rpx;                                          // langkah pertama minimal 1 texel AO
+    vec2 cc = vec2(c) + 0.5;
+
+    float vis = 0.0;
+    for(int i = 0; i < 4; ++i)
+    {
+        if(i >= dirs) break;
+        float phi = (float(i) + n1) * PI / float(dirs);
+        vec2 omega = vec2(cos(phi), sin(phi));
+        vec3 dirV = vec3(omega, 0.0);
+        vec3 ortho = dirV - dot(dirV, V) * V;
+        vec3 axis = normalize(cross(dirV, V));
+        vec3 projN = N - axis * dot(N, axis);
+        float projLen = length(projN);
+        float signN = dot(ortho, projN) >= 0.0 ? 1.0 : -1.0;
+        float cosN = clamp(dot(projN, V) / max(projLen, 1e-6), 0.0, 1.0);
+        float n = signN * acos(cosN);
+        float low0 = cos(n + HALF_PI), low1 = cos(n - HALF_PI);
+        float hc0 = low0, hc1 = low1;
+        for(int j = 0; j < 8; ++j)
+        {
+            if(j >= steps) break;
+            float s = (float(j) + n2) / float(steps);
+            s = s * s + minS;
+            vec2 off = omega * (s * rpx) * scale;                     // piksel kedalaman
+            ivec2 p0 = ivec2(floor(cc + off)), p1 = ivec2(floor(cc - off));
+            if(all(greaterThanEqual(p0, ivec2(0))) && all(lessThanEqual(p0, maxPx)))
+            {
+                vec3 S = viewPos(p0) - P;
+                float l = length(S);
+                float shc = mix(low0, dot(S, V) / max(l, 1e-6), clamp(l * falloffMul + falloffAdd, 0.0, 1.0));
+                hc0 = max(hc0, shc);
+            }
+            if(all(greaterThanEqual(p1, ivec2(0))) && all(lessThanEqual(p1, maxPx)))
+            {
+                vec3 S = viewPos(p1) - P;
+                float l = length(S);
+                float shc = mix(low1, dot(S, V) / max(l, 1e-6), clamp(l * falloffMul + falloffAdd, 0.0, 1.0));
+                hc1 = max(hc1, shc);
+            }
+        }
+        float h0 = -acos(clamp(hc1, -1.0, 1.0));
+        float h1 =  acos(clamp(hc0, -1.0, 1.0));
+        h0 = n + clamp(h0 - n, -HALF_PI, HALF_PI);
+        h1 = n + clamp(h1 - n, -HALF_PI, HALF_PI);
+        float sn = sin(n);
+        float a0 = (cosN + 2.0 * h0 * sn - cos(2.0 * h0 - n)) * 0.25;
+        float a1 = (cosN + 2.0 * h1 * sn - cos(2.0 * h1 - n)) * 0.25;
+        vis += projLen * (a0 + a1);
+    }
+    // TIDAK dijepit ke 1 di sini: satu irisan pada permukaan miring bisa > 1 (irisan lain < 1), rata-rata semua
+    // arah = tepat 1 untuk permukaan terbuka. Menjepit per piksel membuat lantai yang dilihat miring jadi gelap.
+    // Penjepitan ke 0..1 baru di shader fisika setelah penghalus & riwayat.
+    vis = clamp(vis / float(dirs), 0.0, 2.0);
+    vis = max(pow(vis, uParams2.y), 0.03);
+    oAO = vec2(mix(1.0, vis, fade), d);
+}

@@ -1,0 +1,18 @@
+// Iris - water_caustic.vertex (WATER.md): permukaan air sebagai jaring, tiap titik digeser ke tempat sinar terbiasnya jatuh di dasar.
+//   Sinar tegak yang menembus kemiringan s dibelokkan (1 - 1/n) s = 0,25 s ke arah menanjak: puncak riak = lensa cembung.
+//   Empat kedalaman sekaligus (satu per kanal): geseran rata-rata uX petak per satuan kemiringan
+precision highp float;
+precision highp int;
+const int N = 96, M = 14, W = N + 2 * M + 1;              // = feature/water/caustic
+layout(binding = 0) uniform highp sampler2D uS;
+uniform vec4 uX;
+out vec2 vO;                // letak asal di permukaan (texel peta)
+flat out vec4 vC;
+void main()
+{
+    ivec2 g = ivec2(gl_VertexID % W, gl_VertexID / W) - M;
+    vec2 o = vec2(g) / float(N), p = o + uX[gl_InstanceID] * texelFetch(uS, (g + N) % N, 0).xy;
+    vO = o * 256.0;
+    vC = vec4(gl_InstanceID == 0, gl_InstanceID == 1, gl_InstanceID == 2, gl_InstanceID == 3);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}

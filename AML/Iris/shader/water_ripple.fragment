@@ -1,0 +1,11 @@
+// Iris - water_ripple.fragment (WATER.md, kaustik): kemiringan riak satu petak berulang, jumlah gelombang sinus (math/water RippleWaves)
+precision highp float;
+uniform vec4 uW[40];        // gelombang per petak x, y, kemiringan / |k|, fase
+uniform float uN;           // titik per sisi petak
+layout(location = 0) out vec4 o;
+void main()
+{
+    vec2 p = floor(gl_FragCoord.xy) / uN, s = vec2(0.0);
+    for(int i = 0; i < 40; ++i) s += uW[i].xy * (uW[i].z * cos(6.28318531 * fract(dot(uW[i].xy, p)) + uW[i].w));
+    o = vec4(s, 0.0, 0.0);
+}

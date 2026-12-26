@@ -1,0 +1,11 @@
+// Iris - water_rain.fragment: cincin satu tetes (= math/water RainSlope). xy kemiringan, z kuadratnya, w percikan di titik jatuh
+precision highp float;
+in vec2 vD;
+flat in vec3 vA;
+layout(location = 0) out vec4 o;
+void main()
+{
+    float r = length(vD), age = vA.x, x = (r - 0.01 - 0.18 * age) / (0.010 + 0.018 * age);
+    float s = vA.y * vA.z * exp(-x * x) * sin(150.0 * (r - 0.26 * age)) * sqrt(0.02 / (r + 0.02)) * min(age * 25.0, 1.0) * (1.0 - age);
+    o = vec4(vD / max(r, 1e-4) * s, s * s, vA.y * exp(-r * r * 6000.0) * max(1.0 - age * 9.0, 0.0));
+}

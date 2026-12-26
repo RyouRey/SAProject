@@ -1,0 +1,48 @@
+// Iris - cloud_map.fragment: peta awan menurut arah (azimut melingkar x elevasi rapat di horizon), satu petak per draw
+//   sinar dari kamera menembus lapisan awan (cloudMarch, cloud.glsl) lalu cirrus. Keluaran: rgb radiansi per iluminansi acuan
+//   (tidak bergantung exposure), a transmisi ke langit di belakang awan. Dicampur dengan peta sebelumnya yang sudah digeser
+//   sesuai gerak kamera & angin (jitter langkah menjadi halus).
+precision highp float;
+#define IRIS_CLOUD_MARCH 1
+#include "cloud.glsl"
+layout(binding = 3) uniform highp sampler2D uHist;        // peta sebelumnya
+uniform vec4 uTile;         // xy asal petak (texel), zw 1 / ukuran peta
+uniform vec4 uH;            // xyz geser asal peta sebelumnya (m), w bobot hasil baru (1 = tanpa riwayat)
+layout(location = 0) out vec4 o;
+
+vec3 texelDir(vec2 uv)
+{
+    float u = uv.y * uv.y, z = u * (2.0 - u), a = uv.x * 4.0;
+    vec2 d = a < 1.0 ? vec2(1.0 - a, a) : a < 2.0 ? vec2(1.0 - a, 2.0 - a) : a < 3.0 ? vec2(a - 3.0, 2.0 - a) : vec2(a - 3.0, a - 4.0);
+    return vec3(normalize(d) * sqrt(max(1.0 - z * z, 0.0)), z);
+}
+void main()
+{
+    vec2 px = floor(gl_FragCoord.xy) + uTile.xy;
+    vec3 v = texelDir((px + 0.5) * uTile.zw);
+    vec3 J = cloudAir(v);                                 // udara jauh = langit di arah itu (sama dengan kabut dunia)
+    float footprint = uTile.w * 2.2, dist;                // rad per texel (kira-kira)
+    o = vec4(0.0, 0.0, 0.0, 1.0);
+    vec2 span = cloudSpan(uO.z, v.z);
+    if(span.x >= uW.z)
+    {
+        // lebih jauh dari jarak hitung: tutupan awan sudah larut dalam udara
+        o.a = 1.0 - clamp((1.0 - uC1.x) * 1.1, 0.0, 1.0);
+        o.rgb = J * (1.0 - o.a);
+    }
+    else if(uC1.x < 1.0 && span.y > span.x)
+    {
+        float t1 = min(span.y, span.x + 14000.0), n = mix(26.0, 14.0, smoothstep(0.05, 0.6, v.z));
+        o = cloudMarch(v, span.x, t1, (t1 - span.x) / n, 0.0, 0.25, fract(cloudIGN(px) + uO.w), footprint, J, dist);
+    }
+    o = cloudCirrus(o, v, footprint, J);
+    o.rgb = min(o.rgb, vec3(200.0));
+    if(uH.w < 1.0)
+    {
+        // titik awan yang sama di peta sebelumnya (kamera & angin sudah bergeser)
+        vec3 d = normalize(v + uH.xyz / cloudHit(uO.z, max(uEA.w, uO.z + 120.0), v.z).x);
+        float z = clamp(d.z, 0.0, 1.0), p = d.x / max(abs(d.x) + abs(d.y), 1e-6);
+        vec4 hst = textureLod(uHist, vec2((d.y >= 0.0 ? 1.0 - p : 3.0 + p) * 0.25, sqrt(z / (1.0 + sqrt(1.0 - z)))), 0.0);
+        o = mix(hst, o, uH.w);
+    }
+}

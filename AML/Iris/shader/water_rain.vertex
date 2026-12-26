@@ -1,0 +1,23 @@
+// Iris - water_rain.vertex (WATER.md, riak hujan): satu persegi per tetes di petak 2 m yang berulang. Tiap tetes hidup 1 detik,
+//   lalu jatuh di tempat lain. Yang melewati tepi petak digambar lagi di sisi seberangnya
+precision highp float;
+precision highp int;
+uniform vec4 uR;            // x waktu (dtk), y amplitudo kemiringan, z jumlah tetes
+out vec2 vD;                // dari pusat tetes (m)
+flat out vec3 vA;           // umur (dtk), kekuatan, y amplitudo
+float rnd(inout uint s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return float(s >> 8) / 16777216.0; }
+void main()
+{
+    int drop = gl_InstanceID >> 2, copy = gl_InstanceID & 3;
+    uint s = uint(drop) * 747796405u + 2891336453u; rnd(s); rnd(s);
+    float t = uR.x + rnd(s), n = floor(t), age = t - n;
+    s = (uint(drop) * 1664525u + 1013904223u) ^ (uint(n) * 2654435761u); if(s == 0u) s = 1u; rnd(s); rnd(s);
+    vec2 p = vec2(rnd(s), rnd(s)); float str = 0.5 + rnd(s);
+    float R = (0.01 + 0.18 * age + 2.6 * (0.010 + 0.018 * age)) / 2.0;     // sejauh cincinnya, satuan petak
+    vec2 q = vec2((gl_VertexID & 1) == 0 ? -1.0 : 1.0, (gl_VertexID & 2) == 0 ? -1.0 : 1.0);
+    vec2 side = vec2(p.x < 0.5 ? 1.0 : -1.0, p.y < 0.5 ? 1.0 : -1.0) * vec2(copy & 1, copy >> 1);
+    vec2 c = p + side;
+    vD = q * R * 2.0; vA = vec3(age, str, uR.y);
+    bool off = any(lessThan(c + R, vec2(0.0))) || any(greaterThan(c - R, vec2(1.0))) || float(drop) >= uR.z;
+    gl_Position = off ? vec4(2.0, 2.0, 2.0, 1.0) : vec4((c + q * R) * 2.0 - 1.0, 0.0, 1.0);
+}

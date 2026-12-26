@@ -1,0 +1,27 @@
+// Iris - ssr_capture.fragment: peta frame ini untuk pantulan layar frame berikutnya (SSR.md)
+// rgb = radiansi linear pre-exposed (RT didekode, tanpa kompensasi EV), a = kedalaman pandang (m). Setengah resolusi:
+// warna = rata-rata 2x2, kedalaman = yang paling dekat (benda tipis tidak hilang dari pantulan).
+precision highp float;
+#include "physics.glsl"
+layout(binding = 0) uniform highp sampler2D uScene;   // salinan RT (sRGB diperluas)
+layout(binding = 1) uniform highp sampler2D uDepth;   // kedalaman frame ini
+uniform vec4 uProj;     // x near, y far, z 2^-EVcomp
+layout(location = 0) out vec4 o;
+
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy) * 2;
+    ivec2 sz = textureSize(uScene, 0) - 1, dsz = textureSize(uDepth, 0) - 1;
+    vec3 c = vec3(0.0);
+    float zw = 1.0;
+    for(int j = 0; j < 2; ++j)
+    for(int i = 0; i < 2; ++i)
+    {
+        ivec2 q = p + ivec2(i, j);
+        c += physLinearExt(texelFetch(uScene, min(q, sz), 0).rgb);
+        zw = min(zw, texelFetch(uDepth, min(q, dsz), 0).r);
+    }
+    float n = uProj.x, f = uProj.y;
+    float d = zw >= 0.99999 ? 6.0e4 : n * f / max(f - zw * (f - n), 1e-6);
+    o = vec4(min(c * 0.25 * uProj.z, vec3(6.0e4)), min(d, 6.0e4));
+}

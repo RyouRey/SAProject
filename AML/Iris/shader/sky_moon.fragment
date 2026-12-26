@@ -1,0 +1,32 @@
+// Iris - sky_moon.fragment: bulan sebagai bola dengan pantulan Lommel-Seeliger
+//   fase    : dari arah matahari sungguhan (WorldState), sisi terang selalu menghadap matahari
+//   wajah   : peta maria selenografis, utara bulan ke kutub utara langit (berputar sepanjang malam)
+//   energi  : uMoonL = iradiansi bulan WorldState / (sudut ruang nyata x rata-rata bentuk) -> jumlah piringan =
+//             cahaya bulan yang juga menerangi dunia (sudah ekstingsi atmosfer & awan)
+//   mata    : uMoonL.w = adaptasi lokal (bagian terang tetap berdetail di malam hari), 1 = kamera murni
+precision highp float;
+#include "sky.glsl"
+uniform vec3 uMoonDir, uMoonRight, uMoonUp;
+uniform vec4 uMoonL;
+in vec2 vLocal;
+layout(location = 0) out vec4 fragColor;
+void main()
+{
+    float r = length(vLocal);
+    float cover = clamp((1.0 - r) / max(fwidth(r), 1e-4) + 0.5, 0.0, 1.0);      // tepi halus
+    if(cover <= 0.0) discard;
+    vec2 q = r > 0.999 ? vLocal / r * 0.999 : vLocal;
+    vec3 nL = vec3(q, sqrt(max(1.0 - dot(q, q), 0.0)));                       // kanan, utara, ke pengamat
+    vec3 sunL = vec3(0.0, 0.0, -1.0);
+#if IRIS_PHYSICS_AVAILABLE
+    vec3 s = normalize(cwSunDir.xyz);
+    sunL = vec3(dot(s, uMoonRight), dot(s, uMoonUp), -dot(s, uMoonDir));
+#endif
+    float mu0 = dot(nL, sunL), mu = nL.z;
+    float ls = mu0 > 0.0 ? mu0 / (mu0 + mu + 1e-4) : 0.0;
+    vec3 L = uMoonL.rgb * (ls * skyMoonAlbedo(nL) * uMoonL.w * skyCloud(uMoonDir));
+    fragColor = vec4(skyDisplayAdd(vec3(skyBackground(uMoonDir)), L) * cover, 0.0);
+#if IRIS_DEFERRED
+    irisDefOut1 = vec4(0.0); irisDefOut2 = vec4(0.0); irisDefOut3 = vec4(0.0); irisDefOut4 = vec4(0.0);   // G-buffer tetap (blending tambah)
+#endif
+}

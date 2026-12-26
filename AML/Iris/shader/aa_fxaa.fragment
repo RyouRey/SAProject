@@ -1,0 +1,86 @@
+// Iris - aa_fxaa.fragment: anti-aliasing tepi setelah tone mapping ([AntiAliasing] FXAA=1)
+//   FXAA jenis kualitas, ditulis ulang untuk pass layar penuh Iris:
+//   1. kontras luma tanda tambah 3x3 di bawah ambang -> piksel tidak disentuh (area rata & dither tetap sama persis)
+//   2. arah tepi (mendatar / tegak) dari turunan kedua 3 kolom/baris; sisi tepi = tetangga dengan beda luma terbesar
+//   3. dari batas piksel, tepi ditelusuri ke dua arah (12 langkah, makin jauh makin panjang) sampai luma berubah
+//   4. jarak ke ujung terdekat / panjang tepi -> geser satu sampel bilinear tegak lurus tepi (tangga jadi gradasi
+//      sesuai kemiringan garis), ditambah koreksi sub-piksel untuk detail lebih kecil dari satu piksel
+//   Masukan & keluaran = nilai layar 0..1 (luma perseptual, sesudah kurva layar).
+precision highp float;
+layout(binding = 0) uniform highp sampler2D uSrc;   // salinan RT setelah resolve
+uniform vec4 uView;     // xy awal viewport di RT, zw 1 / ukuran
+layout(location = 0) out vec4 o;
+
+const float EDGE_MIN = 0.0312;   // kontras minimum mutlak
+const float EDGE_REL = 0.125;    // kontras minimum relatif terhadap luma maksimum sekitar
+const float SUBPIX   = 0.75;     // kekuatan koreksi sub-piksel
+
+float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+float lumAt(vec2 uv) { return lum(textureLod(uSrc, uv, 0.0).rgb); }
+
+void main()
+{
+    vec2 px = uView.zw;
+    vec2 uv = (gl_FragCoord.xy - uView.xy) * px;
+    vec4 c = textureLod(uSrc, uv, 0.0);
+    float lM = lum(c.rgb);
+    float lN = lumAt(uv + vec2(0.0, px.y)), lS = lumAt(uv - vec2(0.0, px.y));
+    float lE = lumAt(uv + vec2(px.x, 0.0)), lW = lumAt(uv - vec2(px.x, 0.0));
+    float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
+    float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
+    float range = lMax - lMin;
+    if(range < max(EDGE_MIN, lMax * EDGE_REL)) { o = c; return; }
+
+    float lNE = lumAt(uv + px), lSW = lumAt(uv - px);
+    float lNW = lumAt(uv + vec2(-px.x, px.y)), lSE = lumAt(uv + vec2(px.x, -px.y));
+    float lNS = lN + lS, lWE = lW + lE;
+    float lWc = lNW + lSW, lEc = lNE + lSE, lNc = lNW + lNE, lSc = lSW + lSE;
+    // tepi mendatar = luma berubah ke atas/bawah (turunan kedua tegak besar)
+    float edgeH = abs(lWc - 2.0 * lW) + 2.0 * abs(lNS - 2.0 * lM) + abs(lEc - 2.0 * lE);
+    float edgeV = abs(lNc - 2.0 * lN) + 2.0 * abs(lWE - 2.0 * lM) + abs(lSc - 2.0 * lS);
+    bool horz = edgeH >= edgeV;
+
+    float l1 = horz ? lS : lW, l2 = horz ? lN : lE;
+    float g1 = l1 - lM, g2 = l2 - lM;
+    bool side1 = abs(g1) >= abs(g2);
+    float gScaled = 0.25 * max(abs(g1), abs(g2));
+    float stepLen = horz ? px.y : px.x;
+    float lLocal;
+    if(side1) { stepLen = -stepLen; lLocal = 0.5 * (l1 + lM); }
+    else lLocal = 0.5 * (l2 + lM);
+
+    // titik di batas piksel, lalu telusuri sepanjang tepi
+    vec2 cur = uv;
+    if(horz) cur.y += 0.5 * stepLen; else cur.x += 0.5 * stepLen;
+    vec2 off = horz ? vec2(px.x, 0.0) : vec2(0.0, px.y);
+    vec2 u1 = cur - off, u2 = cur + off;
+    float e1 = lumAt(u1) - lLocal, e2 = lumAt(u2) - lLocal;
+    bool r1 = abs(e1) >= gScaled, r2 = abs(e2) >= gScaled;
+    if(!r1) u1 -= off;
+    if(!r2) u2 += off;
+    const float Q[12] = float[12](1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
+    for(int i = 2; i < 12; ++i)
+    {
+        if(r1 && r2) break;
+        if(!r1) { e1 = lumAt(u1) - lLocal; r1 = abs(e1) >= gScaled; if(!r1) u1 -= off * Q[i]; }
+        if(!r2) { e2 = lumAt(u2) - lLocal; r2 = abs(e2) >= gScaled; if(!r2) u2 += off * Q[i]; }
+    }
+    float d1 = horz ? (uv.x - u1.x) : (uv.y - u1.y);
+    float d2 = horz ? (u2.x - uv.x) : (u2.y - uv.y);
+    bool near1 = d1 < d2;
+    float dMin = min(d1, d2);
+    float pixOff = 0.5 - dMin / (d1 + d2);
+    // ujung terdekat harus berubah ke arah yang berlawanan dengan piksel ini (kalau tidak: piksel di luar tepi)
+    bool centerLow = lM < lLocal;
+    bool good = ((near1 ? e1 : e2) < 0.0) != centerLow;
+    float fin = good ? pixOff : 0.0;
+
+    float lAvg = (1.0 / 12.0) * (2.0 * (lNS + lWE) + lWc + lEc);
+    float s1 = clamp(abs(lAvg - lM) / range, 0.0, 1.0);
+    float s2 = (-2.0 * s1 + 3.0) * s1 * s1;
+    fin = max(fin, s2 * s2 * SUBPIX);
+
+    vec2 fuv = uv;
+    if(horz) fuv.y += fin * stepLen; else fuv.x += fin * stepLen;
+    o = vec4(textureLod(uSrc, fuv, 0.0).rgb, c.a);
+}

@@ -1,0 +1,14 @@
+// Iris - sky_moon.vertex: kotak di sekitar piringan bulan, diproyeksikan dengan kamera dunia (sky_view.glsl)
+precision highp float;
+#include "sky.glsl"
+#include "sky_view.glsl"
+uniform vec3 uMoonDir, uMoonRight, uMoonUp;
+uniform float uMoonTan;                 // tan jari-jari sudut piringan yang digambar
+out vec2 vLocal;                        // koordinat piringan (1 = tepi)
+void main()
+{
+    vec2 c = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * 1.25;
+    vec3 dir = uMoonDir + (c.x * uMoonRight + c.y * uMoonUp) * uMoonTan;
+    gl_Position = skyProject(dir);
+    vLocal = c;
+}

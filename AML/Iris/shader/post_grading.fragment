@@ -1,0 +1,16 @@
+#version 320 es
+// Iris - post effect (kode asli: gradingPShader)
+// Perubahan wajib versi 320: varying -> in, texture2D -> texture, gl_FragColor -> fragColor.
+precision mediump float;
+uniform sampler2D Diffuse;
+in mediump vec2 Out_Tex0;
+uniform mediump vec4 RedGrade;
+uniform mediump vec4 GreenGrade;
+uniform mediump vec4 BlueGrade;
+layout(location = 0) out vec4 fragColor;
+void main(){
+	vec4 color = texture(Diffuse, Out_Tex0);
+	fragColor.x = dot(color, RedGrade);
+	fragColor.y = dot(color, GreenGrade);
+	fragColor.z = dot(color, BlueGrade);
+}
