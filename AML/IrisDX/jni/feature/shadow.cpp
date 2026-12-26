@@ -5,11 +5,10 @@
 #include "core/gpuprof.h"
 #include "core/pass.h"
 #include "core/shader.h"
-#include "dx/env.h"
+#include "dx/world.h"
 #include "game/camera.h"
 #include "game/entity.h"
-#include "game/rtshadow.h"
-#include "game/scene.h"
+#include "game/renderer.h"
 #include "platform/gl.h"
 #include "platform/iris.h"
 #include "platform/log.h"
@@ -31,7 +30,7 @@ static const cfg::Key kKeys[] =
     cfg::Float("Near", &g_Shadow.nearRadius, 12.0f, 5.0f, 60.0f, 1.0f, cfg::LIVE, "Jangkauan bayangan tajam",
                "setengah sisi daerah bayangan paling tajam di sekitar kamera (m)"),
     cfg::Float("Ratio", &g_Shadow.ratio, 2.8f, 1.5f, 8.0f, 0.1f, cfg::LIVE, "Kelipatan jangkauan",
-               "dua daerah berikutnya = sebelumnya x nilai ini (12 -> 34 -> 94 m). SA_DOX: 10, 25, 60 m"),
+               "dua daerah berikutnya = sebelumnya x nilai ini (12 -> 34 -> 94 m)"),
     cfg::Int("Cascades", &g_Shadow.cascades, 3, 1, kMaxCascades, cfg::RESTART, "Jumlah tingkat",
              "1 = dekat saja (paling ringan), 3 = sampai jauh"),
     cfg::Bool("Stagger", &g_Shadow.stagger, true, cfg::LIVE, "Bayangan jauh bergiliran",
@@ -41,7 +40,7 @@ static const cfg::Key kKeys[] =
               "bangunan & objek di samping / belakang kamera ikut memberi bayangan"),
     cfg::Int("MaxCasters", &g_Shadow.maxCasters, 600, 100, 2000, cfg::LIVE, "Batas benda per cascade",
              "batas entitas yang digambar ulang per cascade (turunkan kalau FPS turun)"),
-    cfg::Bool("Soft", &g_Shadow.soft, true, cfg::RESTART, "Tepi halus", "tepi bayangan dekat dihaluskan (4 sampel, 0 = 1 sampel seperti SA_DOX)"),
+    cfg::Bool("Soft", &g_Shadow.soft, true, cfg::RESTART, "Tepi halus", "tepi bayangan dekat dihaluskan (4 sampel, 0 = 1 sampel)"),
     cfg::Float("Strength", &g_Shadow.strength, 1.0f, 0.0f, 1.5f, 0.05f, cfg::LIVE, "Kekuatan bayangan", "0 = tak terlihat, 1 = penuh"),
 };
 const cfg::Section kSection = { "Shadows", "Bayangan matahari & bulan: peta kedalaman tiga tingkat di sekitar kamera.",
@@ -287,7 +286,7 @@ bool InRegion(const Region& r, const void* e)
 {
     float p[3], rad = 0.0f;
     bool hasB = game::entity::BoundSphereFast(e, p, &rad);
-    if(!hasB) game::scene::Pos(e, p);
+    if(!hasB) game::renderer::Pos(e, p);
     float d[3] = { p[0] - r.m.center[0], p[1] - r.m.center[1], p[2] - r.m.center[2] };
     float a = d[0] * r.m.lx[0] + d[1] * r.m.lx[1] + d[2] * r.m.lx[2];
     float b = d[0] * r.m.ly[0] + d[1] * r.m.ly[1] + d[2] * r.m.ly[2];
@@ -298,7 +297,7 @@ bool InRegion(const Region& r, const void* e)
 
 void Add(void* e)
 {
-    if(s_nCast < s_CastLimit && game::scene::SetInsert(e)) s_Cast[s_nCast++] = e;
+    if(s_nCast < s_CastLimit && game::renderer::SetInsert(e)) s_Cast[s_nCast++] = e;
 }
 
 void AddIfInside(void* e, void*) { if(InRegion(*s_Reg, e)) Add(e); }
@@ -321,29 +320,29 @@ void ScanOffscreen(const Region& r, float camZ, float depthRange)
         mn[0] = fminf(mn[0], x); mn[1] = fminf(mn[1], y); mx[0] = fmaxf(mx[0], x); mx[1] = fmaxf(mx[1], y);
     }
     s_Reg = &r;
-    game::scene::ScanSectors(mn[0], mn[1], mx[0], mx[1], 16, true, true, AddIfInside, nullptr);   // maks ~800 m
+    game::renderer::ScanSectors(mn[0], mn[1], mx[0], mx[1], 16, true, true, AddIfInside, nullptr);   // maks ~800 m
 }
 
 // daftar caster cascade k; kembali: jumlah dari daftar terlihat game
 int CollectCasters(const Region& r, int k, int n, float camZ)
 {
-    game::scene::SetBegin();
+    game::renderer::SetBegin();
     s_nCast = 0;
     s_CastLimit = g_Shadow.maxCasters < (int)IRIS_COUNTOF(s_Cast) ? g_Shadow.maxCasters : (int)IRIS_COUNTOF(s_Cast);
     const bool far = n >= 3 && k >= 2;      // cascade jauh: bangunan & LOD saja (ped, kendaraan, objek kecil tak terlihat dari jauh)
     void* const* l;
-    int nv = game::scene::VisibleEntities(&l);
+    int nv = game::renderer::Visible(&l);
     for(int i = 0; i < nv; ++i)
     {
         void* e = l[i];
-        if(!e || !game::scene::HasRw(e)) continue;
-        int t = game::scene::Type(e);
+        if(!e || !game::renderer::HasRw(e)) continue;
+        int t = game::renderer::Type(e);
         if(t < 1 || t > 4 || (far && t != 1) || !InRegion(r, e)) continue;
         Add(e);
     }
-    nv = game::scene::VisibleLods(&l);
+    nv = game::renderer::VisibleLods(&l);
     for(int i = 0; i < nv; ++i)
-        if(l[i] && game::scene::HasRw(l[i]) && InRegion(r, l[i])) Add(l[i]);
+        if(l[i] && game::renderer::HasRw(l[i]) && InRegion(r, l[i])) Add(l[i]);
     int vis = s_nCast;
     if(g_Shadow.offscreen && !far) ScanOffscreen(r, camZ, kDepthRange);
     return vis;
@@ -435,7 +434,7 @@ void RenderMaps(int which, const float L[3], const game::camera::View& v)
 void OnScene(const game::events::Info& i, void*)
 {
     if(i.sceneDepth != 1 || !i.sceneArg) return;
-    const dx::Env& e = dx::GetEnv();
+    const dx::World& e = dx::GetWorld();
     const int which = e.light == 2 && !g_Shadow.moon ? 0 : e.light;
     game::camera::View v;
     const bool maps = s_Wanted && which && game::camera::Read(&v) && v.valid;
@@ -443,8 +442,8 @@ void OnScene(const game::events::Info& i, void*)
     if(maps) RenderMaps(which, e.toLight, v);
     else MapsOff();
     // bayangan bawaan game digantikan selama dunia IrisDX aktif (juga saat cahaya terlalu redup untuk berbayang)
-    dx::EnvSetShadowsReplaced(e.active);
-    game::rtshadow::Skip(e.active);
+    dx::WorldSetShadowsReplaced(e.active);
+    game::renderer::SkipRealtimeShadows(e.active);
 }
 
 } // namespace
@@ -458,7 +457,7 @@ void RenderSync(bool newContext)
     R.serial = serial;
     __atomic_store_n(&s_NeedFull, 1, __ATOMIC_RELEASE);
 
-    // Dasar yang wajib ada SEBELUM draw pertama: semua shader kategori mendeklarasikan blok CoreShadow & sampler
+    // Dasar yang wajib ada SEBELUM pass pertama: pass cahaya mendeklarasikan blok CoreShadow & sampler
     // unit 13-15. Blok uniform tanpa buffer = hasil tak terdefinisi (driver Mali membuang draw -> layar hitam).
     GLint prevUbo = 0, prevAct = 0, prevFbo = 0;
     GLboolean dm = GL_TRUE, sc = gl.glIsEnabled(GL_SCISSOR_TEST);
@@ -497,7 +496,7 @@ bool Init()
 {
     s_Wanted = false;
     if(!g_Shadow.enabled) { Log("[bayangan] nonaktif ([Shadows] Enabled=0): bayangan bawaan game"); return false; }
-    if(!game::scene::Init() || !game::camera::Init() || !caster::Init())
+    if(!game::renderer::Init() || !game::camera::Init() || !caster::Init())
     {
         Log("[bayangan] daftar entitas / RenderOneNonRoad / kamera game tidak ada -> tanpa peta bayangan");
         return false;
@@ -508,7 +507,6 @@ bool Init()
     gpuprof::AddAblation("bayangan matahari/bulan di shader", Ablate);
     shader::SetBinding(shader::BLOCK_SHADOW, UBO_BINDING);
     shader::Define("DX_SHADOW_SOFT", g_Shadow.soft ? "1" : "0");
-    if(!game::rtshadow::Install()) Log("[bayangan] bayangan real-time game tetap dihitung (tidak terlihat): fungsinya tidak ditemukan");
     frame::On(game::events::SCENE_BEFORE, OnScene);
     const Layout l = CurrentLayout();
     char r[96];

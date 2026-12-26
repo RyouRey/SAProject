@@ -1,0 +1,24 @@
+// light.vertex - layar penuh sebagai 12 x 8 petak (instance): tiap petak membawa daftar lampu & benda yang menyentuhnya, jadi
+// piksel tidak perlu memeriksa semuanya.
+precision highp float;
+#include "dx.glsl"
+#include "lights.glsl"
+uniform vec4 uR, uU, uF;            // xyz sumbu kamera, w uR/uU: tan setengah sudut
+flat out highp uint vLamps;
+flat out highp uint vBoxes;
+out highp vec3 vRay;                // garis pandang, panjang 1 sepanjang arah depan kamera
+void main()
+{
+    int t = gl_InstanceID, v = gl_VertexID;
+    vec2 c = vec2(float(t % 12) + float(v == 1 || v == 2 || v == 4), float(t / 12) + float(v == 2 || v == 4 || v == 5));
+    c = c / vec2(6.0, 4.0) - 1.0;
+    gl_Position = vec4(c, 0.0, 1.0);
+    vRay = uF.xyz + uR.xyz * (c.x * uR.w) + uU.xyz * (c.y * uU.w);
+    vLamps = 0u; vBoxes = 0u;
+#if IRIS_LIGHTS
+    vLamps = lpMask[t >> 2][t & 3];
+#endif
+#if IRIS_BOXES
+    vBoxes = bxMask[t >> 2][t & 3];
+#endif
+}

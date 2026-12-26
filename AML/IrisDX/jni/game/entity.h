@@ -45,11 +45,18 @@ bool BoundSphere(const void* e, float centre[3], float* radius);
 // false kalau fungsi tidak ada atau jari-jari/pusat tidak masuk akal
 bool BoundSphereFast(const void* e, float centre[3], float* radius);
 
-// CPhysical::m_lightingFromCollision (cahaya panggang dari tabrakan di bawah entitas; ped/kendaraan/objek).
-// Offset field dibaca dari instruksi pertama CPhysical::GetLightingFromCol. -1 kalau bukan CPhysical/tidak ada.
-float LightingFromCollision(const void* e);
-int   LightingOffset();                           // offset yang dipakai, -1 kalau tidak diketahui
-int   DecodeLightingOffset(const uint32_t* code, int n);   // dari kode ARM64 GetLightingFromCol (uji)
-void  SetLightingOffsetForTest(int off);
+// ---- cahaya dari tabrakan (GetLightingFromCol): CPhysical::m_lightingFromCollision = cahaya permukaan di bawah ped / kendaraan /
+// objek (nilai Rockstar 0..15 per segitiga tabrakan: kolong jembatan, terowongan, gang gelap). Offset field dibaca dari
+// instruksi pertama CPhysical::GetLightingFromCol. Dihitung game di SetupLighting, sebelum entitas digambar.
+struct LightingSink
+{
+    void (*setup)(const void* entity);            // setelah CPed / CVehicle / CObject::SetupLighting (thread game)
+    void (*remove)(const void* entity);           // sebelum RemoveLighting
+};
+bool  InstallLighting(const LightingSink& s);     // true kalau minimal satu pasang hook terpasang
+// keterbukaan ke langit 0 (teduh) .. 1 (terbuka) dari nibble siang; -1 kalau tidak diketahui (bukan CPhysical, atau malam:
+// nibble malam yang dominan tidak memberi tahu langit)
+float SkyOpenness(const void* e);
+float LightingFromCollision(const void* e);       // nilai mentah, -1 kalau tidak ada
 
 } // namespace iris::game::entity

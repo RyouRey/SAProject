@@ -14,7 +14,7 @@ struct Prog
     unsigned    serial;              // konteks GL
     GLuint      id;
     bool        failed;
-    struct { const char* n; GLint l; } loc[14];
+    struct { const char* n; GLint l; } loc[20];
     int         nLoc;
 };
 
@@ -45,7 +45,7 @@ inline GLint ProgLoc(Prog& p, const char* n)
 {
     for(int i = 0; i < p.nLoc; ++i) if(p.loc[i].n == n) return p.loc[i].l;
     const GLint l = gl.glGetUniformLocation(p.id, n);
-    if(p.nLoc < 14) { p.loc[p.nLoc].n = n; p.loc[p.nLoc++].l = l; }
+    if(p.nLoc < 20) { p.loc[p.nLoc].n = n; p.loc[p.nLoc++].l = l; }
     return l;
 }
 inline void Set4(Prog& p, const char* n, float a, float b = 0.0f, float c = 0.0f, float d = 0.0f)

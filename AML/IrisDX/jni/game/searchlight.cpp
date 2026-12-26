@@ -1,7 +1,7 @@
 // searchlight.cpp - lihat searchlight.h
 #include "game/searchlight.h"
 #include "game/entity.h"
-#include "game/state.h"
+#include "game/clock.h"
 #include "game/sym.h"
 #include "platform/hook.h"
 #include "platform/log.h"
@@ -22,7 +22,7 @@ void (*O_Cone)(int32_t, CVec, CVec, float, float, uint8_t, uint8_t, CVec*, CVec*
 
 bool GroundAllowed(int32_t id)
 {
-    if(s_KeptFrame != game::FrameCounter()) return true;
+    if(s_KeptFrame != clock::Frame()) return true;
     for(int i = 0; i < s_NKept; ++i) if(s_Kept[i] == id) return false;
     return true;
 }
@@ -102,7 +102,7 @@ void KeepGroundOff(const int32_t* ids, int n)
 {
     s_NKept = n < 12 ? n : 12;
     memcpy(s_Kept, ids, sizeof(int32_t) * (size_t)s_NKept);
-    s_KeptFrame = game::FrameCounter();
+    s_KeptFrame = clock::Frame();
 }
 
 bool TestConeGround(int32_t id) { return GroundAllowed(id); }

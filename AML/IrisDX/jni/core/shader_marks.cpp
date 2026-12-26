@@ -1,5 +1,5 @@
 // shader_marks.cpp - makro IRIS_* yang menandai baris shader asli game mana saja yang ada untuk satu kombinasi
-// flag. Teksnya dibangun IrisDX sendiri dari data game (game/vanilla), bukan dibaca dari memori yang bisa diubah mod.
+// flag. Teksnya dibangun IrisDX sendiri dari data game (game/shaderflags), bukan dibaca dari memori yang bisa diubah mod.
 // File shader IrisDX berisi semua baris asli game yang dijaga makro ini, sehingga jalur asli sama dengan shader game.
 #include "core/shader_marks.h"
 #include <math.h>
@@ -18,7 +18,7 @@ static const char* find(const char* s, const char* n) { return s ? strstr(s, n) 
 static bool has(const char* s, const char* n) { return find(s, n) != nullptr; }
 
 // ---- teks dinormalkan (mod lain boleh mengubah spasi & bias di source game)
-// (teks dari game/vanilla dengan opsi JPatch) JPatch NoShaderTextureBias menimpa ", -1.5" di rodata game dengan 6 spasi ("texture2D(Diffuse, Out_Tex0      );"),
+// (teks dari game/shaderflags dengan opsi JPatch) JPatch NoShaderTextureBias menimpa ", -1.5" di rodata game dengan 6 spasi ("texture2D(Diffuse, Out_Tex0      );"),
 // FixFogWall mengganti "0.90" batas kabut dengan "1.00". Pola di tabel tetap ditulis seperti source asli;
 // pencocokan memakai bentuk normal: s1 = tanpa spasi/tab/baris baru, s2 = s1 tanpa argumen ke-3 (bias) texture2D.
 static size_t Squeeze(const char* s, char* out, size_t cap)

@@ -1,10 +1,10 @@
 // shadow.h - bayangan matahari & bulan: peta kedalaman tiga tingkat di sekitar kamera ([Shadows])
 //   thread game (awal RenderScene utama, sesudah game membuat daftar entitas terlihat, sebelum dunia digambar):
-//     1. cahaya frame ini dari dx/env, matriks ortografis tiap tingkat
+//     1. cahaya frame ini dari dx/world, matriks ortografis tiap tingkat
 //     2. per tingkat (jauh dulu): pass mulai (FBO kedalaman + core/caster) -> entitas digambar ulang lewat pipeline game sendiri
 //        (RenderOneNonRoad: rangka orang, kendaraan, daun berlubang otomatis benar) -> pass selesai, peta di unit tekstur 13-15
 //     yang memberi bayangan: entitas & LOD terlihat + bangunan & objek di luar layar yang bayangannya jatuh ke daerah itu
-//   thread render: blok CoreShadow (binding 8) & peta kosong ada sebelum draw pertama. Shader dunia mengambil 1 - 4 sampel per piksel.
+//   thread render: blok CoreShadow (binding 8) & peta kosong ada sebelum draw pertama. Hanya pass cahaya yang membacanya: 1 - 4 sampel, sekali per piksel layar.
 #pragma once
 #include "math/shadow.h"
 #include "platform/config.h"
@@ -29,7 +29,7 @@ extern const cfg::Section kSection;
 
 enum { UBO_BINDING = 8, MAP_UNIT0 = 13 };
 
-// isi blok CoreShadow (std140, urutan = shader/dx.glsl)
+// isi blok CoreShadow (std140, urutan = shader/shadow.glsl)
 struct UBO
 {
     float shadowVP[16];              // dunia -> [0,1]^3 cascade 0

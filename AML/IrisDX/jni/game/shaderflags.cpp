@@ -1,7 +1,7 @@
-// vanilla.cpp - teks shader asli game (RQShader BuildVertexSource / BuildPixelSource, libGTASA 2.10 arm64), lihat
-// vanilla.h. Alur cabang dari disassembly; semua string apa adanya dari rodata libGTASA (alamat di tabel).
+// shaderflags.cpp - teks shader asli game (RQShader BuildVertexSource / BuildPixelSource, libGTASA 2.10 arm64), lihat
+// shaderflags.h. Alur cabang dari disassembly; semua string apa adanya dari rodata libGTASA (alamat di tabel).
 // Seperti game: setiap baris disambung tanpa newline.
-#include "game/vanilla.h"
+#include "game/shaderflags.h"
 #include "game/sym.h"
 #include "platform/iris.h"
 #include "platform/mem.h"
@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-namespace iris::game::vanilla {
+namespace iris::game::shaderflags {
 
 namespace {
 
@@ -401,7 +401,7 @@ bool ReadCaps(Caps* c)
         { "_Z13OS_SystemChipv",           &chip },
         { "_Z22GetMobileEffectSettingv",  &effect },
     };
-    int miss = Resolve("vanilla", refs, IRIS_COUNTOF(refs));
+    int miss = Resolve("shaderflags", refs, IRIS_COUNTOF(refs));
     if(caps) { c->noFog = caps[0x8] != 0; c->specAlt = caps[0xd] != 0; c->noBias = caps[0xe] != 0; }
     if(maxBones && *maxBones > 0) c->maxBones = *maxBones;
     if(chip) c->chip = chip();
@@ -414,4 +414,4 @@ bool ReadCaps(Caps* c)
     return miss == 0;
 }
 
-} // namespace iris::game::vanilla
+} // namespace iris::game::shaderflags

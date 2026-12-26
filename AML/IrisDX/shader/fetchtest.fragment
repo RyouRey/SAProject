@@ -1,0 +1,14 @@
+// fetchtest.fragment - uji sendiri (dx/render): apakah GPU ini membaca 4 data & kedalaman ubinnya dengan benar dan teliti
+#extension GL_EXT_shader_framebuffer_fetch : require
+#extension GL_ARM_shader_framebuffer_fetch_depth_stencil : require
+precision highp float;
+uniform vec4 uRef;                  // x kedalaman yang ditulis
+layout(location = 0) inout highp vec4 a;
+layout(location = 1) inout highp vec4 b;
+layout(location = 2) inout mediump vec4 c;
+layout(location = 3) inout mediump vec4 d;
+void main()
+{
+    float z = (gl_LastFragDepthARM - uRef.x) * 1048576.0;            // selisih dalam 2^-20
+    a = vec4(a.r * 0.5 + b.r + c.g * 2.0, d.b * 4.0 + a.g, abs(z) < 3.0 ? 1.0 : 0.25, 1.0);
+}

@@ -1,5 +1,5 @@
 // lights.h - lampu dari game ([Lights]): lampu jalan & rumah, api, ledakan, kilatan senjata, lampu kendaraan, lampu lalu lintas, sorot
-// heli. Dipilih maks 32 per frame yang paling terang di sekitar kamera, lalu dibagi per petak layar (math/light) untuk scene.fragment.
+// heli. Dipilih maks 32 per frame yang paling terang di sekitar kamera, lalu dibagi per petak layar (math/light) untuk light.fragment.
 //   sumber (data game, tanpa daftar per model):
 //     - CPointLights::AddLight (game/lights): kelas dari fungsi pemanggil; yang ditolak game (jauh / daftar penuh) tetap dipakai
 //       sampai MaxDistance

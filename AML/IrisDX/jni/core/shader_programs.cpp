@@ -6,7 +6,7 @@
 #include "core/shader_cache.h"
 #include "core/shader_marks.h"
 #include "game/shaderhooks.h"
-#include "game/vanilla.h"
+#include "game/shaderflags.h"
 #include "platform/fs.h"
 #include "platform/gl.h"
 #include "platform/iris.h"
@@ -19,7 +19,7 @@
 namespace iris::shader {
 
 namespace sh = game::shaderhooks;
-namespace vanilla = game::vanilla;
+namespace vanilla = game::shaderflags;
 static_assert((int)sh::POST_PIXEL_COUNT == (int)POST_COUNT, "urutan post game/shaderhooks = core/shader_marks");
 
 namespace {
@@ -506,9 +506,10 @@ void InstallPost()
 
 void LogSources()
 {
-    static const char* const need[] = { "dx.glsl", "dx_config.glsl", "world.vs.glsl", "world.fs.glsl", "world_kind.glsl", "sky.glsl", "sky.fragment", "cloud.fragment",
-                                        "scene.fragment", "ripple.fragment", "rays.fragment", "bloom.fragment", "final.fragment", "error.fragment",
-                                        "post.vertex" };
+    static const char* const need[] = { "dx.glsl", "dx_config.glsl", "world.vs.glsl", "world.fs.glsl", "world_kind.glsl", "sky.glsl", "shadow.glsl", "lights.glsl",
+                                        "light.vertex", "light.fragment", "half.fragment", "cloud.fragment", "ripple.fragment", "bloom.fragment",
+                                        "final.fragment", "fetchfill.vertex", "fetchfill.fragment", "fetchtest.fragment", "error.fragment", "post.vertex",
+                                        "fullscreen.vertex" };
     static const char* const kExt[2] = { "fragment", "vertex" };
     SB miss;
     for(int c = 0; c < CAT_POST; ++c)
@@ -534,14 +535,14 @@ bool Init()
 {
     snprintf(g_ShaderDir, sizeof(g_ShaderDir), "%s", (const char*)FilesPath("IrisDX_shader"));
     LogSources();
-    SH_LOG("blok: dunia %d, bayangan %d, caster %d, lampu %d | DebugView %d", Binding(BLOCK_WORLD), Binding(BLOCK_SHADOW),
-           Binding(BLOCK_CASTER), Binding(BLOCK_LIGHTS), g_Shader.debugView);
+    SH_LOG("blok: dunia %d, bayangan %d, caster %d, kotak benda %d, lampu %d | DebugView %d", Binding(BLOCK_WORLD), Binding(BLOCK_SHADOW),
+           Binding(BLOCK_CASTER), Binding(BLOCK_BOXES), Binding(BLOCK_LIGHTS), g_Shader.debugView);
     sh::Handlers h = { OnSource, OnBuild };
     s_Installed = sh::Install(h);
     if(!s_Installed) { SH_LOG("hook shader game TIDAK terpasang -> semua shader asli game"); return false; }
     InstallPost();
     ProgCache_Init();
-    // program pass layar (langit, adegan, pendar, ...) juga lewat cache
+    // program pass layar (cahaya, awan, pendar, ...) juga lewat cache
     static const pass::ProgramCache kCache = { ProgCache_LoadInternal, ProgCache_HintInternal, ProgCache_SaveInternal };
     pass::SetProgramCache(&kCache);
     frame::OnRender(frame::AFTER_SWAP, [](void*) {

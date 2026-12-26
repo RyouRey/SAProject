@@ -28,12 +28,12 @@ float LampCandela(float range, float height, const float rgb[3], float* maxCut, 
 {
     const float r2 = range * range;
     float cd, cut;
-    if(height <= 0.0f)       { cd = 8.0f * r2; cut = 26.0f; *soft = 2.0f; }                               // tinggi tidak diketahui
-    else if(height > 24.0f)  { cd = 4.0f * r2; cut = 40.0f; *soft = 2.0f; }                               // lampu atap gedung & cerobong
+    if(height <= 0.0f)       { cd = 2.5f * r2; cut = 22.0f; *soft = 1.0f; }                               // tinggi tidak diketahui
+    else if(height > 24.0f)  { cd = 2.0f * r2; cut = 36.0f; *soft = 2.0f; }                               // lampu atap gedung & cerobong
     else
     {
-        cd = fminf(fmaxf(72.0f * height * height, r2), 7500.0f); cut = fminf(3.5f * height + 6.0f, 45.0f);
-        *soft = fminf(0.55f * height, 5.0f);         // dinding & tiang tepat di sebelah lampunya tidak terbakar putih
+        cd = fminf(fmaxf(22.0f * height * height, 0.3f * r2), 2600.0f); cut = fminf(3.5f * height + 6.0f, 45.0f);
+        *soft = fminf(0.35f * height, 3.0f);         // dinding & tiang tepat di sebelah lampunya tidak terbakar putih
     }
     // warna pekat (merah, hijau) memancarkan lebih sedikit terang daripada putih
     const float mx = fmaxf(rgb[0], fmaxf(rgb[1], rgb[2])), luma = mx > 1e-4f ? (rgb[0] * 0.299f + rgb[1] * 0.587f + rgb[2] * 0.114f) / mx : 1.0f;
@@ -49,10 +49,11 @@ bool Make(const Input& in, const Params& P, const float cam[3], Light& o)
     // warna game dinormalkan ke kanal terbesar; kecerahan (pudar / kedip) masuk ke kekuatan
     for(int c = 0; c < 3; ++c) { o.color[c] = fmaxf(in.rgb[c], 0.0f) / mx; o.pos[c] = in.pos[c]; }
     if(in.kelvin > 0.0f) Kelvin(in.kelvin, o.color);
+    else if(cls == LAMP) for(int c = 0; c < 3; ++c) o.color[c] += (1.0f - o.color[c]) * 0.22f;      // warna lampu game pekat: mata menyesuaikan sebagian
     const float bright = fminf(mx, 4.0f);
     o.intensity = (in.cd > 0.0f ? in.cd : P.edgeLux * in.range * in.range * P.mult[cls]) * bright;
-    // jangkauan: sampai cahayanya tinggal 1% satuan layar (habis halus di shader)
-    const float reach = sqrtf(o.intensity * P.lux / 0.012f);
+    // jangkauan: sampai cahayanya hampir tidak terlihat (habis halus di shader)
+    const float reach = sqrtf(o.intensity * P.lux / 0.04f);
     o.cut = in.cd > 0.0f ? fminf(reach, in.maxCut > 0.0f ? in.maxCut : 70.0f) : fminf(fmaxf(reach, in.range), 3.0f * in.range + 8.0f);
     if(!(o.cut > 0.3f)) return false;                        // siang: lampu kecil tidak terlihat sama sekali
     o.kind = SPHERE; o.dir[0] = o.dir[1] = o.dir[2] = 0.0f; o.cosIn = 1.0f; o.cosOut = 0.0f;
@@ -96,6 +97,23 @@ int Select(Light* l, int n, int maxOut)
     return k;
 }
 
+bool Tiles(const float c[3], float r, const ViewInfo& v, int t[4])
+{
+    const float x = Dot3(c, v.right), y = Dot3(c, v.up), z = Dot3(c, v.at);
+    if(z + r <= v.nearZ) return false;
+    float x0 = -1.0f, x1 = 1.0f, y0 = -1.0f, y1 = 1.0f;
+    if(z - r > v.nearZ)
+    {
+        const float a = z - r, b = z + r;
+        x0 = (x - r) / (x - r < 0.0f ? a : b) / v.tanX; x1 = (x + r) / (x + r > 0.0f ? a : b) / v.tanX;
+        y0 = (y - r) / (y - r < 0.0f ? a : b) / v.tanY; y1 = (y + r) / (y + r > 0.0f ? a : b) / v.tanY;
+    }
+    if(x1 < -1.0f || x0 > 1.0f || y1 < -1.0f || y0 > 1.0f) return false;
+    const auto tile = [](float q, int m) { int k = (int)floorf((q * 0.5f + 0.5f) * (float)m); return k < 0 ? 0 : k >= m ? m - 1 : k; };
+    t[0] = tile(x0, kTilesX); t[1] = tile(y0, kTilesY); t[2] = tile(x1, kTilesX); t[3] = tile(y1, kTilesY);
+    return true;
+}
+
 void Pack(const Light* l, int n, const ViewInfo& v, float lux, UBO& u)
 {
     memset(&u, 0, sizeof(u));
@@ -120,20 +138,9 @@ void Pack(const Light* l, int n, const ViewInfo& v, float lux, UBO& u)
             for(int k = 0; k < 3; ++k) c[k] += l[i].dir[k] * r * 0.55f;
             r *= 0.66f;
         }
-        // bola -> kotak di layar -> petak yang disentuh
-        const float x = Dot3(c, v.right), y = Dot3(c, v.up), z = Dot3(c, v.at);
-        if(z + r <= v.nearZ) continue;
-        float x0 = -1.0f, x1 = 1.0f, y0 = -1.0f, y1 = 1.0f;
-        if(z - r > v.nearZ)
-        {
-            const float a = z - r, b = z + r;
-            x0 = (x - r) / (x - r < 0.0f ? a : b) / v.tanX; x1 = (x + r) / (x + r > 0.0f ? a : b) / v.tanX;
-            y0 = (y - r) / (y - r < 0.0f ? a : b) / v.tanY; y1 = (y + r) / (y + r > 0.0f ? a : b) / v.tanY;
-        }
-        if(x1 < -1.0f || x0 > 1.0f || y1 < -1.0f || y0 > 1.0f) continue;
-        const auto tile = [](float t, int m) { int q = (int)floorf((t * 0.5f + 0.5f) * (float)m); return q < 0 ? 0 : q >= m ? m - 1 : q; };
-        const int tx0 = tile(x0, kTilesX), tx1 = tile(x1, kTilesX), ty0 = tile(y0, kTilesY), ty1 = tile(y1, kTilesY);
-        for(int ty = ty0; ty <= ty1; ++ty) for(int tx = tx0; tx <= tx1; ++tx) u.mask[ty * kTilesX + tx] |= 1u << i;
+        int t[4];
+        if(!Tiles(c, r, v, t)) continue;
+        for(int ty = t[1]; ty <= t[3]; ++ty) for(int tx = t[0]; tx <= t[2]; ++tx) u.mask[ty * kTilesX + tx] |= 1u << i;
     }
     u.info[0] = (float)n;
 }

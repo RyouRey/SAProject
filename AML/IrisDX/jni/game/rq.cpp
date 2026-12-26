@@ -46,7 +46,9 @@ const int kHeadroom = 0x400;                 // ambang Flush game (RenderQueue.h
 Handlers s_H;
 RQ**     s_ppRQ = nullptr;                   // &renderQueue
 RQ*      s_RQ = nullptr;                     // objek yang tabelnya sudah dipasang
-Cmd      s_OrigSelect = nullptr, s_OrigSwap = nullptr, s_OrigMarker = nullptr;
+Cmd      s_OrigSelect = nullptr, s_OrigSwap = nullptr, s_OrigMarker = nullptr, s_OrigDepth = nullptr, s_OrigBlend = nullptr, s_OrigFunc = nullptr;
+StateSink s_State;
+bool     s_Tracked = false;                  // perintah kedalaman & campuran terpasang
 void   (*s_Process)(RQ*) = nullptr;
 void   (*s_Flush)(RQ*) = nullptr;
 void   (*s_MutexObtain)(void*) = nullptr;
@@ -89,6 +91,26 @@ void C_Marker(char** pp)
     Load(&s_OrigMarker)(pp);                 // marker milik orang lain: perilaku asli
 }
 
+void C_DepthWrite(char** pp)
+{
+    uint32_t on = 0;
+    memcpy(&on, *pp, 4);
+    Load(&s_OrigDepth)(pp);
+    if(s_State.depthWrite) s_State.depthWrite(on != 0);
+}
+void C_Blend(char** pp)
+{
+    uint32_t on = 0;
+    memcpy(&on, *pp, 4);
+    Load(&s_OrigBlend)(pp);
+    if(s_State.blend) s_State.blend(on != 0);
+}
+void C_BlendFunc(char** pp)
+{
+    Load(&s_OrigFunc)(pp);
+    if(s_State.blendFunc) s_State.blendFunc();
+}
+
 bool IsCode(Cmd f)
 {
     bool x = false;
@@ -101,6 +123,18 @@ void Put(RQ* rq, int id, Cmd mine, Cmd* orig)
     Cmd cur = rq->commands[id];
     if(cur != mine) Store(orig, cur);
     Store(&rq->commands[id], mine);
+}
+
+// nomor perintah menurut nama yang dicatat game di objeknya (hint = nomor yang diharapkan)
+int FindCmd(RQ* rq, const char* name, int hint)
+{
+    for(int k = -1; k < CMD_COUNT; ++k)
+    {
+        const int i = k < 0 ? hint : k;
+        const char* n = rq->commandNames[i];
+        if(n && mem::IsMapped((uintptr_t)n, 24) && strcmp(n, name) == 0) return i;
+    }
+    return -1;
 }
 
 bool Patch(RQ* rq)
@@ -122,9 +156,22 @@ bool Patch(RQ* rq)
     Put(rq, CMD_SELECT_SHADER, C_Select, &s_OrigSelect);
     Put(rq, CMD_SWAP, C_Swap, &s_OrigSwap);
     Put(rq, CMD_MARKER, C_Marker, &s_OrigMarker);
+    struct { const char* name; int hint; Cmd mine; Cmd* orig; int id; } st[] =
+    {
+        { "rqEnableDepthWrite", 33, C_DepthWrite, &s_OrigDepth, -1 }, { "rqEnableBlend", 34, C_Blend, &s_OrigBlend, -1 },
+        { "rqBlendFunc", 35, C_BlendFunc, &s_OrigFunc, -1 },
+    };
+    s_Tracked = true;
+    for(auto& c : st)
+    {
+        c.id = FindCmd(rq, c.name, c.hint);
+        if(c.id >= 0 && (rq->commands[c.id] == c.mine || IsCode(rq->commands[c.id]))) continue;
+        s_Tracked = false; Log("[game] RenderQueue: perintah %s tidak ditemukan", c.name);
+    }
+    if(s_Tracked) for(auto& c : st) Put(rq, c.id, c.mine, c.orig);
     Store(&s_RQ, rq);
-    Log("[game] RenderQueue dipasang: %s thread, antrean %ld KB", rq->multiThread ? "multi" : "satu",
-        (long)((rq->queueEnd - rq->queueStart) / 1024));
+    Log("[game] RenderQueue dipasang: %s thread, antrean %ld KB, keadaan gambar %s (perintah %d, %d, %d)", rq->multiThread ? "multi" : "satu",
+        (long)((rq->queueEnd - rq->queueStart) / 1024), s_Tracked ? "terbaca" : "TIDAK terbaca", st[0].id, st[1].id, st[2].id);
     return true;
 }
 
@@ -162,6 +209,9 @@ void EnsurePatched()
     RQ* rq = s_ppRQ ? *s_ppRQ : nullptr;
     if(rq && rq != Load(&s_RQ)) Patch(rq);
 }
+
+void OnState(const StateSink& s) { s_State = s; }
+bool StateTracked() { return s_Tracked; }
 
 bool Active() { return Load(&s_RQ) != nullptr && s_CanEmit; }
 

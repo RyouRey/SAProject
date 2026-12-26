@@ -4,16 +4,17 @@
 #include "core/gpuprof.h"
 #include "core/pass.h"
 #include "core/shader.h"
-#include "dx/env.h"
+#include "dx/contact.h"
 #include "dx/lights.h"
 #include "dx/post.h"
 #include "dx/render.h"
+#include "dx/world.h"
 #include "feature/gpulog.h"
 #include "feature/material.h"
 #include "feature/shadow.h"
 #include "game/entity.h"
 #include "game/fixes.h"
-#include "game/state.h"
+#include "game/renderer.h"
 #include "game/sym.h"
 #include "platform/config.h"
 #include "platform/iris.h"
@@ -45,10 +46,11 @@ void OnPostSummary(const game::events::Info&, void*)
 {
     static unsigned long long n;
     if(++n != 300 && n % 18000 != 0) return;
-    dx::EnvLogSummary();
+    dx::WorldLogSummary();
     dx::RenderLogSummary();
     shadow::LogSummary();
     dx::LightsLogSummary();
+    dx::ContactLogSummary();
     material::LogSummary();
     shader::LogSummary();
 }
@@ -61,7 +63,6 @@ void RegisterConfig()
     cfg::Register(&kCore);
     cfg::Register(&dx::kRenderSection);
     cfg::Register(&dx::kLookSection);
-    cfg::Register(&dx::kSceneSection);
     cfg::Register(&shadow::kSection);
     cfg::Register(&dx::kLightsSection);
     cfg::Register(&dx::kPostSection);
@@ -99,8 +100,9 @@ bool Start(const char* iniPath, const char* logPath, bool irisLoaded)
 
     // ---- lapisan game: data game (urutan: platform -> game -> core -> dx / feature)
     if(!game::Open()) { Log("%s tidak aktif: libGTASA.so tidak ada", IRIS_NAME); return false; }
-    game::StateInit();
     game::entity::Init();
+    game::renderer::Init();
+    game::renderer::InstallReplaced();   // peta pantulan, bayangan & jejak perahu game yang digantikan
 
     // ---- inti: thread render (pass) & urutan per frame (frame)
     pass::Init(6);                 // unit tekstur 0..5 milik game disimpan/dipulihkan di sekitar pass IrisDX
@@ -108,10 +110,11 @@ bool Start(const char* iniPath, const char* logPath, bool irisLoaded)
     gpuprof::Init();               // penanda pass game ([Debug] GpuTimer)
     game::fixes::Install();        // sortLODs aman (pencegah crash game)
 
-    // ---- dunia. Urutan handler awal adegan = urutan daftar: peta bayangan -> lampu -> target dunia & langit
-    dx::EnvInit();                 // jam, cuaca, warna
+    // ---- dunia. Urutan handler awal adegan = urutan daftar: peta bayangan -> lampu -> kotak benda -> target dunia
+    dx::WorldInit();               // jam, cuaca, zona, air -> cahaya, eksposur
     shadow::Init();
     dx::LightsInit();
+    dx::ContactInit();
     dx::RenderInit();
     material::Init();              // jenis bahan per draw
     gpulog::Init();

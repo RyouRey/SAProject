@@ -1,20 +1,18 @@
-# IrisDX 1.0.0 — `libIrisDX.so`
+# IrisDX 2.0.0 — `libIrisDX.so`
 
-Mod AML untuk GTA SA Android 2.10 64-bit: **Iris versi SA_DOX**. Rupa dan cara kerjanya mengikuti gagasan SA_DOX 2.0
-(kontras kuat, matahari & bayangan dihitung langsung, 3 data per piksel, satu pass layar besar), dibangun di atas fondasi
-Iris. Kode, palet warna, dan semua teksturnya buatan sendiri; tidak ada berkas SA_DOX di dalamnya.
+Mod AML untuk GTA SA Android 2.10 64-bit. Shader yang dibuat ulang: **128 bit data per piksel, cahaya dihitung sekali per piksel di
+dalam ubin GPU, dan hampir semua masukannya diambil dari data game sendiri**. Efeknya sedikit, tapi cahayanya memakai satuan fisika
+(lux), jadi tetap terlihat nyata. Versi 2 bukan lagi versi SA_DOX.
 
 **Hanya shader.** FPS, memori, streaming, populasi, dan jarak pandang tidak disentuh.
 
 ![contoh](contoh.jpg)
 
 ## Pasang
-1. **Keluarkan `libIris.so`** dan SA_DOX dari folder mods. Semuanya mengganti shader game, jadi hanya satu yang boleh aktif.
+1. **Keluarkan `libIris.so`** (dan shader lain) dari folder mods. Semuanya mengganti shader game, jadi hanya satu yang boleh aktif.
    Kalau `libIris.so` masih ada, IrisDX diam saja dan menulis alasannya di log.
-2. Taruh `libIrisDX.so` di folder mods AML.
-3. Buka game. `configs/IrisDX.ini` dibuat otomatis.
-
-`timecyc.dat` dan `colorcycle.dat` khusus tidak diperlukan. Yang sudah terpasang tidak berpengaruh di luar ruangan.
+2. Taruh `libIrisDX.so` di folder mods AML (menimpa versi 1).
+3. Buka game. `configs/IrisDX.ini` dibuat otomatis; kunci versi 1 yang tidak dipakai lagi dibuang sendiri.
 
 ```
 Android/data/<nama paket game>/
@@ -25,44 +23,79 @@ Android/data/<nama paket game>/
   files/IrisDX_shader/materials.dat  opsional, menggantikan daftar bahan bawaan
 ```
 
-## Isinya
-- **Langit**: warna menurut jam & 23 cuaca game, awan bervolume yang bergerak, matahari, bulan, bintang, kilat
-- **Bayangan** matahari & bulan untuk bangunan, pohon, orang, dan kendaraan (tiga tingkat: 12, 34, 94 m)
-- **Lampu** yang benar-benar menerangi: lampu jalan, rumah, lampu depan / rem / mundur, lampu lalu lintas, api, ledakan, sorot heli.
-  Terangnya dihitung dari tinggi tiangnya
-- **Hujan**: jalan basah, genangan dengan riak, pantulan layar, butir air di mobil, garis hujan, tetes di lensa
-- **Air**: kedalaman, dasar terlihat, kaustik, pantulan, busa pantai, menyelam
-- **Permukaan**: retakan & kerikil jalan timbul (dibaca dari gambar teksturnya), daun bergoyang, kaca & logam memantulkan langit
-- **Akhir**: celah gelap (SSAO), berkas matahari, pendar, FXAA; kabur jauh & kabur gerak ada tapi bawaannya mati
+Pertama kali dibuka shadernya dikompilasi dulu, jadi pemuatannya lebih lama. Sesudah itu diambil dari cache.
 
+## Isinya
+- **Matahari, bulan, langit**: terang & warna menurut jam dan 23 cuaca game. Dinding yang menghadap sisi langit terang lebih terang
+- **Bayangan** matahari & bulan (tiga tingkat), ditambah gelap di sudut, celah, dan di bawah mobil, orang & benda
+- **Lampu** yang benar-benar menerangi: jalan, rumah, mobil, lampu lalu lintas, api, ledakan, sorot heli
+- **Bahan**: aspal, kaca, logam, kayu, rumput, cat mobil ... beda kilau dan pantulannya (4.915 aturan tekstur sudah terisi)
+- **Hujan**: permukaan menggelap menurut daya serapnya, genangan di cekungan, riak, pantulan layar
+- **Air**: laut, danau & kolam beda warna; dasarnya terlihat; buih tipis di tepi; bisa diselami
+- **Awan** bervolume, kabut, badai pasir, bintang, kilat
+- **Mata**: terang gambar menyesuaikan seperti mata (keluar terowongan silau sebentar, malam di desa lebih gelap daripada di kota)
+
+Yang sengaja **tidak ada** supaya ringan: kabur gerak, kabur jauh, berkas matahari, tetes di lensa, bayangan lampu.
 Interior, penglihatan malam, dan cermin memakai shader asli game.
 
-## Bedanya
-| | SA_DOX 2.0 | IrisDX |
+## Data game yang dipakai
+| modul (`jni/game/`) | data | dipakai untuk |
 |---|---|---|
-| Resolusi dunia | 75% | 100% (bisa 75%) |
-| Data per piksel | 3 | 3 (96 bit) |
-| Warna dunia | 8 bit | float: bagian terang melandai halus, tidak langsung putih |
-| Awan | sampai 80 langkah tiap piksel langit | peta awan 40 langkah, satu lajur per frame |
-| Pantulan layar | sampai 32 langkah | 20 langkah, dicari di kedalaman setengah ukuran |
-| SSAO | 13 sampel | 10 sampel, dirata-ratakan 2x2 |
-| Lampu | semua lampu dihitung di tiap piksel | hanya lampu yang menyentuh petak layarnya (12 x 8 petak), paling banyak 24 |
+| `sym` | semua simbol & alamat, diselesaikan dan diperiksa sekali saat mulai | semua modul di bawah |
+| `clock` | jam, menit, tanggal, kecepatan waktu, jeda | arah matahari & bulan, fase bulan, berapa lama jalan mengering |
+| `weather` | cuaca lama / baru & campurannya, hujan, jalan basah, kabut, angin, badai pasir, terowongan, dalam air, kilat | kejernihan udara, awan, basah & genangan, rona debu |
+| `camera` | posisi, sumbu, sudut pandang, dekat / jauh, layar dunia | posisi tiap piksel, pantulan, data frame lalu |
+| `zones` | zona tanpa hujan & terowongan (`cull.ipl`), interior | bagian yang tetap kering, eksposur di terowongan |
+| `entity` | jenis, model, flag IDE, kotak tabrakan, cahaya tabrakan, `object.dat` | pohon & kaca, seberapa terbuka ke langit, gelap di bawah mobil, orang & benda lepas |
+| `water` | bidang `water.dat`, kedalaman, kekuatan ombak | laut / danau / kolam, tinggi ombak |
+| `ground` | tinggi tanah dari tabrakan | tinggi tiang lampu -> terangnya |
+| `lights` | setiap `AddLight` + siapa pemanggilnya | lampu yang menerangi dunia |
+| `traffic` | keadaan lampu lalu lintas | warna yang jatuh ke jalan |
+| `renderer` | daftar entitas terlihat, sektor dunia | peta bayangan; bagian game yang digantikan dilewati |
+| `rq` | RenderQueue: urutan gambar, tulis kedalaman, campuran alfa | titik sisip pass; arti tiap gambar (benda, noda, cahaya) |
+| `shaderflags` | bit flag shader game | jenis tiap gambar: bangunan, orang, kendaraan, air, efek |
 
-Dibanding **Iris 1.9.6**: 3 data per piksel, bukan 5 (96 bit, bukan 256 bit); tanpa PBR, tanpa bayangan lampu, tanpa adaptasi mata.
-Lebih sederhana, lebih kontras, dan pass layarnya jauh lebih sedikit.
+Warna vertex game juga dipakai: prelight siang = seberapa terbuka ke langit, prelight malam = jendela menyala & dinding dekat lampu.
 
-3 data per piksel IrisDX: **warna** yang sudah kena matahari (R11G11B10F), **arah permukaan** (RGB10_A2; untuk air: tinggi
-muka air), **jenis permukaan + pantulan + matahari yang sampai + keterbukaan ke hujan** (RGBA8).
+## 128 bit per piksel
+| data | format | isi |
+|---|---|---|
+| 1 | R11G11B10F | cahaya sendiri (jendela, neon, lampu). Sesudah pass cahaya: gambar jadi |
+| 2 | RGB10_A2 | arah permukaan + keterbukaan ke langit. Untuk air: tinggi muka air (teliti ~1 mm) |
+| 3 | RGBA8 | warna dasar + bagian piksel yang tertutup benda (tepi daun & kaca tercampur halus dengan langit) |
+| 4 | RGBA8 | jenis (3 bit) + daya serap air (5 bit), kekasaran, daya pantul |
+
+4 x 32 bit = ukuran ubin penuh GPU Mali. Kalau GPU-nya bisa membaca ubin (`GL_EXT_shader_framebuffer_fetch` +
+`GL_ARM_shader_framebuffer_fetch_depth_stencil`), pass cahaya membacanya langsung di situ, jadi 96 dari 128 bit **tidak pernah ditulis
+ke RAM**. Kemampuan itu diuji dulu dengan gambar kecil saat game dibuka; kalau tidak lolos, datanya lewat tekstur biasa dan gambarnya
+sama. Yang dipakai tertulis di log (`[dx] uji baca ubin GPU ...`).
+
+## Berat shader
+Dihitung dengan kompiler Mali-G57 sumber terbuka (Panfrost). Satuannya siklus per piksel, bukan FPS; makin kecil makin ringan.
+
+| | IrisDX 1.0.0 | IrisDX 2.0.0 |
+|---|---|---|
+| Menggambar dunia (tiap lapis benda) | 4,1 | 2,2 |
+| Pass cahaya, siang kering | 18,2 | 10,0 |
+| Pass cahaya, hujan | 20,7 | 15,0 |
+| Pass akhir | 11,5 | 6,2 |
 
 ## Kalau berat
 Ubah di `configs/IrisDX.ini`, mulai dari yang paling terasa:
-1. `[Render] Scale=0.75` — sama seperti SA_DOX, HUD tetap tajam
+1. `[Render] Scale=0.75` (HUD tetap tajam)
 2. `[Shadows] Resolution=1024`, lalu `Cascades=2`
-3. `[Scene] Reflections=0` (hanya terasa saat hujan & di dekat air)
-4. `[Scene] AO=0`
-5. `[Lights] MaxLights=12` (hanya terasa malam)
+3. `[Render] AO=0`
+4. `[Render] Reflections=0` (terasa saat hujan, di dekat air & mobil)
+5. `[Lights] MaxLights=12` (terasa malam)
 
 `[Debug] GpuTimer=1` menulis waktu GPU tiap bagian ke log.
+
+## Kalau ada yang aneh
+Kirim `files/IrisDX.log`. Baris yang paling berguna: `[dx]` (jalur ubin atau tekstur, ukuran), `[game]` (bagian game yang tidak bisa
+dikait), dan `aml_crashlog.txt` kalau crash. Kalau warna atau bentuknya kacau, coba `[Render] TileLighting=0` dulu: kalau jadi benar,
+masalahnya di pembacaan ubin.
+
+`[Shader] DebugView` = 1..6 menampilkan isi data per piksel: arah permukaan, jenis & bahan, warna dasar, celah gelap, cahaya, pantulan.
 
 ## Pengaturan
 ### [Core]
@@ -77,42 +110,24 @@ Ubah di `configs/IrisDX.ini`, mulai dari yang paling terasa:
 <!-- kunci Render -->
 | Kunci | Bawaan | Batas | Keterangan |
 |---|---|---|---|
-| `Scale` | 1 | 0.5..1 | 1.0 = resolusi penuh. 0.75 = seperti SA_DOX (dunia digambar 75%, jauh lebih ringan, sedikit lebih lembut). HUD tetap tajam |
+| `Scale` | 1 | 0.5..1 | 1.0 = resolusi penuh. 0.75 = dunia digambar 75% (jauh lebih ringan, sedikit lebih lembut). HUD tetap tajam |
+| `TileLighting` | 1 | 0/1 | 1 = data per piksel dibaca langsung dari memori ubin GPU kalau perangkatnya lolos uji (paling ringan). 0 = selalu lewat tekstur. Gambarnya sama; yang dipakai tertulis di IrisDX.log |
+| `Reflections` | 1 | 0/1 | air, jalan basah & mobil memantulkan benda di layar. 0 = hanya langit (lebih ringan) |
+| `ReflectionSteps` | 14 | 6..40 | langkah pencarian pantulan per piksel |
+| `AO` | 1 | 0..2 | sudut & celah menggelap. 0 = mati (lebih ringan) |
+| `Relief` | 1 | 0..3 | bata, aspal & tanah jadi timbul, dibaca dari gambar teksturnya sendiri. 0 = rata |
+| `CloudSteps` | 40 | 12..96 | langkah per piksel peta awan |
 <!-- /kunci -->
 
 ### [Look]
 <!-- kunci Look -->
 | Kunci | Bawaan | Batas | Keterangan |
 |---|---|---|---|
-| `Contrast` | 1.55 | 1..2.5 | kontras akhir. 1.55 = khas SA_DOX, 1.0 = datar seperti game asli |
-| `Brightness` | 1.9 | 0.5..5 | terang gambar jadi (bagian terang tidak terbakar putih) |
+| `Exposure` | 1 | 0.4..2.5 | terang akhir seluruh gambar |
 | `Saturation` | 1.05 | 0..2 | 0 = hitam putih, 1 = apa adanya |
-| `Sun` | 1 | 0..3 | terang cahaya matahari |
-| `Ambient` | 1 | 0.2..3 | terang bagian yang teduh |
-| `Night` | 1 | 0.2..3 | cahaya bulan & sekitar saat malam |
-| `Sky` | 1 | 0.3..1.5 | terang langit |
-| `Clouds` | 1 | 0..2 | banyaknya awan. 0 = tanpa awan (lebih ringan) |
-| `Fog` | 1 | 0..4 | tebalnya kabut udara |
-| `SunRays` | 1 | 0..2 | sinar yang menembus pohon & gedung saat melihat ke matahari. 0 = mati |
-| `Water` | 1 | 0.2..3 | terang warna air laut |
-| `TimecycDat` | 0 | 0/1 | 0 = palet warna IrisDX sendiri. 1 = warna jam & cuaca dibaca dari timecyc.dat yang terpasang di game, dengan cara baca SA_DOX. Hanya cocok kalau timecyc.dat-nya memang dibuat untuk SA_DOX (timecyc asli game jadi gelap) |
-<!-- /kunci -->
-
-### [Scene]
-<!-- kunci Scene -->
-| Kunci | Bawaan | Batas | Keterangan |
-|---|---|---|---|
-| `Reflections` | 1 | 0/1 | mobil, jalan basah, genangan & air memantulkan benda di layar. 0 = hanya langit (lebih ringan) |
-| `ReflectionSteps` | 20 | 6..48 | langkah pencarian pantulan per piksel (SA_DOX: 32) |
-| `AO` | 1 | 0..2 | sudut & celah menggelap (SSAO). 0 = mati (lebih ringan) |
-| `AOSteps` | 10 | 4..24 | sampel per piksel (SA_DOX: 13) |
-| `CloudSteps` | 40 | 12..96 | langkah per piksel peta awan (SA_DOX: 80) |
-| `Relief` | 1 | 0..3 | kerikil & retakan jalan jadi timbul, dibaca dari gambar teksturnya sendiri. 0 = rata |
-| `Specular` | 1 | 0..3 | kilau matahari di jalan, mobil, dan air |
-| `Puddles` | 1 | 0..1.8 | luas genangan saat hujan |
-| `Foam` | 1 | 0..2 | busa di tepi pantai & sekitar benda di air |
-| `TreeSway` | 1 | 0..3 | goyangan daun & palem menurut angin game. 0 = diam |
-| `CarDrops` | 1 | 0/1 | butir air di badan & kaca mobil saat hujan |
+| `Night` | 1 | 0.2..4 | cahaya sekitar saat malam (cahaya kota & bulan) |
+| `Clouds` | 1 | 0..2 | banyaknya awan. 0 = tanpa awan (sedikit lebih ringan) |
+| `Fog` | 1 | 0..4 | tebalnya udara di kejauhan. Cuaca game tetap menentukan dasarnya |
 <!-- /kunci -->
 
 ### [Shadows]
@@ -122,13 +137,13 @@ Ubah di `configs/IrisDX.ini`, mulai dari yang paling terasa:
 | `Enabled` | 1 | 0/1 | bayangan matahari & bulan untuk bangunan, pohon, orang, kendaraan. 0 = tanpa bayangan (bayangan asli game kembali) |
 | `Resolution` | 2048 | 512..4096 | ketajaman bayangan (1024 lebih ringan, 4096 lebih tajam) |
 | `Near` | 12 | 5..60 | setengah sisi daerah bayangan paling tajam di sekitar kamera (m) |
-| `Ratio` | 2.8 | 1.5..8 | dua daerah berikutnya = sebelumnya x nilai ini (12 -> 34 -> 94 m). SA_DOX: 10, 25, 60 m |
+| `Ratio` | 2.8 | 1.5..8 | dua daerah berikutnya = sebelumnya x nilai ini (12 -> 34 -> 94 m) |
 | `Cascades` | 3 | 1..3 | 1 = dekat saja (paling ringan), 3 = sampai jauh |
 | `Stagger` | 1 | 0/1 | 1 = daerah jauh digambar bergiliran (tengah tiap 2 frame, jauh tiap 4), jauh lebih ringan |
 | `Moon` | 1 | 0/1 | bayangan bulan di malam hari. 0 = malam lebih ringan |
 | `Offscreen` | 1 | 0/1 | bangunan & objek di samping / belakang kamera ikut memberi bayangan |
 | `MaxCasters` | 600 | 100..2000 | batas entitas yang digambar ulang per cascade (turunkan kalau FPS turun) |
-| `Soft` | 1 | 0/1 | tepi bayangan dekat dihaluskan (4 sampel, 0 = 1 sampel seperti SA_DOX) |
+| `Soft` | 1 | 0/1 | tepi bayangan dekat dihaluskan (4 sampel, 0 = 1 sampel) |
 | `Strength` | 1 | 0..1.5 | 0 = tak terlihat, 1 = penuh |
 <!-- /kunci -->
 
@@ -153,20 +168,15 @@ Ubah di `configs/IrisDX.ini`, mulai dari yang paling terasa:
 <!-- kunci Post -->
 | Kunci | Bawaan | Batas | Keterangan |
 |---|---|---|---|
-| `Bloom` | 0.13 | 0..1 | cahaya terang berpendar ke sekitarnya. 0 = mati (lebih ringan) |
+| `Glow` | 0.05 | 0..0.5 | cahaya sangat terang berpendar ke sekitarnya. 0 = mati (lebih ringan) |
 | `FXAA` | 1 | 0/1 | tepi benda tidak bergerigi |
-| `LensDrops` | 1 | 0/1 | tetesan air di kamera saat hujan |
-| `RainStreaks` | 1 | 0/1 | garis hujan di depan kamera (di atas hujan bawaan game) |
-| `Vignette` | 0.12 | 0..1 | pinggir layar sedikit lebih gelap. 0 = mati |
-| `DepthOfField` | 0 | 0/1 | benda jauh sedikit kabur seperti foto |
-| `MotionBlur` | 0 | 0/1 | layar kabur saat kamera bergerak cepat |
 <!-- /kunci -->
 
 ### [Materials]
 <!-- kunci Materials -->
 | Kunci | Bawaan | Batas | Keterangan |
 |---|---|---|---|
-| `Enabled` | 1 | 0/1 | kaca, logam & keramik memantulkan langit, daun bergoyang & tembus cahaya. Dari files/IrisDX_shader/materials.dat (kalau tidak ada: salinan bawaan di .so) + tanda kaca & pohon di data game |
+| `Enabled` | 1 | 0/1 | kekasaran, daya pantul & daya serap air tiap tekstur (kaca, logam, aspal, bata, daun ...). Dari files/IrisDX_shader/materials.dat (kalau tidak ada: salinan bawaan di .so) + tanda kaca & pohon di data game |
 <!-- /kunci -->
 
 ### [Shader]
@@ -174,7 +184,7 @@ Ubah di `configs/IrisDX.ini`, mulai dari yang paling terasa:
 | Kunci | Bawaan | Batas | Keterangan |
 |---|---|---|---|
 | `ProgramCache` | 1 | 0/1 | simpan biner program shader (files/IrisDX_shader/cache): pemuatan berikutnya tanpa compile ulang |
-| `DebugView` | 0 | 0..6 | 0 biasa, 1 arah permukaan, 2 jenis permukaan, 3 matahari & keterbukaan, 4 celah gelap, 5 cahaya lampu, 6 lingkungan pantulan |
+| `DebugView` | 0 | 0..6 | 0 biasa, 1 arah permukaan, 2 jenis & bahan, 3 warna dasar, 4 celah gelap, 5 semua cahaya, 6 pantulan |
 | `DumpShaders` | 0 | 0/1 | simpan program shader final (vertex + fragment, juga teks asli game) ke files/IrisDX_shader/dump |
 <!-- /kunci -->
 
@@ -187,13 +197,14 @@ Ubah di `configs/IrisDX.ini`, mulai dari yang paling terasa:
 <!-- /kunci -->
 
 ## Alur satu frame
-1. Peta bayangan digambar dari arah matahari / bulan (tingkat jauh bergiliran).
-2. Tiga target IrisDX dipasang ke layar dunia game, langit digambar, lalu game menggambar dunianya seperti biasa. Matahari dan
-   bayangan sudah masuk di sini.
-3. Satu pass layar penuh (`scene.fragment`): celah gelap, lampu, basah, pantulan, air, kabut.
-4. Efek game (asap, api, cahaya lampu) digambar di atasnya.
-5. Pass akhir (`final.fragment`) menulis ke layar game: FXAA, pendar, berkas matahari, kontras. Layar game dikembalikan seperti
-   semula, lalu game melanjutkan HUD-nya.
+1. Thread game membaca jam, cuaca, zona, air, dan cahaya di sekitar pemain, lalu menghitung matahari, langit, eksposur, dan lampu.
+2. Peta bayangan digambar dari arah matahari / bulan (tingkat jauh bergiliran), satu lajur awan diperbarui.
+3. 4 data IrisDX dipasang ke layar dunia game, lalu game menggambar dunianya seperti biasa. Shadernya hanya mencatat data, tidak
+   menghitung cahaya, jadi piksel yang nanti tertutup hampir tidak berbiaya.
+4. **Pass cahaya** (`light.fragment`), sekali per piksel layar: matahari, langit, lampu, basah, pantulan, air, udara, langit di belakang.
+5. Game menggambar efeknya (asap, api, corona) di atasnya.
+6. Jarak & celah gelap setengah ukuran disimpan untuk frame berikutnya, lalu pendar dan pass akhir (FXAA, kurva layar) menulis ke
+   layar game. Lampiran game dikembalikan seperti semula dan game melanjutkan HUD-nya.
 
 Perangkat yang tidak mampu (atau shader yang gagal) otomatis kembali ke shader asli game; alasannya ada di log.
 
@@ -201,12 +212,13 @@ Perangkat yang tidak mampu (atau shader yang gagal) otomatis kembali ke shader a
 | folder | isi |
 |---|---|
 | `shader/` | semua GLSL, ditanam ke `.so` oleh `tools/embed_shaders.py` |
-| `jni/dx/` | bagian khas IrisDX: palet (`look`), jam & cuaca (`env`), langit & awan (`sky`), alur gambar (`render`), lampu (`lights`), pass akhir (`post`) |
-| `jni/feature/` | bayangan, bahan tekstur, pencatat waktu GPU |
-| `jni/core/` | sistem shader, penjaga state GL, urutan per frame (dari Iris) |
-| `jni/game/` | hook & data game (dari Iris) |
-| `jni/platform/` | GL, log, `.ini`, hook (dari Iris) |
-| `data/materials.dat` | jenis bahan tiap tekstur game |
+| `jni/game/` | lapisan data game (tabel di atas) |
+| `jni/math/` | rumus murni: matahari & bulan, atmosfer, lampu, bahan, bayangan |
+| `jni/dx/` | keadaan dunia (`world`), langit (`dome`, `sky`), lampu, gelap tempelan, alur gambar (`render`), pass akhir (`post`) |
+| `jni/feature/` | peta bayangan, bahan tekstur |
+| `jni/core/` | sistem shader, penjaga state GL, urutan per frame, pencatat waktu GPU |
+| `jni/platform/` | GL, log, `.ini`, hook |
+| `data/materials.dat` | bahan tiap tekstur game |
 
 ## Build (Termux)
 ```
@@ -215,6 +227,6 @@ bash build.sh
 ```
 
 ## Kredit
-- **SA_DOX 2.0**: inspirasi rupa & cara kerja. Shader-nya dipelajari, kodenya ditulis ulang dari nol. Terima kasih untuk pembuatnya.
 - **Android Mod Loader** (RusJJ, MIT): header di `jni/include/mod/`
-- FXAA: gagasan Timothy Lottes. Normal dari tinggi: Morten Mikkelsen
+- Langit: Sébastien Hillaire (2020). Bagian pantul lingkungan: Brian Karis (2014). FXAA: gagasan Timothy Lottes.
+  Normal dari tinggi: Morten Mikkelsen. Permukaan basah: Lekner & Dorf (1988)

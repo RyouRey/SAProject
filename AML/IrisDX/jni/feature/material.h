@@ -7,6 +7,8 @@
 //   thread game: material RW yang sedang digambar (game/rwmaterial) -> nilai berubah -> panggilan RenderQueue mentah
 //   thread render: glVertexAttrib4f(7, ...) = atribut konstan yang dibaca shader (irisMaterialIn). Atribut konstan
 //     adalah state konteks (bukan VAO) dan location 7 tidak dipakai game, jadi berlaku untuk draw berikutnya.
+//   keterbukaan ke langit ped / kendaraan / objek: cahaya tabrakan game di bawah entitas itu (game/entity, dihitung game sendiri di
+//     SetupLighting: kolong, terowongan, gang gelap) -> glVertexAttrib4f(8, ...), berlaku sampai RemoveLighting
 #pragma once
 #include "math/material.h"
 #include "platform/config.h"
@@ -21,7 +23,7 @@ extern Settings g_Mat;
 extern const cfg::Section kSection;
 extern const char kDefaultDat[];     // data/materials.dat (tools/embed_shaders.py)
 
-enum { ATTRIB = 7 };
+enum { ATTRIB = 7, ATTRIB_OPEN = 8 };
 
 bool Init();                         // sebelum shader::Init (makro shader)
 void LogSummary();

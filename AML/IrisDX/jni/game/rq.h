@@ -1,8 +1,10 @@
 // rq.h - RenderQueue game (libGTASA 2.10, RWMBR/SDK/rq + DWARF):
 //   thread game merekam perintah (u32 id + data) ke antrean; thread render ("GraphicsThread") memutarnya lewat
 //   tabel fungsi rq->commands[id] (di heap, bisa ditulis).
-// IrisDX memasang 3 perintah di tabel (fungsi asli diambil DARI TABEL, jadi bungkusan mod lain tetap berantai):
+// IrisDX memasang 6 perintah di tabel (fungsi asli diambil DARI TABEL, jadi bungkusan mod lain tetap berantai):
 //   17 rqSelectShader  -> handler selectShader, lalu asli
+//   33 rqEnableDepthWrite, 34 rqEnableBlend, 35 rqBlendFunc -> asli, lalu StateSink (nomornya dicari lewat nama perintah di objek
+//      RenderQueue)
 //   46 rqSwapBuffers   -> beforeSwap, asli, afterSwap
 //   47 rqDebugMarker   -> panggilan IrisDX (magic + fn + user + flag) ke handler call; marker lain -> asli.
 //      Perintah 47 tidak pernah direkam game (glHint kosong).
@@ -18,6 +20,11 @@ struct Handlers
     void (*afterSwap)();
     void (*call)(uint64_t fn, uint64_t user, uint32_t flags);
 };
+
+// keadaan gambar game yang menentukan arti sebuah gambar (thread render): tulis kedalaman, campuran alfa nyala / mati, rumusnya diganti
+struct StateSink { void (*depthWrite)(bool on); void (*blend)(bool on); void (*blendFunc)(); };
+void OnState(const StateSink& s);
+bool StateTracked();                   // ketiga perintah terpasang
 
 bool Init(const Handlers& h);          // simbol + hook RenderQueue::Initialize + pasang tabel kalau sudah ada
 void EnsurePatched();                  // thread game: pasang ulang kalau objek RenderQueue berganti

@@ -1,7 +1,9 @@
 // cloud.fragment - peta awan (separuh langit atas, dxSkyUV): awan bervolume di lapisan DX_CLOUD_LOW..HIGH, dilacak DX_CLOUD_STEPS
-// langkah lewat derau 3D. Digambar satu lajur (1/32 lingkaran) tiap frame supaya biayanya merata.
+// langkah lewat derau 3D. Digambar satu lajur (1/32 lingkaran) tiap frame supaya biayanya merata. Terangnya relatif terhadap cahaya
+// saat ini (fxSunL.w), jadi peta tetap cocok selama eksposur berubah.
 precision highp float;
 #include "dx.glsl"
+#include "sky.glsl"
 layout(binding = 0) uniform highp sampler3D uShape;    // r gumpalan, g rincian
 uniform vec4 uSize;                                    // x nomor lajur, y 1 / tinggi peta
 layout(location = 0) out vec4 o;
@@ -10,7 +12,7 @@ const float kLow = float(DX_CLOUD_LOW), kHigh = float(DX_CLOUD_HIGH);
 
 float density(vec3 p, float cover, bool detail)
 {
-    vec3 q = vec3(p.xy + vec2(fxTime.y, fxTime.y * 0.25), p.z);
+    vec3 q = vec3(p.xy + vec2(fxMisc.w, fxMisc.w * 0.25), p.z);
     float n = textureLod(uShape, q * vec3(0.000342936, 0.000342936, 0.0011), 0.0).r;
     float big = textureLod(uShape, vec3(q.xy * 0.0000857339, 0.31), 0.0).r;            // kelompok awan & celah biru
     float h = clamp((p.z - kLow) / (kHigh - kLow), 0.0, 1.0);
@@ -23,24 +25,22 @@ float density(vec3 p, float cover, bool detail)
 void main()
 {
     vec3 d = dxSkyDir(vec2((uSize.x + (gl_FragCoord.x - 1.0) / 64.0) / 32.0, gl_FragCoord.y * uSize.y));
-    float cover = fxTop.w;
+    float cover = fxLook.w;
     // lapisan melengkung mengikuti bumi: awan jauh merapat ke cakrawala
     float s = max(d.z, 0.0) + 0.035;
     float t0 = kLow / s, t1 = min(kHigh / s, t0 + 2600.0);
     float fade = smoothstep(11000.0, 3800.0, t0);
     if(fade <= 0.0 || cover <= 0.01) { o = vec4(0.0); return; }
     int N = DX_CLOUD_STEPS;
-    float dt = (t1 - t0) / float(N);
-    float j = dxHash12(gl_FragCoord.xy + uSize.x * 71.0);
-    vec3 L = fxLight.xyz;
+    float dt = (t1 - t0) / float(N), j = dxHash12(gl_FragCoord.xy + uSize.x * 71.0);
+    vec3 L = fxKey.xyz;
     float cs = dot(d, L);
-    float phase = 0.55 + 0.9 * pow(clamp(cs * 0.5 + 0.5, 0.0, 1.0), 8.0) + 1.6 * pow(clamp(cs, 0.0, 1.0), 48.0) * (1.0 - fxLight.w);
-    // warna sisi terang & sisi teduh dari cahaya & langit saat ini
-    vec3 lit = fxTint.rgb * 0.98 + fxAmb.rgb * 0.22;
-    vec3 sh = mix(fxTop.rgb, fxHor.rgb, 0.5) * mix(0.58, 0.92, cover * cover) + fxAmb.rgb * mix(0.20, 0.26, cover);
+    // cahaya yang dihamburkan awan ke mata per iradiansi: kuat ke arah matahari (pinggiran perak), merata di arah lain
+    float phase = 0.86 + 0.60 * pow(clamp(cs * 0.5 + 0.5, 0.0, 1.0), 6.0) + 1.5 * pow(clamp(cs, 0.0, 1.0), 40.0);
+    vec3 lit = fxSunL.rgb * (DX_INV_PI * phase * smoothstep(-0.02, 0.10, L.z));
+    vec3 top = fxSkyE.rgb * (1.15 * DX_INV_PI), low = (fxGroundE.rgb * 1.3 + fxSkyE.rgb * 0.60 + fxGlow.rgb * 0.7) * DX_INV_PI;
     vec3 col = vec3(0.0);
-    float T = 1.0;
-    float dm = 0.0;
+    float T = 1.0, dm = 0.0;
     for(int i = 0; i < N; ++i)
     {
         float t = t0 + (float(i) + j) * dt;
@@ -48,12 +48,12 @@ void main()
         float den = density(p, cover, true);
         if(den > 0.003)
         {
-            // terang tembus: satu sampel ke arah cahaya + tinggi di dalam awan
+            // terang tembus: dua sampel ke arah cahaya + tinggi di dalam awan
             float h = clamp((p.z - kLow) / (kHigh - kLow), 0.0, 1.0);
-            float o1 = density(p + L * 55.0, cover, false), o2 = density(p + L * 150.0, cover, false);
-            float sun = exp(-(o1 * 1.5 + o2 * 1.9)) * (1.0 - exp(-den * 9.0) * 0.35);
+            float o1 = density(p + L * 55.0, cover, false), o2 = density(p + L * 150.0, cover, false), od = o1 * 1.5 + o2 * 1.9;
+            float sun = 0.72 * exp(-od) + 0.28 * exp(-od * 0.25);                   // hamburan ganda: bagian dalam tidak hitam
             float a = 1.0 - exp(-den * dt * 0.016);
-            vec3 c = lit * (sun * phase) + sh * (0.50 + 0.50 * h);
+            vec3 c = lit * (sun * (1.0 - exp(-den * 9.0) * 0.35)) + mix(low, top, h);
             col += T * a * c;
             dm += T * a * t;
             T *= 1.0 - a;
@@ -61,12 +61,7 @@ void main()
         }
     }
     float A = 1.0 - T;
-    // awan jauh memudar ke warna cakrawala
-    if(A > 0.001)
-    {
-        float hz = 1.0 - exp(-dm / A * 0.00016);
-        col = mix(col, fxHor.rgb * A, clamp(hz, 0.0, 0.85));
-    }
-    col += A * fxHor.w * vec3(0.5, 0.55, 0.7);
-    o = vec4(sqrt(clamp(col * fade * 0.5, 0.0, 1.0)), A * fade) + (dxHash12(gl_FragCoord.xy + 7.7) - 0.5) / 255.0;
+    if(A > 0.001) col = mix(col, dxAirLight(dxSkyUV(vec3(d.xy, 0.03))) * A, clamp(1.0 - exp(-dm / A * 0.00016), 0.0, 0.85));      // jauh: larut di cakrawala
+    col += A * fxCity.w * vec3(0.5, 0.55, 0.7);
+    o = vec4(sqrt(clamp(col * fade * (0.5 / max(fxSunL.w, 1e-6)), 0.0, 1.0)), A * fade) + (dxHash12(gl_FragCoord.xy + 7.7) - 0.5) / 255.0;
 }

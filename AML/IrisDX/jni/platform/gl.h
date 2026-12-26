@@ -61,6 +61,7 @@ typedef long          GLintptr;
 #define GL_READ_FRAMEBUFFER              0x8CA8
 #define GL_DRAW_FRAMEBUFFER              0x8CA9
 #define GL_RENDERBUFFER                  0x8D41
+#define GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT 0x8A34
 #define GL_COLOR_ATTACHMENT0             0x8CE0
 #define GL_COLOR_ATTACHMENT1             0x8CE1
 #define GL_COLOR_ATTACHMENT2             0x8CE2
@@ -208,6 +209,7 @@ typedef long          GLintptr;
     X(void,      glSamplerParameteri,    (GLuint, GLenum, GLint)) \
     X(void,      glBindBuffer,           (GLenum, GLuint)) \
     X(void,      glBindBufferBase,       (GLenum, GLuint, GLuint)) \
+    X(void,      glBindBufferRange,      (GLenum, GLuint, GLuint, GLintptr, GLsizeiptr)) \
     X(void,      glBindVertexArray,      (GLuint)) \
     X(void,      glGenVertexArrays,      (GLsizei, GLuint*)) \
     X(void,      glDeleteVertexArrays,   (GLsizei, const GLuint*)) \

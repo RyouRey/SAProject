@@ -1,7 +1,7 @@
 // shader.h - sistem shader: semua shader game diganti GLSL ES 3.20 yang tertanam di libIrisDX.so
 // (shader/ -> core/shader_embedded.cpp oleh tools/embed_shaders.py).
 //   [thread game]   RQShader::BuildSource(flags) -> makro baris shader asli dari teks yang dibangun ulang dari data
-//                   game (game/vanilla + shader_marks), kategori; game menerima placeholder "//IRIS:M:<flags>"
+//                   game (game/shaderflags + shader_marks), kategori; game menerima placeholder "//IRIS:M:<flags>"
 //   [thread render] ES2Shader::Build -> program IrisDX (kategori.vertex + kategori.fragment + makro), lewat cache
 //                   program; gagal -> error.fragment (magenta, vertex kategori) + log; itu juga gagal -> shader asli
 // Blok uniform & makro fitur diisi modul pemiliknya lewat SetBinding/Define (sistem shader tidak memanggil fitur).
@@ -24,7 +24,7 @@ extern const cfg::Section kSection;
 
 // ---- blok uniform std140. Binding -1 = fitur mati (blok tidak dideklarasikan shader). Selain WORLD, blok hanya dipakai kalau
 //      WORLD aktif.
-enum Block { BLOCK_WORLD, BLOCK_SHADOW, BLOCK_CASTER, BLOCK_LIGHTS, BLOCK_COUNT };
+enum Block { BLOCK_WORLD, BLOCK_SHADOW, BLOCK_CASTER, BLOCK_LIGHTS, BLOCK_BOXES, BLOCK_COUNT };
 void SetBinding(int block, int binding);
 int  Binding(int block);
 // makro untuk semua program ("#define name value"); nama yang sama diganti. Dipanggil saat init (thread game),
@@ -53,7 +53,7 @@ void ProgramFree(Program& p);
 int ComposeMain(uint32_t flags, int cat, const char* markDefines, Program& out, SB& err);
 int ComposeError(uint32_t flags, int cat, const char* markDefines, Program& out, SB& err);   // error.fragment
 int ComposePost(int postId, Program& out, SB& err);
-enum { NEED_SHADOWS = 1, NEED_LIGHTS = 2 };                                  // blok yang dibaca pass layar
+enum { NEED_SHADOWS = 1, NEED_LIGHTS = 2, NEED_FETCH = 4 };                  // yang dibaca pass layar; FETCH = langsung dari ubin GPU
 int ComposePass(const char* base, unsigned needs, Program& out, SB& err);   // <base>.vertex atau fullscreen.vertex
 
 // ---- program game (shader_programs.cpp)

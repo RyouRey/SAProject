@@ -8,6 +8,7 @@
 #include "game/entity.h"
 #include "game/sym.h"
 #include "platform/a64.h"
+#include "platform/hook.h"
 #include "platform/iris.h"
 #include "platform/log.h"
 #include "platform/mem.h"
@@ -47,6 +48,18 @@ const uint8_t* Info(int mi)
     return (const uint8_t*)s_ModelPtrs[mi];
 }
 
+int DecodeLightingOffset(const uint32_t* code, int n)
+{
+    // instruksi awal GetLightingFromCol: "ldr sN, [x0, #off]" (libGTASA 2.10: ldr s9, [x0, #0x188])
+    for(int i = 0; i < n; ++i)
+    {
+        int size = 0; bool simd = false;
+        if(a64::IsLdrUImm(code[i], &size, &simd) && simd && size == 2 && a64::Rn(code[i]) == 0)
+            return (int)a64::LdrUImmOffset(code[i]);
+    }
+    return -1;
+}
+
 } // namespace
 
 bool Init()
@@ -77,21 +90,6 @@ bool Init()
         s_LightOff >= 0 ? "terbaca (offset dari kode game)" : "TIDAK tersedia (pola kode GetLightingFromCol beda)");
     return s_ModelPtrs != nullptr;
 }
-
-int DecodeLightingOffset(const uint32_t* code, int n)
-{
-    // instruksi awal GetLightingFromCol: "ldr sN, [x0, #off]" (libGTASA 2.10: ldr s9, [x0, #0x188])
-    for(int i = 0; i < n; ++i)
-    {
-        int size = 0; bool simd = false;
-        if(a64::IsLdrUImm(code[i], &size, &simd) && simd && size == 2 && a64::Rn(code[i]) == 0)
-            return (int)a64::LdrUImmOffset(code[i]);
-    }
-    return -1;
-}
-
-void SetLightingOffsetForTest(int off) { s_LightOff = off; }
-int  LightingOffset() { return s_LightOff; }
 
 int TypeOf(const void* e)
 {
@@ -245,6 +243,69 @@ float LightingFromCollision(const void* e)
     if(s_LightOff < 0 || (t != VEHICLE && t != PED && t != OBJECT)) return -1.0f;    // CPhysical saja
     float f;
     return Rd(e, (uint32_t)s_LightOff, &f) ? f : -1.0f;
+}
+
+namespace {
+
+typedef bool (*SetupFn)(void*);
+typedef void (*RemoveFn)(void*, bool);
+
+LightingSink s_Sink;
+const float* s_DN;
+SetupFn      O_Setup[3];
+RemoveFn     O_Remove[3];
+
+template<int K> bool H_Setup(void* e)
+{
+    bool r = O_Setup[K](e);
+    if(s_Sink.setup) s_Sink.setup(e);
+    return r;
+}
+template<int K> void H_Remove(void* e, bool b)
+{
+    if(s_Sink.remove) s_Sink.remove(e);
+    O_Remove[K](e, b);
+}
+
+struct Pair { const char* setup; const char* remove; const char* hs; const char* hr; void* fs; void* fr; };
+const Pair kPairs[3] =
+{
+    { "_ZN4CPed13SetupLightingEv",     "_ZN4CPed14RemoveLightingEb",     "CPed::SetupLighting",     "CPed::RemoveLighting",
+      (void*)&H_Setup<0>, (void*)&H_Remove<0> },
+    { "_ZN8CVehicle13SetupLightingEv", "_ZN8CVehicle14RemoveLightingEb", "CVehicle::SetupLighting", "CVehicle::RemoveLighting",
+      (void*)&H_Setup<1>, (void*)&H_Remove<1> },
+    { "_ZN7CObject13SetupLightingEv",  "_ZN7CObject14RemoveLightingEb",  "CObject::SetupLighting",  "CObject::RemoveLighting",
+      (void*)&H_Setup<2>, (void*)&H_Remove<2> },
+};
+bool s_Ok[3];
+
+} // namespace
+
+bool InstallLighting(const LightingSink& s)
+{
+    s_Sink = s;
+    const Ref refs[] = { { "_ZN25CCustomBuildingDNPipeline17m_fDNBalanceParamE", &s_DN } };
+    Resolve("cahaya entitas", refs, 1);
+    int ok = 0;
+    for(int k = 0; k < 3; ++k)
+    {
+        const uintptr_t a = Sym(kPairs[k].setup), b = Sym(kPairs[k].remove);
+        s_Ok[k] = a && b && hook::Inline("cahaya entitas", kPairs[k].hs, a, kPairs[k].fs, (void**)&O_Setup[k]) &&
+                  hook::Inline("cahaya entitas", kPairs[k].hr, b, kPairs[k].fr, (void**)&O_Remove[k]);
+        ok += s_Ok[k];
+    }
+    Log("[game] cahaya entitas: SetupLighting ped %s, kendaraan %s, objek %s; offset cahaya tabrakan %d, keseimbangan siang/malam %s",
+        s_Ok[0] ? "ya" : "TIDAK", s_Ok[1] ? "ya" : "TIDAK", s_Ok[2] ? "ya" : "TIDAK", s_LightOff, s_DN ? "ada" : "TIDAK ada");
+    return ok > 0;
+}
+
+float SkyOpenness(const void* e)
+{
+    const float L = LightingFromCollision(e);
+    const float dn = s_DN ? *s_DN : -1.0f;
+    if(!(L >= 0.0f) || !(dn >= 0.0f) || dn > 0.5f) return -1.0f;
+    const float v = 2.0f * L;                       // 0.5 x nibble/15 (siang dominan)
+    return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
 }
 
 } // namespace iris::game::entity

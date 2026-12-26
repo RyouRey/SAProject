@@ -20,10 +20,10 @@ Settings g_Mat;
 static const cfg::Key kKeys[] =
 {
     cfg::Bool("Enabled", &g_Mat.enabled, true, cfg::RESTART, "Kenali bahan tekstur",
-              "kaca, logam & keramik memantulkan langit, daun bergoyang & tembus cahaya. Dari files/IrisDX_shader/materials.dat\n"
+              "kekasaran, daya pantul & daya serap air tiap tekstur (kaca, logam, aspal, bata, daun ...). Dari files/IrisDX_shader/materials.dat\n"
               "(kalau tidak ada: salinan bawaan di .so) + tanda kaca & pohon di data game"),
 };
-const cfg::Section kSection = { "Materials", "Jenis bahan tiap tekstur.",
+const cfg::Section kSection = { "Materials", "Bahan tiap tekstur.",
                                 kKeys, IRIS_COUNTOF(kKeys) };
 
 namespace {
@@ -171,12 +171,31 @@ void OnRaster(uintptr_t ras)
     Emit(Final(p));
 }
 
+// ---- keterbukaan ke langit per entitas
+uint64_t s_LastOpen = ~0ull, s_Setups, s_Known2;
+void ApplyOpen(uint64_t v)
+{
+    gl.glVertexAttrib4f(ATTRIB_OPEN, (float)(v & 0xFFFFu) * (1.0f / 65535.0f), (v >> 16) & 1u ? 1.0f : 0.0f, 0.0f, 1.0f);
+}
+void EmitOpen(uint64_t v) { if(v != s_LastOpen && pass::EmitRaw(ApplyOpen, v)) s_LastOpen = v; }
+void OnSetup(const void* e)
+{
+    ++s_Setups;
+    const float o = game::entity::SkyOpenness(e);
+    if(o < 0.0f) { EmitOpen(0); return; }
+    ++s_Known2;
+    // cahaya tabrakan 0.30 (teduh penuh) .. 0.80 (terbuka) -> 0..1
+    const float t = o <= 0.30f ? 0.0f : o >= 0.80f ? 1.0f : (o - 0.30f) * 2.0f;
+    EmitOpen((1ull << 16) | (uint64_t)(t * 65535.0f + 0.5f));
+}
+void OnRemove(const void*) { EmitOpen(0); }
+
 void OnAtomic(int mi, bool begin) { s_Cur = begin ? ModelClass(mi) : CLS_NONE; }
 void OnTexDestroy(uintptr_t t) { Lock(); Erase(s_Tex, s_TexN, t); Unlock(); }
 void OnRasDestroy(uintptr_t r) { Lock(); Erase(s_Ras, s_RasN, r); Unlock(); }
 
 // awal dunia: kirim ulang (konteks GL bisa baru, atribut konstan kembali ke bawaan)
-void OnScene(const game::events::Info& i, void*) { if(i.sceneDepth == 1) s_Last = 0xFFFFFFFFu; }
+void OnScene(const game::events::Info& i, void*) { if(i.sceneDepth == 1) { s_Last = 0xFFFFFFFFu; s_LastOpen = ~0ull; } }
 
 void BadLine(int line, const char* why, void*)
 {
@@ -195,14 +214,16 @@ int Load(const char* text, const char* source)
 bool Init()
 {
     s_Active = false;
-    if(!g_Mat.enabled) { Log("[material] nonaktif ([Materials] Enabled=0): tanpa pantulan kaca & goyangan daun"); return false; }
+    frame::On(game::events::SCENE_BEFORE, OnScene);
+    const bool open = game::entity::InstallLighting(game::entity::LightingSink{ OnSetup, OnRemove });
+    Log("[material] keterbukaan ke langit ped, kendaraan & objek: %s", open ? "dari cahaya tabrakan game" : "TIDAK terbaca (dianggap terbuka)");
+    if(!g_Mat.enabled) { Log("[material] nonaktif ([Materials] Enabled=0): semua permukaan bahan biasa"); return false; }
     char* t = fs::ReadText(FilesPath("IrisDX_shader/materials.dat"));
     int n = t ? Load(t, "files/IrisDX_shader/materials.dat") : Load(kDefaultDat, "bawaan (.so)");
     free(t);
     if(n <= 0) { Log("[material] tidak ada aturan di %s -> nonaktif", s_Source); return false; }
     game::rwmaterial::Handlers h = { OnMesh, OnRaster, OnAtomic, OnTexDestroy, OnRasDestroy };
     if(!game::rwmaterial::Install(h)) { Log("[material] titik material RenderWare tidak terpasang -> nonaktif"); return false; }
-    frame::On(game::events::SCENE_BEFORE, OnScene);
     s_Active = true;
     Log("[material] aktif: %d aturan dari %s%s, flag IDE kaca & pohon, atribut verteks %d", n, s_Source,
         s_Db.bad ? " (ada baris diabaikan)" : "", ATTRIB);
@@ -211,6 +232,7 @@ bool Init()
 
 void LogSummary()
 {
+    if(s_Setups) Log("[material] %llu entitas digambar dengan cahaya tabrakan, %llu diketahui keterbukaannya", (unsigned long long)s_Setups, (unsigned long long)s_Known2);
     if(!s_Active) return;
     char b[512]; int o = 0;
     unsigned known = 0;

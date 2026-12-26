@@ -3,13 +3,14 @@
 #include "core/frame.h"
 #include "core/pass.h"
 #include "core/shader.h"
-#include "dx/env.h"
+#include "dx/world.h"
 #include "game/camera.h"
+#include "game/clock.h"
 #include "game/entity.h"
 #include "game/lights.h"
-#include "game/scene.h"
+#include "game/ground.h"
+#include "game/renderer.h"
 #include "game/searchlight.h"
-#include "game/state.h"
 #include "game/traffic.h"
 #include "game/vehicle.h"
 #include "platform/gl.h"
@@ -98,28 +99,30 @@ Lamp     s_Lamp[96]; int s_NLamp; uint32_t s_LampFrame = 0xFFFFFFFFu;
 float    s_CamPos[3];                     // kamera adegan terakhir (untuk lampu yang ditolak game)
 uint64_t s_ClassCount[CLASS_COUNT], s_Frames, s_SumLights, s_SumTiles, s_MaxSeen;
 
-// tinggi lampu 2dfx di atas dasar modelnya (m), 0 = tidak diketahui. Dasar model dari kotak tabrakannya, diingat per model
-float LampHeight(const void* e, float z)
+// tinggi lampu 2dfx di atas tanah (m), 0 = tidak diketahui. Tanah dari model tabrakan game di bawah lampu itu; kalau belum dimuat,
+// dasar modelnya sendiri. Lampu diam, jadi diingat per tempat.
+float LampHeight(const void* e, const float p[3])
 {
-    struct Entry { int mi; bool ok; float base; };
-    static Entry s_Cache[64];
-    const int mi = game::entity::ModelIndex(e);
-    if(mi < 0) return 0.0f;
-    Entry& c = s_Cache[mi & 63];
-    if(c.mi != mi + 1)
+    struct Entry { float x, y, z, h; };
+    static Entry s_Cache[256];
+    const uint32_t k = ((uint32_t)(int32_t)lrintf(p[0] * 4.0f) * 73856093u ^ (uint32_t)(int32_t)lrintf(p[1] * 4.0f) * 19349663u) >> 7 & 255u;
+    Entry& c = s_Cache[k];
+    if(fabsf(c.x - p[0]) + fabsf(c.y - p[1]) + fabsf(c.z - p[2]) < 0.2f && c.h > 0.0f) return c.h;
+    float gz = 0.0f, h = 0.0f, mn[3], mx[3], q[3];
+    if(game::ground::Below(p[0], p[1], p[2] - 0.4f, &gz)) h = p[2] - gz;
+    else if(game::entity::BoundBox(game::entity::ModelIndex(e), mn, mx) && mn[2] > -200.0f && mn[2] < 200.0f)
     {
-        float mn[3], mx[3];
-        c.mi = mi + 1; c.ok = game::entity::BoundBox(mi, mn, mx) && mn[2] > -200.0f && mn[2] < 200.0f; c.base = c.ok ? mn[2] : 0.0f;
+        game::renderer::Pos(e, q);
+        h = p[2] - (q[2] + mn[2]);
     }
-    if(!c.ok) return 0.0f;
-    float p[3]; game::scene::Pos(e, p);
-    const float h = z - (p[2] + c.base);
-    return h > 0.0f && h < 500.0f ? h : 0.0f;
+    h = h > 0.0f && h < 500.0f ? h : 0.0f;
+    c = { p[0], p[1], p[2], h };
+    return h;
 }
 
 Lamp* AddLamp(const void* veh, const float P[3], int kind)
 {
-    uint32_t fc = game::FrameCounter();
+    uint32_t fc = game::clock::Frame();
     if(fc != s_LampFrame) { s_LampFrame = fc; s_NLamp = 0; }
     for(int i = 0; i < s_NLamp; ++i)
         if(s_Lamp[i].veh == veh && s_Lamp[i].kind == kind &&
@@ -192,7 +195,7 @@ void OnAddLight(const game::lights::Light& g, void*)
     }
     const float size = g.corona > 0.0f ? RadiusFromCorona(g.corona, 0.12f) : 0.0f;
     const int cls = ClassOf(g.source, g.owner);
-    const float height = cls == LAMP && g.owner ? LampHeight(g.owner, g.pos[2]) : 0.0f;
+    const float height = cls == LAMP && g.owner ? LampHeight(g.owner, g.pos) : 0.0f;
     int heads = 0, rears = 0;
     if(g.vehicle) game::vehicle::Current(nullptr, &heads, &rears);
     if(g.slot >= 0)
@@ -210,7 +213,7 @@ void OnAddLight(const game::lights::Light& g, void*)
     if(g.vehicle && (g.vehicleFront ? heads > 0 : rears > 0)) return;
     const float d[3] = { g.pos[0] - s_CamPos[0], g.pos[1] - s_CamPos[1], g.pos[2] - s_CamPos[2] };
     if(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= g_Lights.maxDistance * g_Lights.maxDistance) return;
-    const uint32_t fc = game::FrameCounter();
+    const uint32_t fc = game::clock::Frame();
     if(fc != s_ExtraFrame) { s_ExtraFrame = fc; s_NExtra = 0; }
     if(s_NExtra >= (int)IRIS_COUNTOF(s_Extra)) return;
     Extra& e = s_Extra[s_NExtra++];
@@ -218,7 +221,7 @@ void OnAddLight(const game::lights::Light& g, void*)
     e.range = g.range; e.type = (uint8_t)g.type; e.cls = cls; e.owner = g.vehicle ? g.vehicle : g.owner; e.size = size; e.height = height;
 }
 
-void OnProcess(const game::events::Info&, void*) { s_Photocell = GetEnv().lamps; }
+void OnProcess(const game::events::Info&, void*) { s_Photocell = GetWorld().lamps; }
 
 // ================================================================== thread game: per adegan
 bool MakeGameLight(int type, const float pos[3], const float dir[3], float range, const float rgb[3], int cls, float size, float height, const void* owner,
@@ -232,7 +235,7 @@ bool MakeGameLight(int type, const float pos[3], const float dir[3], float range
         if(!(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2] > 1e-6f)) return false;
         in.kind = CONE; memcpy(in.dir, dir, 12); in.cosIn = kGameIn; in.cosOut = kGameOut;
     }
-    else if(cls == LAMP) { float soft; in.cd = LampCandela(range, height, rgb, &in.maxCut, &soft); in.size = fmaxf(size, soft); }   // terang menurut tinggi tiangnya
+    else if(cls == LAMP) { float soft; in.cd = LampCandela(range, height, rgb, &in.maxCut, &soft); in.size = fmaxf(size, soft); }   // terang menurut tingginya
     if(!light::Make(in, P, cam, out)) return false;
     ++s_ClassCount[out.cls];
     return true;
@@ -259,8 +262,8 @@ void GatherSearchlights(light::Light* L, int& m, const Params& P, const float ca
         for(int c = 0; c < 3; ++c) { in.dir[c] = d[c] / dist; in.rgb[c] = 1.0f; }
         const float ang = atanf(s.radius100 / 100.0f);
         in.kind = CONE; in.cosOut = cosf(ang * 1.15f); in.cosIn = cosf(ang * 0.75f);
-        // terang tetap di sasaran, berapa pun jauhnya heli
-        in.cd = (s.heli ? 160.0f * fminf(s.bright, 1.0f) : 110.0f) * dist * dist;
+        // terang tetap di sasaran (lux), berapa pun jauhnya heli
+        in.cd = (s.heli ? 60.0f * fminf(s.bright, 1.0f) : 40.0f) * dist * dist;
         in.kelvin = 6000.0f; in.cls = s.heli ? VEHICLE : SCRIPT; in.ignore = s.ignore; in.range = dist * 1.2f + 8.0f; in.src = -2 - s_NSL; in.boost = true;
         if(!light::Make(in, P, cam, L[m])) continue;
         L[m].cut = fminf(dist * 1.2f + 8.0f, 300.0f);
@@ -282,19 +285,19 @@ void EmitOff()
 void OnScene(const game::events::Info& info, void*)
 {
     if(info.sceneDepth != 1) return;
-    const Env& e = GetEnv();
+    const World& e = GetWorld();
     game::camera::View v;
     if(!info.sceneArg || !e.active || !game::camera::Read(&v) || !v.valid) { EmitOff(); return; }
     ViewInfo vi;
     for(int i = 0; i < 3; ++i) { vi.pos[i] = (float)v.pos[i]; vi.right[i] = (float)v.sr[i]; vi.up[i] = (float)v.up[i]; vi.at[i] = (float)v.at[i]; }
     vi.tanX = v.vw[0]; vi.tanY = v.vw[1]; vi.nearZ = v.nearZ;
     memcpy(s_CamPos, vi.pos, 12);
-    const uint32_t fc = game::FrameCounter();
+    const uint32_t fc = game::clock::Frame();
     const bool lamps = s_LampFrame == fc && s_NLamp > 0;
     const int n = game::lights::RegisteredCount();
 
     Params P;
-    P.edgeLux = kEdgeLux; P.lux = e.lampLux * g_Lights.strength;
+    P.edgeLux = kEdgeLux; P.lux = e.pre * g_Lights.strength;
     static const float kMult[CLASS_COUNT] = { 1.0f, 5.0f, 20.0f, 25.0f, 3.0f, 1.0f, 3.0f, 2.5f, 2.5f };     // ledakan & kilatan sangat terang sesaat
     memcpy(P.mult, kMult, sizeof(kMult));
 
@@ -335,6 +338,17 @@ void OnScene(const game::events::Info& info, void*)
         }
     }
     GatherSearchlights(L, m, P, vi.pos);
+    {   // seberapa kota tempat ini (lampu 2dfx dalam 80 m) & lampu depan pemain: cahaya langit malam & eksposur mata (dx/world)
+        int near = 0; bool head = false;
+        for(int i = 0; i < m; ++i)
+        {
+            const float d[3] = { L[i].pos[0] - vi.pos[0], L[i].pos[1] - vi.pos[1], L[i].pos[2] - vi.pos[2] };
+            if(L[i].cls == LAMP && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 80.0f * 80.0f) ++near;
+        }
+        const void* player = lamps ? game::vehicle::PlayerVehicle() : nullptr;
+        for(int i = 0; player && i < s_NLamp && !head; ++i) head = s_Lamp[i].veh == player && s_Lamp[i].kind == VL_HEAD;
+        WorldFeedLamps(near, head);
+    }
     {   // batas jarak & lampu yang jangkauannya di belakang kamera
         int k = 0;
         for(int i = 0; i < m; ++i)
@@ -392,6 +406,7 @@ bool LightsInit()
     game::lights::InstallShading();
     game::lights::InstallEntityLights();
     game::traffic::Init();
+    game::ground::Init();
     const bool vehOk = game::vehicle::Install(game::vehicle::Handlers{ OnVehicleLamp }, g_Lights.headlights, g_Lights.rearLights || g_Lights.reverseLights);
     s_HeadOn = vehOk && g_Lights.headlights && game::vehicle::HaveHead();
     s_RearOn = vehOk && g_Lights.rearLights && game::vehicle::HaveRear();

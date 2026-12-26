@@ -2,13 +2,14 @@
 #include "dx/render.h"
 #include "core/frame.h"
 #include "core/gpuprof.h"
-#include "dx/env.h"
 #include "dx/gpu.h"
 #include "dx/post.h"
 #include "dx/sky.h"
+#include "dx/world.h"
 #include "game/camera.h"
-#include "game/reflmap.h"
+#include "game/renderer.h"
 #include "game/rendertarget.h"
+#include "game/rq.h"
 #include "game/sym.h"
 #include "platform/hook.h"
 #include "platform/iris.h"
@@ -19,71 +20,73 @@
 namespace iris::dx {
 
 RenderSettings g_Render;
-SceneSettings  g_Scene;
 
-static const cfg::Key kRenderKeys[] =
+static const cfg::Key kKeys[] =
 {
     cfg::Float("Scale", &g_Render.scale, 1.0f, 0.5f, 1.0f, 0.05f, cfg::RESTART, "Skala resolusi dunia",
-               "1.0 = resolusi penuh. 0.75 = seperti SA_DOX (dunia digambar 75%, jauh lebih ringan, sedikit lebih lembut). HUD tetap tajam"),
+               "1.0 = resolusi penuh. 0.75 = dunia digambar 75% (jauh lebih ringan, sedikit lebih lembut). HUD tetap tajam"),
+    cfg::Bool("TileLighting", &g_Render.tile, true, cfg::RESTART, "Cahaya di dalam ubin GPU",
+              "1 = data per piksel dibaca langsung dari memori ubin GPU kalau perangkatnya lolos uji (paling ringan). 0 = selalu lewat tekstur.\n"
+              "Gambarnya sama; yang dipakai tertulis di IrisDX.log"),
+    cfg::Bool("Reflections", &g_Render.ssr, true, cfg::RESTART, "Pantulan layar",
+              "air, jalan basah & mobil memantulkan benda di layar. 0 = hanya langit (lebih ringan)"),
+    cfg::Int("ReflectionSteps", &g_Render.ssrSteps, 14, 6, 40, cfg::RESTART, "Ketelitian pantulan", "langkah pencarian pantulan per piksel"),
+    cfg::Float("AO", &g_Render.ao, 1.0f, 0.0f, 2.0f, 0.1f, cfg::RESTART, "Celah gelap", "sudut & celah menggelap. 0 = mati (lebih ringan)"),
+    cfg::Float("Relief", &g_Render.relief, 1.0f, 0.0f, 3.0f, 0.1f, cfg::RESTART, "Timbul permukaan",
+               "bata, aspal & tanah jadi timbul, dibaca dari gambar teksturnya sendiri. 0 = rata"),
+    cfg::Int("CloudSteps", &g_Render.cloudSteps, 40, 12, 96, cfg::RESTART, "Ketelitian awan", "langkah per piksel peta awan"),
 };
-const cfg::Section kRenderSection = { "Render", "Resolusi gambar dunia.", kRenderKeys, IRIS_COUNTOF(kRenderKeys) };
-
-static const cfg::Key kSceneKeys[] =
-{
-    cfg::Bool("Reflections", &g_Scene.ssr, true, cfg::RESTART, "Pantulan layar",
-              "mobil, jalan basah, genangan & air memantulkan benda di layar. 0 = hanya langit (lebih ringan)"),
-    cfg::Int("ReflectionSteps", &g_Scene.ssrSteps, 20, 6, 48, cfg::RESTART, "Ketelitian pantulan", "langkah pencarian pantulan per piksel (SA_DOX: 32)"),
-    cfg::Float("AO", &g_Scene.ao, 1.0f, 0.0f, 2.0f, 0.1f, cfg::RESTART, "Celah gelap", "sudut & celah menggelap (SSAO). 0 = mati (lebih ringan)"),
-    cfg::Int("AOSteps", &g_Scene.aoSteps, 10, 4, 24, cfg::RESTART, "Ketelitian celah gelap", "sampel per piksel (SA_DOX: 13)"),
-    cfg::Int("CloudSteps", &g_Scene.cloudSteps, 40, 12, 96, cfg::RESTART, "Ketelitian awan", "langkah per piksel peta awan (SA_DOX: 80)"),
-    cfg::Float("Relief", &g_Scene.relief, 1.0f, 0.0f, 3.0f, 0.1f, cfg::RESTART, "Timbul lantai",
-               "kerikil & retakan jalan jadi timbul, dibaca dari gambar teksturnya sendiri. 0 = rata"),
-    cfg::Float("Specular", &g_Scene.spec, 1.0f, 0.0f, 3.0f, 0.1f, cfg::RESTART, "Kilau matahari", "kilau matahari di jalan, mobil, dan air"),
-    cfg::Float("Puddles", &g_Scene.puddle, 1.0f, 0.0f, 1.8f, 0.1f, cfg::RESTART, "Genangan", "luas genangan saat hujan"),
-    cfg::Float("Foam", &g_Scene.foam, 1.0f, 0.0f, 2.0f, 0.1f, cfg::RESTART, "Busa air", "busa di tepi pantai & sekitar benda di air"),
-    cfg::Float("TreeSway", &g_Scene.sway, 1.0f, 0.0f, 3.0f, 0.1f, cfg::RESTART, "Daun bergoyang", "goyangan daun & palem menurut angin game. 0 = diam"),
-    cfg::Bool("CarDrops", &g_Scene.carDrops, true, cfg::RESTART, "Tetes air di mobil", "butir air di badan & kaca mobil saat hujan"),
-};
-const cfg::Section kSceneSection = { "Scene", "Efek di dunia.", kSceneKeys, IRIS_COUNTOF(kSceneKeys) };
+const cfg::Section kRenderSection = { "Render", "Cara dunia digambar: 4 data x 32 bit = 128 bit per piksel, cahaya sekali per piksel.", kKeys, IRIS_COUNTOF(kKeys) };
 
 namespace {
 
 namespace rt = game::rendertarget;
 
-struct Slot { FrameUBO ubo; CamInfo cam; uintptr_t rt; bool active, rain; };
+// blok DXFrame: satu isi per tahap gambar dalam satu buffer, dipilih dengan glBindBufferRange. Nol = shader asli game; dunia dibagi
+// menurut keadaan gambar game: tercampur biasa, lapisan (sama, tapi tanpa menulis kedalaman: noda, coretan, bayangan), padat (tanpa
+// campuran), menggelapkan (nol, 1 - warna), menambah cahaya (x, 1)
+enum Stage { ST_OFF, ST_WORLD, ST_DECAL, ST_SOLID, ST_DARKEN, ST_GLOW, ST_EFFECT, ST_COUNT };
+constexpr float kStage[ST_COUNT] = { 0.0f, 1.0f, 1.1f, 1.25f, 1.35f, 1.45f, 2.0f };          // fxKey.w, lihat dx.glsl
+constexpr int kStride = 768;                 // kelipatan 256 (batas perataan terbesar GLES)
+static_assert(sizeof(FrameUBO) <= kStride, "DXFrame <= 768");
 
-// lampiran asli FBO dunia game (dipasang lagi di akhir)
-struct Orig { GLuint colour; GLenum depthType, stencilType; GLuint depth, stencil; };
+struct Slot { FrameUBO ubo; CamInfo cam; uintptr_t rt; bool active, rain; };
+struct Orig { GLuint colour; GLenum depthType, stencilType; GLuint depth, stencil; };       // lampiran asli FBO dunia game
 
 struct Render
 {
     unsigned serial;
     GLuint   ubo;
-    bool     uboOn;                   // isi UBO sekarang: aktif
+    int      stage;
     bool     failed;                  // perangkat tidak mampu / shader gagal: jalur asli selamanya
+    bool     tested, fetch;           // uji baca ubin sudah jalan; lolos
     // target
-    int      gw, gh, w, h;            // ukuran tekstur game & target (setelah skala)
+    int      gw, gh, w, h, hw, hh;    // ukuran tekstur game, target (setelah skala), setengah
     GLuint   gameTex;                 // tekstur game yang ukurannya sudah dibaca
     GLenum   colFmt;
     bool     stencil, checked;
     bool     restoredOk;              // FBO game sudah dicek lengkap sesudah dikembalikan
-    GLuint   t[3], depth;             // 3 data per piksel + kedalaman
-    GLuint   s[2], sF[2];             // layar IrisDX frame ini & frame lalu
-    GLuint   lin, linF;               // jarak pandang (m), setengah ukuran
+    GLuint   t[4], depth;             // data 1 (hanya jalur tekstur) .. 4, kedalaman
+    GLuint   s[2], sF[2];             // gambar IrisDX frame ini & frame lalu (jalur ubin: sekaligus data 1)
+    GLuint   half[2], halfF[2];       // jarak (m) & celah gelap, setengah ukuran
+    GLuint   vao;
     // frame
-    bool     world, scene;            // target terpasang; pass adegan sudah jalan
+    bool     world, lit;              // target terpasang; pass cahaya sudah jalan
     GLuint   fb;
     Orig     orig;
     int      vp[4], sv[4];            // viewport game & setelah skala
     bool     whole;
     Slot     cur;
-    int      i;                       // indeks layar frame ini
-    CamInfo  prev;
+    int      i, hi;                   // indeks gambar & peta setengah frame ini
+    unsigned n;                       // nomor frame dunia
+    CamInfo  prev; float prevPre;
     bool     prevOk;
 };
 Render R;
-Prog s_Scene = { "scene", shader::NEED_LIGHTS, 0, 0, false, {}, 0 }, s_Depth = { "depth", 0, 0, 0, false, {}, 0 };
-int  s_SegScene = -1;
+Prog s_LightTile = { "light", shader::NEED_SHADOWS | shader::NEED_LIGHTS | shader::NEED_FETCH, 0, 0, false, {}, 0 };
+Prog s_LightTex  = { "light", shader::NEED_SHADOWS | shader::NEED_LIGHTS, 0, 0, false, {}, 0 };
+Prog s_Half = { "half", 0, 0, 0, false, {}, 0 }, s_Test = { "fetchtest", 0, 0, 0, false, {}, 0 }, s_Fill = { "fetchfill", 0, 0, 0, false, {}, 0 };
+int  s_SegLight = -1, s_SegHalf = -1;
 bool s_Scaled;                        // hook glViewport terpasang
 float s_Scale = 1.0f;
 uint64_t s_Worlds, s_Finals, s_Late;
@@ -92,28 +95,73 @@ bool s_LoggedFb;
 Slot     s_Slots[8]; uint32_t s_SlotIdx;
 CamInfo  s_Cams[8];  uint32_t s_CamIdx;
 
-// ================================================================== thread render
+const GLenum kBufs[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
+
+// ================================================================== thread render: blok uniform
+void Select(int stage)
+{
+    if(R.stage == stage) return;
+    GLint prev = 0; gl.glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &prev);
+    gl.glBindBufferRange(GL_UNIFORM_BUFFER, FRAME_BINDING, R.ubo, (GLintptr)(stage * kStride), sizeof(FrameUBO));
+    gl.glBindBuffer(GL_UNIFORM_BUFFER, (GLuint)prev);
+    R.stage = stage;
+}
+
 void Upload(const FrameUBO& u)
 {
+    static uint8_t b[(ST_COUNT - 1) * kStride];
+    for(int i = 1; i < ST_COUNT; ++i)
+    {
+        FrameUBO* w = (FrameUBO*)(b + (i - 1) * kStride);
+        *w = u; w->key[3] = kStage[i]; w->count[2] = game::rq::StateTracked() ? 1.0f : 0.0f;
+    }
     GLint prev = 0; gl.glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &prev);
     gl.glBindBuffer(GL_UNIFORM_BUFFER, R.ubo);
-    gl.glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(FrameUBO), &u);
+    gl.glBufferSubData(GL_UNIFORM_BUFFER, ST_WORLD * kStride, sizeof(b), b);
     gl.glBindBuffer(GL_UNIFORM_BUFFER, (GLuint)prev);
-    R.uboOn = u.amb[3] > 0.5f;
 }
 
-void UboOff(const pass::Context& c, void*)
+// Campuran alfa selama dunia digambar. Rumus warna milik game; rumus alfanya diganti supaya alfa data 3 = bagian piksel yang tertutup
+// benda: tepi daun & kaca di depan langit tercampur benar di pass cahaya. Campuran selain "alfa biasa" tidak boleh menyentuh arah &
+// jenis permukaan (data 2 & 4): shadernya diberi tahu lewat tahap, jadi yang aditif masuk ke data 1 sebagai cahaya.
+struct { bool on, zw; GLenum s, d; } s_Blend;
+int BlendStage()
 {
-    if(!R.ubo || R.serial != c.contextSerial || !R.uboOn) return;
-    static const FrameUBO zero = {};
-    Upload(zero);
+    if(!s_Blend.on || (s_Blend.s == GL_ONE && s_Blend.d == GL_ZERO)) return ST_SOLID;
+    return s_Blend.d == GL_ONE ? ST_GLOW : s_Blend.s == GL_ZERO ? ST_DARKEN : s_Blend.zw ? ST_WORLD : ST_DECAL;
+}
+void OnDepthWrite(bool on)
+{
+    if(!R.world || R.lit) return;
+    s_Blend.zw = on;
+    Select(BlendStage());
+}
+void OnBlend(bool on)
+{
+    if(!R.world || R.lit) return;
+    s_Blend.on = on;
+    Select(BlendStage());
+}
+void OnBlendFunc()
+{
+    if(!R.world || R.lit) return;
+    GLint s = GL_ONE, d = GL_ZERO;
+    gl.glGetIntegerv(GL_BLEND_SRC_RGB, &s); gl.glGetIntegerv(GL_BLEND_DST_RGB, &d);
+    s_Blend.s = (GLenum)s; s_Blend.d = (GLenum)d;
+    const bool cover = d != GL_ONE && s != GL_ZERO;
+    gl.glBlendFuncSeparate(s_Blend.s, s_Blend.d, cover ? GL_ONE : GL_ZERO, !cover ? GL_ONE : d == GL_ZERO ? GL_ZERO : GL_ONE_MINUS_SRC_ALPHA);
+    Select(BlendStage());
 }
 
+void StageOff(const pass::Context& c, void*) { if(R.ubo && R.serial == c.contextSerial) Select(ST_OFF); }
+
+// ================================================================== target
 void FreeTargets()
 {
-    gl.glDeleteTextures(3, R.t); gl.glDeleteTextures(1, &R.depth); gl.glDeleteTextures(2, R.s); gl.glDeleteTextures(1, &R.lin);
-    gl.glDeleteFramebuffers(2, R.sF); gl.glDeleteFramebuffers(1, &R.linF);
-    memset(R.t, 0, sizeof(R.t)); R.depth = 0; memset(R.s, 0, sizeof(R.s)); memset(R.sF, 0, sizeof(R.sF)); R.lin = R.linF = 0;
+    gl.glDeleteTextures(4, R.t); gl.glDeleteTextures(1, &R.depth); gl.glDeleteTextures(2, R.s); gl.glDeleteTextures(2, R.half);
+    gl.glDeleteFramebuffers(2, R.sF); gl.glDeleteFramebuffers(2, R.halfF);
+    memset(R.t, 0, sizeof(R.t)); R.depth = 0; memset(R.s, 0, sizeof(R.s)); memset(R.sF, 0, sizeof(R.sF));
+    memset(R.half, 0, sizeof(R.half)); memset(R.halfF, 0, sizeof(R.halfF));
     R.w = R.h = 0; R.checked = false; R.prevOk = false;
 }
 
@@ -122,12 +170,17 @@ void MakeTargets(int w, int h, bool stencil)
     if(R.w) FreeTargets();
     if(!R.colFmt) R.colFmt = GL_R11F_G11F_B10F;
     gl.glActiveTexture(GL_TEXTURE0);
-    R.t[0] = MakeTex(R.colFmt, w, h, GL_LINEAR);
+    if(!R.fetch) R.t[0] = MakeTex(R.colFmt, w, h, GL_NEAREST);
     R.t[1] = MakeTex(GL_RGB10_A2, w, h, GL_NEAREST);
     R.t[2] = MakeTex(GL_RGBA8, w, h, GL_NEAREST);
+    R.t[3] = MakeTex(GL_RGBA8, w, h, GL_NEAREST);
     R.depth = MakeTex(stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24, w, h, GL_NEAREST);
-    for(int i = 0; i < 2; ++i) { R.s[i] = MakeTex(R.colFmt, w, h, GL_LINEAR); R.sF[i] = MakeFbo(R.s[i]); }
-    R.lin = MakeTex(GL_R32F, (w + 1) / 2, (h + 1) / 2, GL_NEAREST); R.linF = MakeFbo(R.lin);
+    R.hw = (w + 1) / 2; R.hh = (h + 1) / 2;
+    for(int i = 0; i < 2; ++i)
+    {
+        R.s[i] = MakeTex(R.colFmt, w, h, GL_LINEAR); R.sF[i] = MakeFbo(R.s[i]);
+        R.half[i] = MakeTex(GL_RG16F, R.hw, R.hh, GL_NEAREST); R.halfF[i] = MakeFbo(R.half[i]);
+    }
     R.w = w; R.h = h; R.stencil = stencil;
 }
 
@@ -144,8 +197,6 @@ void Attach(GLenum att, GLenum type, GLuint name)
     else gl.glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, att, GL_TEXTURE_2D, type == GL_TEXTURE ? name : 0, 0);
 }
 
-const GLenum kBufs[3] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 };
-
 void AttachDepth(GLuint tex)
 {
     // satu jenis lampiran saja: kedalaman & stensil game dilepas dulu
@@ -158,12 +209,82 @@ void RestoreGame()
 {
     gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
     gl.glDrawBuffers(1, kBufs);
-    Attach(GL_COLOR_ATTACHMENT0, GL_TEXTURE, R.orig.colour);
-    Attach(GL_COLOR_ATTACHMENT1, GL_NONE, 0); Attach(GL_COLOR_ATTACHMENT2, GL_NONE, 0);
+    Attach(kBufs[0], GL_TEXTURE, R.orig.colour);
+    for(int i = 1; i < 4; ++i) Attach(kBufs[i], GL_NONE, 0);
     if(R.stencil) gl.glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
     Attach(GL_DEPTH_ATTACHMENT, R.orig.depthType, R.orig.depth);
     if(R.orig.stencilType) Attach(GL_STENCIL_ATTACHMENT, R.orig.stencilType, R.orig.stencil);
 }
+
+void PlainState()
+{
+    gl.glDisable(GL_SCISSOR_TEST); gl.glDisable(GL_BLEND); gl.glDisable(GL_DEPTH_TEST); gl.glDisable(GL_CULL_FACE); gl.glDisable(GL_STENCIL_TEST);
+    gl.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+}
+
+// ================================================================== uji baca ubin
+// Tiruan kecil frame sungguhan: satu gambar biasa mengisi 4 data & kedalaman, lalu shader layar penuh membacanya dari ubin yang sama.
+// Hasilnya dibandingkan dengan hitungan: salah nilai, kedalaman kurang teliti, atau gambar pertama dibuang driver (dikira tertutup)
+// semuanya ketahuan.
+bool TestFetch(unsigned serial)
+{
+    if(!g_Render.tile) { Log("[dx] TileLighting=0 -> data per piksel lewat tekstur"); return false; }
+    const char* ext = (const char*)gl.glGetString(GL_EXTENSIONS);
+    const bool a = ext && strstr(ext, "GL_EXT_shader_framebuffer_fetch"), b = ext && strstr(ext, "GL_ARM_shader_framebuffer_fetch_depth_stencil");
+    if(!a || !b) { Log("[dx] GPU tanpa baca ubin (warna %s, kedalaman %s) -> data per piksel lewat tekstur", a ? "ada" : "tidak", b ? "ada" : "tidak"); return false; }
+    if(!ProgUse(s_Fill, serial) || !ProgUse(s_Test, serial) || !ProgUse(s_LightTile, serial)) { Log("[dx] shader baca ubin ditolak driver -> data per piksel lewat tekstur"); return false; }
+    GLint draw = 0, read = 0, vp[4], pk = 0;
+    gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw); gl.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read); gl.glGetIntegerv(GL_VIEWPORT, vp);
+    gl.glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pk); if(pk) gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    while(gl.glGetError() != 0) {}
+    gl.glActiveTexture(GL_TEXTURE0);
+    const GLenum f[4] = { GL_R11F_G11F_B10F, GL_RGB10_A2, GL_RGBA8, GL_RGBA8 };
+    constexpr int kN = 128;
+    static const float zero[4] = { 0, 0, 0, 0 }, one = 1.0f;
+    const float zRef = 0.7312345f;
+    GLuint t[4], d, fb = 0;
+    gl.glGenFramebuffers(1, &fb);
+    for(int i = 0; i < 4; ++i) t[i] = MakeTex(f[i], kN, kN, GL_NEAREST);
+    d = MakeTex(GL_DEPTH_COMPONENT24, kN, kN, GL_NEAREST);
+    gl.glBindFramebuffer(GL_FRAMEBUFFER, fb);
+    for(int i = 0; i < 4; ++i) gl.glFramebufferTexture2D(GL_FRAMEBUFFER, kBufs[i], GL_TEXTURE_2D, t[i], 0);
+    gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, d, 0);
+    gl.glDrawBuffers(4, kBufs);
+    float px[4] = { 0, 0, 0, 0 };
+    GLenum err = 0; const bool whole = FboOk();                     // state lain dikembalikan penjaga pass
+    if(whole)
+    {
+        GLint func = GL_LEQUAL; gl.glGetIntegerv(GL_DEPTH_FUNC, &func);
+        PlainState(); gl.glDepthMask(GL_TRUE); gl.glViewport(0, 0, kN, kN);
+        for(int i = 0; i < 4; ++i) gl.glClearBufferfv(GL_COLOR, i, zero);
+        gl.glClearBufferfv(GL_DEPTH, 0, &one);
+        gl.glEnable(GL_DEPTH_TEST); gl.glDepthFunc(GL_LEQUAL);
+        ProgUse(s_Fill, serial);
+        Set4(s_Fill, "uRef", zRef);
+        pass::DrawFullscreen();
+        gl.glDepthMask(GL_FALSE); gl.glDepthFunc(GL_ALWAYS);
+        ProgUse(s_Test, serial);
+        Set4(s_Test, "uRef", zRef);
+        pass::DrawFullscreen();
+        gl.glDisable(GL_DEPTH_TEST); gl.glDepthFunc((GLenum)func);
+        gl.glReadBuffer(GL_COLOR_ATTACHMENT0);
+        gl.glReadPixels(kN / 2 + 3, kN / 2 + 5, 1, 1, GL_RGBA, GL_FLOAT, px);
+        err = gl.glGetError();
+    }
+    const float want[3] = { 0.75f + 0.2f + 1.0f, 2.8f + 0.25f, 1.0f };
+    const bool ok = whole && !err && fabsf(px[0] - want[0]) < 0.04f && fabsf(px[1] - want[1]) < 0.06f && fabsf(px[2] - want[2]) < 0.03f;
+    gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw); gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read);
+    gl.glDeleteFramebuffers(1, &fb); gl.glDeleteTextures(4, t); gl.glDeleteTextures(1, &d);
+    gl.glViewport(vp[0], vp[1], vp[2], vp[3]);
+    if(pk) gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pk);
+    if(ok) Log("[dx] uji baca ubin GPU LOLOS -> cahaya dihitung di dalam ubin, 96 dari 128 bit per piksel tidak keluar ke memori");
+    else   Log("[dx] uji baca ubin GPU gagal (%.3f %.3f %.3f, seharusnya %.3f %.3f %.3f, 0x%X) -> data per piksel lewat tekstur, gambarnya sama",
+               px[0], px[1], px[2], want[0], want[1], want[2], err);
+    return ok;
+}
+
+// ================================================================== alur frame
+Prog& LightProg() { return R.fetch ? s_LightTile : s_LightTex; }
 
 // tujuan dunia frame ini cocok & target siap? (FBO game terikat sebagai DRAW)
 bool Ready(const pass::Context& c, const Slot& f)
@@ -194,8 +315,9 @@ bool Ready(const pass::Context& c, const Slot& f)
         R.gameTex = tex; R.gw = w; R.gh = h;
     }
     if(R.gw < 64 || R.gh < 64 || c.viewport[2] < 64 || c.viewport[3] < 64) return false;
+    if(!R.tested) { R.tested = true; R.fetch = TestFetch(c.contextSerial); }
     // semua pass harus jadi sebelum dunia dialihkan (gagal = jalur asli, bukan layar hitam)
-    if(!ProgUse(s_Scene, c.contextSerial) || !ProgUse(s_Depth, c.contextSerial)) { R.failed = true; return false; }
+    if(!ProgUse(LightProg(), c.contextSerial) || !ProgUse(s_Half, c.contextSerial)) { R.failed = true; return false; }
     Orig& o = R.orig;
     o.colour = tex;
     o.depthType = (GLenum)Att(GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
@@ -216,6 +338,18 @@ CamInfo Camera(const game::camera::View& v)
     return c;
 }
 
+bool Complete(GLenum* st, GLenum* err)
+{
+    *st = gl.glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER); *err = gl.glGetError();
+    for(int i = 0; i < 4 && *st == GL_FRAMEBUFFER_COMPLETE && !*err; ++i)               // target pass sendiri
+    {
+        gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, i < 2 ? R.sF[i] : R.halfF[i - 2]);
+        *st = gl.glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+    }
+    gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
+    return *st == GL_FRAMEBUFFER_COMPLETE && !*err;
+}
+
 // awal dunia
 void WorldBegin(const pass::Context& c, void* user)
 {
@@ -227,34 +361,25 @@ void WorldBegin(const pass::Context& c, void* user)
         gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, c.drawFbo);
     }
     while(gl.glGetError() != 0) {}
-    if(!f.active || !Ready(c, f)) { UboOff(c, nullptr); return; }
+    if(!f.active || !Ready(c, f)) { StageOff(c, nullptr); return; }
     R.cur = f;
-    Upload(f.ubo);
+    Upload(f.ubo); R.stage = -1; Select(ST_WORLD);
     SkyPrepare(c, f.rain);
 
-    // 3 target & kedalaman IrisDX menggantikan lampiran game; isi lama (gradien langit game) tidak dipakai
+    // 4 data & kedalaman IrisDX menggantikan lampiran game; isi lama (gradien langit game) tidak dipakai
     R.fb = c.drawFbo;
     gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
     const bool whole = c.viewport[0] == 0 && c.viewport[1] == 0 && c.viewport[2] == R.gw && c.viewport[3] == R.gh;
     pass::Discard(whole ? 1 : 0, true, pass::FBO_DRAW);
 again:
-    for(int i = 0; i < 3; ++i) Attach(kBufs[i], GL_TEXTURE, R.t[i]);
+    Attach(kBufs[0], GL_TEXTURE, R.fetch ? R.s[R.i] : R.t[0]);
+    for(int i = 1; i < 4; ++i) Attach(kBufs[i], GL_TEXTURE, R.t[i]);
     AttachDepth(R.depth);
-    gl.glDrawBuffers(3, kBufs);
+    gl.glDrawBuffers(4, kBufs);
     if(!R.checked)
     {
-        GLenum st = gl.glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER), err = gl.glGetError();
-        if(st == GL_FRAMEBUFFER_COMPLETE && !err)
-        {
-            // target pass sendiri
-            for(int i = 0; i < 3 && st == GL_FRAMEBUFFER_COMPLETE; ++i)
-            {
-                gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, i < 2 ? R.sF[i] : R.linF);
-                st = gl.glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
-            }
-            gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
-        }
-        if(st != GL_FRAMEBUFFER_COMPLETE || err)
+        GLenum st, err;
+        if(!Complete(&st, &err))
         {
             RestoreGame();
             const bool sten = R.stencil; const int w = R.w, h = R.h;
@@ -266,16 +391,16 @@ again:
                 gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
                 goto again;
             }
-            Log("[dx] GAGAL: 3 target %dx%d ditolak driver (0x%X, 0x%X) -> shader asli game", w, h, st, err);
+            Log("[dx] GAGAL: 4 target %dx%d ditolak driver (0x%X, 0x%X) -> shader asli game", w, h, st, err);
             FreeTargets();
             R.failed = true;
-            UboOff(c, nullptr);
+            StageOff(c, nullptr);
             return;
         }
         R.checked = true;
-        Log("[dx] dunia: FBO %u %dx%d -> %dx%d, 3 data per piksel (warna %s, arah RGB10A2, jenis RGBA8 = %d bit) + kedalaman 24 bit%s",
-            R.fb, R.gw, R.gh, R.w, R.h, R.colFmt == GL_R11F_G11F_B10F ? "R11G11B10F" : "RGBA16F", R.colFmt == GL_R11F_G11F_B10F ? 96 : 128,
-            R.stencil ? " + stensil" : "");
+        Log("[dx] dunia: FBO %u %dx%d -> %dx%d, 4 data per piksel (%s, RGB10A2, RGBA8, RGBA8) = %d bit + kedalaman 24 bit%s, %s", R.fb, R.gw, R.gh,
+            R.w, R.h, R.colFmt == GL_R11F_G11F_B10F ? "R11G11B10F" : "RGBA16F", R.colFmt == GL_R11F_G11F_B10F ? 128 : 160,
+            R.stencil ? " + stensil" : "", R.fetch ? "dibaca di ubin GPU" : "dibaca lewat tekstur");
     }
     const float kx = (float)R.w / (float)R.gw, ky = (float)R.h / (float)R.gh;
     memcpy(R.vp, c.viewport, sizeof(R.vp));
@@ -283,17 +408,13 @@ again:
     R.sv[2] = (int)lrintf((float)R.vp[2] * kx); R.sv[3] = (int)lrintf((float)R.vp[3] * ky);
     R.whole = whole;
 
-    gl.glDisable(GL_SCISSOR_TEST); gl.glDisable(GL_BLEND); gl.glDisable(GL_CULL_FACE); gl.glDisable(GL_STENCIL_TEST);
-    gl.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    PlainState();
     gl.glDepthMask(GL_TRUE);
     static const float zero[4] = { 0, 0, 0, 0 }, one = 1.0f;
-    for(int i = 0; i < 3; ++i) gl.glClearBufferfv(GL_COLOR, i, zero);
+    for(int i = 0; i < 4; ++i) gl.glClearBufferfv(GL_COLOR, i, zero);
     gl.glClearBufferfv(GL_DEPTH, 0, &one);
-    gl.glDisable(GL_DEPTH_TEST);
     gl.glViewport(R.sv[0], R.sv[1], R.sv[2], R.sv[3]);
-    const float view[4] = { (float)R.sv[0], (float)R.sv[1], (float)R.sv[2], (float)R.sv[3] };
-    SkyDraw(c, view, f.cam.r, f.cam.u, f.cam.f, f.cam.tx, f.cam.ty);
-    R.world = true; R.scene = false;
+    R.world = true; R.lit = false;
     ++s_Worlds;
 }
 
@@ -313,66 +434,120 @@ void H_Viewport(GLint x, GLint y, GLsizei w, GLsizei h)
     }
     O_Viewport(x, y, w, h);
 }
-void ViewportScaled(const pass::Context&, void*) { if(R.world) gl.glViewport(R.sv[0], R.sv[1], R.sv[2], R.sv[3]); }
-void ViewportFull(const pass::Context&, void* user) { if(R.vp[2] && !R.world) { (void)user; gl.glViewport(R.vp[0], R.vp[1], R.vp[2], R.vp[3]); } }
-
-void SceneNow(const pass::Context& c, const CamInfo& cam)
+// state game yang ikut berubah selama dunia (di luar penjaga state pass): viewport & rumus campuran
+void WorldState(const pass::Context&, void*)
 {
-    gpuprof::Scope prof(s_SegScene);
-    R.cur.cam = cam;
-    // layar baru dipasang ke FBO game untuk efek sesudah ini; target dunia dilepas supaya bisa dibaca
-    gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
-    gl.glDrawBuffers(1, kBufs);
-    Attach(GL_COLOR_ATTACHMENT0, GL_TEXTURE, R.s[R.i]);
-    Attach(GL_COLOR_ATTACHMENT1, GL_NONE, 0); Attach(GL_COLOR_ATTACHMENT2, GL_NONE, 0);
-
-    gl.glDisable(GL_SCISSOR_TEST); gl.glDisable(GL_BLEND); gl.glDisable(GL_DEPTH_TEST); gl.glDisable(GL_CULL_FACE); gl.glDisable(GL_STENCIL_TEST);
-    gl.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    ProgUse(s_Depth, c.contextSerial);
-    BeginPass(R.linF, (R.w + 1) / 2, (R.h + 1) / 2);
-    Set4(s_Depth, "uProj", cam.n, cam.fz);
-    BindTex(0, R.depth);
-    pass::DrawFullscreen();
-
-    ProgUse(s_Scene, c.contextSerial);
-    BeginPass(R.sF[R.i], R.w, R.h);
-    if(!R.whole) { static const float zero[4] = { 0, 0, 0, 0 }; gl.glClearBufferfv(GL_COLOR, 0, zero); }
-    gl.glViewport(R.sv[0], R.sv[1], R.sv[2], R.sv[3]);
-    Prog& p = s_Scene;
-    Set4(p, "uView", (float)R.sv[0], (float)R.sv[1], 1.0f / (float)R.sv[2], 1.0f / (float)R.sv[3]);
-    Set4(p, "uTex", (float)R.sv[0] / (float)R.w, (float)R.sv[1] / (float)R.h, (float)R.sv[2] / (float)R.w, (float)R.sv[3] / (float)R.h);
-    Set4(p, "uProj", cam.n, cam.fz, cam.tx, cam.ty);
-    Set4(p, "uR", cam.r, 0); Set4(p, "uU", cam.u, 0); Set4(p, "uF", cam.f, 0);
-    // layar frame lalu untuk pantulan; kamera melompat (ganti adegan) -> tidak dipakai
-    const CamInfo& q = R.prevOk ? R.prev : cam;
-    const float d[3] = { q.pos[0] - cam.pos[0], q.pos[1] - cam.pos[1], q.pos[2] - cam.pos[2] };
-    const bool ok = R.prevOk && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 15.0f * 15.0f && q.f[0] * cam.f[0] + q.f[1] * cam.f[1] + q.f[2] * cam.f[2] > 0.5f;
-    Set4(p, "uPC", d, ok ? 1.0f : 0.0f);
-    Set4(p, "uPR", q.r[0] / q.tx, q.r[1] / q.tx, q.r[2] / q.tx); Set4(p, "uPU", q.u[0] / q.ty, q.u[1] / q.ty, q.u[2] / q.ty); Set4(p, "uPF", q.f, 0);
-    SkyBind(p);
-    BindTex(7, R.lin); BindTex(6, SkyRipples()); BindTex(5, SkyWaves()); BindTex(4, R.s[R.i ^ 1]);
-    BindTex(3, R.depth); BindTex(2, R.t[2]); BindTex(1, R.t[1]); BindTex(0, R.t[0]);
-    static GLuint vao; static unsigned vaoSerial;
-    if(!vao || vaoSerial != c.contextSerial) { gl.glGenVertexArrays(1, &vao); vaoSerial = c.contextSerial; }
-    gl.glBindVertexArray(vao);
-    gl.glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 12 * 8);
-    R.scene = true;
+    if(!R.world) return;
+    if(s_Scaled) gl.glViewport(R.sv[0], R.sv[1], R.sv[2], R.sv[3]);
+    GLint zw = 1; gl.glGetIntegerv(GL_DEPTH_WRITEMASK, &zw);
+    s_Blend.on = gl.glIsEnabled(GL_BLEND); s_Blend.zw = zw != 0;
+    OnBlendFunc();
+}
+void GameState(const pass::Context&, void*)
+{
+    if(R.world) return;
+    if(s_Scaled && R.vp[2]) gl.glViewport(R.vp[0], R.vp[1], R.vp[2], R.vp[3]);
+    GLint s = GL_ONE, d = GL_ZERO;
+    gl.glGetIntegerv(GL_BLEND_SRC_RGB, &s); gl.glGetIntegerv(GL_BLEND_DST_RGB, &d);
+    gl.glBlendFuncSeparate((GLenum)s, (GLenum)d, (GLenum)s, (GLenum)d);
 }
 
-void ScenePass(const pass::Context& c, void* user)
+void SetTex(Prog& p)
 {
-    if(!R.world || R.scene || R.serial != c.contextSerial) return;
-    SceneNow(c, *(const CamInfo*)user);
+    Set4(p, "uTex", (float)R.sv[0] / (float)R.w, (float)R.sv[1] / (float)R.h, (float)R.sv[2] / (float)R.w, (float)R.sv[3] / (float)R.h);
+}
+
+float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// data frame lalu masih berlaku untuk kamera cam? (ganti adegan = lompat)
+bool PrevUsable(const CamInfo& cam)
+{
+    const CamInfo& q = R.prev;
+    const float d[3] = { q.pos[0] - cam.pos[0], q.pos[1] - cam.pos[1], q.pos[2] - cam.pos[2] };
+    return R.prevOk && Dot(d, d) < 15.0f * 15.0f && Dot(q.f, cam.f) > 0.5f;
+}
+
+// cahaya dunia, sekali per piksel
+void LightNow(const pass::Context& c, const CamInfo& cam)
+{
+    gpuprof::Scope prof(s_SegLight);
+    R.cur.cam = cam;
+    Prog& p = LightProg();
+    if(!R.fetch)
+    {
+        // gambar baru dipasang ke FBO game untuk efek sesudah ini; 4 data dilepas supaya bisa dibaca
+        gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
+        gl.glDrawBuffers(1, kBufs);
+        Attach(kBufs[0], GL_TEXTURE, R.s[R.i]);
+        for(int i = 1; i < 4; ++i) Attach(kBufs[i], GL_NONE, 0);
+        BeginPass(R.sF[R.i], R.w, R.h);
+        if(!R.whole) { static const float zero[4] = { 0, 0, 0, 0 }; gl.glClearBufferfv(GL_COLOR, 0, zero); }
+    }
+    PlainState();
+    gl.glDepthMask(GL_FALSE);
+    if(R.fetch) { gl.glEnable(GL_DEPTH_TEST); gl.glDepthFunc(GL_ALWAYS); }          // kedalaman ubin ikut "terpakai" di pass ini
+    gl.glViewport(R.sv[0], R.sv[1], R.sv[2], R.sv[3]);
+    ProgUse(p, c.contextSerial);
+    const CamInfo& q = R.prev;
+    const bool ok = PrevUsable(cam);
+    Set4(p, "uProj", cam.n, cam.fz, 2.0f * cam.tx / (float)R.sv[2]);
+    Set4(p, "uR", cam.r, cam.tx); Set4(p, "uU", cam.u, cam.ty); Set4(p, "uF", cam.f, 0);
+    Set4(p, "uPC", q.pos[0] - cam.pos[0], q.pos[1] - cam.pos[1], q.pos[2] - cam.pos[2], ok ? 1.0f : 0.0f);
+    if(ok)
+    {
+        const float pre = R.cur.ubo.misc[0], k = R.prevPre > 0.0f ? pre / R.prevPre : 1.0f;
+        Set4(p, "uPR", q.r[0] / q.tx, q.r[1] / q.tx, q.r[2] / q.tx); Set4(p, "uPU", q.u[0] / q.ty, q.u[1] / q.ty, q.u[2] / q.ty); Set4(p, "uPF", q.f, k);
+    }
+    SetTex(p);
+    SkyBind(p);
+    BindTex(12, PostBlurred() ? PostBlurred() : R.s[R.i ^ 1]); BindTex(11, SkyRipples()); BindTex(7, R.half[R.hi]); BindTex(6, R.s[R.i ^ 1]); BindTex(5, SkyWaves());
+    if(!R.fetch) { BindTex(4, R.depth); for(int i = 3; i >= 0; --i) BindTex(i, R.t[i]); }
+    if(!R.vao) gl.glGenVertexArrays(1, &R.vao);
+    gl.glBindVertexArray(R.vao);
+    gl.glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 12 * 8);
+    R.lit = true;
+    Select(ST_EFFECT);
+}
+
+void LightPass(const pass::Context& c, void* user)
+{
+    if(!R.world || R.lit || R.serial != c.contextSerial) return;
+    LightNow(c, *(const CamInfo*)user);
+}
+
+// jarak & celah gelap dari kedalaman frame ini, untuk pantulan & cahaya frame berikutnya
+void HalfPass(const pass::Context& c)
+{
+    gpuprof::Scope prof(s_SegHalf);
+    const CamInfo& a = R.cur.cam; const CamInfo& q = R.prev;
+    const bool ok = PrevUsable(a);
+    ProgUse(s_Half, c.contextSerial);
+    const int to = R.hi ^ 1;
+    BeginPass(R.halfF[to], R.hw, R.hh);
+    Set4(s_Half, "uProj", a.n, a.fz, a.tx, a.ty);
+    SetTex(s_Half);
+    Set4(s_Half, "uSize", (float)R.w, (float)R.h, 1.0f / (float)R.hw, 1.0f / (float)R.hh);
+    Set4(s_Half, "uTime", (float)(R.n & 63u), ok ? 1.0f : 0.0f);
+    if(ok)
+    {
+        const float d[3] = { a.pos[0] - q.pos[0], a.pos[1] - q.pos[1], a.pos[2] - q.pos[2] };
+        const float* ax[3] = { q.r, q.u, q.f }; const float k[3] = { 1.0f / q.tx, 1.0f / q.ty, 1.0f };
+        static const char* const nm[3] = { "uA0", "uA1", "uA2" };
+        for(int i = 0; i < 3; ++i) Set4(s_Half, nm[i], Dot(ax[i], a.r) * k[i], Dot(ax[i], a.u) * k[i], Dot(ax[i], a.f) * k[i], Dot(ax[i], d) * k[i]);
+    }
+    BindTex(1, R.half[R.hi]); BindTex(0, R.depth);
+    pass::DrawFullscreen();
+    R.hi = to;
 }
 
 // sebelum efek akhir game: gambar jadi ke tekstur game
 void FinalPass(const pass::Context& c, void*)
 {
     if(!R.world || R.serial != c.contextSerial) return;
-    if(!R.scene) SceneNow(c, R.cur.cam);
+    if(!R.lit) LightNow(c, R.cur.cam);
     R.world = false;
     gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, R.fb);
-    if(!PostNeedsDepth()) pass::Discard(0, true, pass::FBO_DRAW);          // kedalaman dunia tidak dipakai lagi
+    if(R.fetch) gl.glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 3, kBufs + 1);          // data 2-4 sudah selesai dipakai: tidak ditulis ke memori
     RestoreGame();
     if(!R.restoredOk)
     {
@@ -380,14 +555,16 @@ void FinalPass(const pass::Context& c, void*)
         const GLenum st = gl.glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
         if(st != GL_FRAMEBUFFER_COMPLETE) Log("[dx] PERHATIAN: FBO game tidak lengkap sesudah dikembalikan (0x%X)", st);
     }
+    PlainState();
+    HalfPass(c);
     PostIn in = {};
-    in.scene = R.s[R.i]; in.lin = R.lin; in.depth = R.depth; in.sw = R.w; in.sh = R.h;
+    in.scene = R.s[R.i]; in.sw = R.w; in.sh = R.h;
     for(int i = 0; i < 4; ++i) in.view[i] = (float)R.vp[i];
     in.tex[0] = (float)R.sv[0] / (float)R.w; in.tex[1] = (float)R.sv[1] / (float)R.h; in.tex[2] = (float)R.sv[2] / (float)R.w; in.tex[3] = (float)R.sv[3] / (float)R.h;
     in.fbo = R.fb; in.whole = R.whole;
-    in.cam = R.cur.cam; in.prev = R.prev; in.prevOk = R.prevOk; in.frame = &R.cur.ubo;
     PostRun(c, in);
-    R.prev = R.cur.cam; R.prevOk = true; R.i ^= 1;
+    Select(ST_OFF);                                                  // HUD & menu: shader asli game
+    R.prev = R.cur.cam; R.prevPre = R.cur.ubo.misc[0]; R.prevOk = true; R.i ^= 1; ++R.n;
     ++s_Finals;
 }
 
@@ -397,40 +574,34 @@ void RenderSync(bool newContext)
     if(R.ubo && R.serial == serial && !newContext) return;
     memset(&R, 0, sizeof(R));                                       // konteks baru: semua nama GL lama tidak berlaku
     R.serial = serial;
-    static const FrameUBO zero = {};
+    static const uint8_t zero[ST_COUNT * kStride] = {};
     GLint prev = 0; gl.glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &prev);
     gl.glGenBuffers(1, &R.ubo);
     gl.glBindBuffer(GL_UNIFORM_BUFFER, R.ubo);
-    gl.glBufferData(GL_UNIFORM_BUFFER, sizeof(FrameUBO), &zero, GL_DYNAMIC_DRAW);      // nol = jalur asli sampai dunia pertama
-    gl.glBindBufferBase(GL_UNIFORM_BUFFER, FRAME_BINDING, R.ubo);
+    gl.glBufferData(GL_UNIFORM_BUFFER, sizeof(zero), zero, GL_DYNAMIC_DRAW);       // nol = jalur asli sampai dunia pertama
     gl.glBindBuffer(GL_UNIFORM_BUFFER, (GLuint)prev);
+    R.stage = -1;
+    Select(ST_OFF);
 }
 
 // ================================================================== thread game
 bool s_InScene;
 
-void OnProcess(const game::events::Info&, void*)
-{
-    game::State s;
-    game::Capture(&s);
-    EnvUpdate(s);
-    game::reflmap::SkipReflections(GetEnv().active);
-}
+void OnProcess(const game::events::Info&, void*) { game::renderer::SkipReplaced(GetWorld().active); }
 
 void OnSceneBefore(const game::events::Info& i, void*)
 {
     if(i.sceneDepth != 1) return;
-    if(!i.sceneArg) { pass::Emit(UboOff, nullptr, pass::KEEP_STATE); return; }     // peta pantulan game: shader asli
+    if(!i.sceneArg) { pass::Emit(StageOff, nullptr, pass::KEEP_STATE); return; }     // peta pantulan game: shader asli
     Slot& f = s_Slots[s_SlotIdx++ & 7];
     memset(&f, 0, sizeof(f));
-    const Env& e = GetEnv();
     game::camera::View v;
-    f.active = e.active && game::camera::Read(&v) && v.valid;
-    if(f.active) { f.cam = Camera(v); EnvFrame(v, f.ubo); f.rain = f.ubo.rain[0] > 0.02f; }
+    f.active = GetWorld().active && game::camera::Read(&v) && v.valid;
+    if(f.active) { f.cam = Camera(v); WorldFrame(v, f.ubo); f.rain = f.ubo.wet[0] > 0.02f; }
     f.rt = rt::Back();
     pass::Emit(WorldBegin, &f);
-    if(s_Scaled) pass::Emit(ViewportScaled, nullptr, pass::KEEP_STATE);
-    game::reflmap::DeferWakes(f.active);
+    if(f.active) pass::Emit(WorldState, nullptr, pass::KEEP_STATE);
+    game::renderer::DeferWakes(f.active);
     s_InScene = true;
 }
 
@@ -442,9 +613,9 @@ void OnSceneAfter(const game::events::Info& i, void*)
     {
         CamInfo& c = s_Cams[s_CamIdx++ & 7];
         c = Camera(v);
-        pass::Emit(ScenePass, &c);
+        pass::Emit(LightPass, &c);
     }
-    game::reflmap::FlushWakes();
+    game::renderer::FlushWakes();
 }
 
 // efek akhir game, atau HUD kalau game melewatinya (layar memudar saat memuat)
@@ -453,7 +624,7 @@ void OnFinal(const game::events::Info&, void*)
     if(!s_InScene) return;
     s_InScene = false;
     pass::Emit(FinalPass, nullptr);
-    if(s_Scaled) pass::Emit(ViewportFull, nullptr, pass::KEEP_STATE);
+    pass::Emit(GameState, nullptr, pass::KEEP_STATE);
 }
 
 void DefineF(const char* n, float v) { char b[24]; snprintf(b, sizeof(b), "%.3f", v); shader::Define(n, b); }
@@ -463,10 +634,8 @@ void DefineI(const char* n, int v)   { char b[16]; snprintf(b, sizeof(b), "%d", 
 
 bool RenderInit()
 {
-    DefineF("DX_RELIEF", g_Scene.relief); DefineF("DX_SWAY", g_Scene.sway); DefineF("DX_AO", g_Scene.ao); DefineF("DX_SPEC", g_Scene.spec);
-    DefineF("DX_PUDDLE", g_Scene.puddle); DefineF("DX_FOAM", g_Scene.foam); DefineI("DX_SSR", g_Scene.ssr ? 1 : 0);
-    DefineI("DX_SSR_STEPS", g_Scene.ssrSteps); DefineI("DX_AO_STEPS", g_Scene.aoSteps); DefineI("DX_CLOUD_STEPS", g_Scene.cloudSteps);
-    DefineI("DX_CARDROPS", g_Scene.carDrops ? 1 : 0);
+    DefineF("DX_RELIEF", g_Render.relief); DefineF("DX_AO", g_Render.ao); DefineI("DX_SSR", g_Render.ssr ? 1 : 0);
+    DefineI("DX_SSR_STEPS", g_Render.ssrSteps); DefineI("DX_CLOUD_STEPS", g_Render.cloudSteps);
     PostInit();
     frame::On(game::events::PROCESS_AFTER, OnProcess);
     if(!rt::Init() || !game::camera::Init()) { Log("[dx] layar dunia / kamera game tidak terbaca -> shader asli game"); return false; }
@@ -478,24 +647,25 @@ bool RenderInit()
         if(!s_Scaled) { s_Scale = 1.0f; Log("[dx] glViewport game tidak bisa di-hook -> resolusi penuh"); }
     }
     else s_Scale = 1.0f;
-    s_SegScene = gpuprof::Segment("pass adegan (pantulan, celah gelap, lampu, air, kabut)", gpuprof::SHADING);
-    game::reflmap::Install();
+    s_SegLight = gpuprof::Segment("pass cahaya (sekali per piksel)", gpuprof::SHADING);
+    s_SegHalf = gpuprof::Segment("jarak & celah gelap");
     pass::AddSync(RenderSync);
     shader::SetBinding(shader::BLOCK_WORLD, FRAME_BINDING);
+    game::rq::OnState({ OnDepthWrite, OnBlend, OnBlendFunc });
     SkyInit();
     frame::On(game::events::SCENE_BEFORE, OnSceneBefore);
     frame::On(game::events::SCENE_AFTER, OnSceneAfter);
     frame::On(game::events::POST_BEFORE, OnFinal);
     frame::On(game::events::HUD_BEFORE, OnFinal);
-    Log("[dx] aktif: skala %.2f, pantulan %s (%d langkah), celah gelap %.1f (%d), awan %d langkah, pendar %.2f, FXAA %s", s_Scale,
-        g_Scene.ssr ? "layar" : "langit saja", g_Scene.ssrSteps, g_Scene.ao, g_Scene.aoSteps, g_Scene.cloudSteps, g_Post.bloom, g_Post.fxaa ? "ya" : "tidak");
+    Log("[dx] aktif: skala %.2f, pantulan %s (%d langkah), celah gelap %.1f, timbul %.1f, awan %d langkah, pendar %.2f, FXAA %s", s_Scale,
+        g_Render.ssr ? "layar" : "langit saja", g_Render.ssrSteps, g_Render.ao, g_Render.relief, g_Render.cloudSteps, g_Post.bloom, g_Post.fxaa ? "ya" : "tidak");
     return true;
 }
 
 void RenderLogSummary()
 {
-    Log("[dx] %llu dunia, %llu gambar jadi, %llu terputus%s | %dx%d", (unsigned long long)s_Worlds, (unsigned long long)s_Finals,
-        (unsigned long long)s_Late, R.failed ? ", GAGAL (lihat di atas)" : "", R.w, R.h);
+    Log("[dx] %llu dunia, %llu gambar jadi, %llu terputus%s | %dx%d, 128 bit per piksel %s", (unsigned long long)s_Worlds, (unsigned long long)s_Finals,
+        (unsigned long long)s_Late, R.failed ? ", GAGAL (lihat di atas)" : "", R.w, R.h, R.fetch ? "di ubin GPU" : "lewat tekstur");
     SkyLogSummary();
 }
 

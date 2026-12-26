@@ -1,32 +1,25 @@
-// post.h - pass akhir IrisDX (thread render): berkas matahari, pendar, lalu gambar jadi ke layar game (final.fragment).
+// post.h - pass akhir ([Post]): pendar 5 tingkat dari seperempat layar, tepi halus (FXAA), kurva layar -> tekstur game asli
 #pragma once
 #include "core/pass.h"
-#include "dx/look.h"
 #include "platform/config.h"
 
 namespace iris::dx {
 
-struct PostSettings { float bloom, vignette; bool fxaa, lensDrops, streaks, dof, motion; };     // [Post]
+struct PostSettings { float bloom; bool fxaa; };
 extern PostSettings g_Post;
 extern const cfg::Section kPostSection;
 
-struct CamInfo { float pos[3], r[3], u[3], f[3], tx, ty, n, fz; };
-
 struct PostIn
 {
-    unsigned scene;              // layar IrisDX + efek game
-    unsigned lin;                // jarak pandang setengah ukuran
-    unsigned depth;              // kedalaman (hanya kalau PostNeedsDepth)
-    int      sw, sh;             // ukuran tekstur layar
-    float    view[4], tex[4];    // viewport tujuan (xy awal, zw ukuran), uv layar -> uv tekstur (xy geser, zw skala)
-    unsigned fbo;                // tujuan (layar game)
-    bool     whole;              // viewport = seluruh tujuan
-    CamInfo  cam, prev;
-    bool     prevOk;
-    const FrameUBO* frame;
+    unsigned scene;                  // gambar jadi + efek game (cahaya linear)
+    int      sw, sh;                 // ukuran teksturnya
+    float    view[4];                // viewport tujuan (piksel game)
+    float    tex[4];                 // uv layar -> uv tekstur
+    unsigned fbo; bool whole;        // FBO game & viewport = seluruh tekstur
 };
-void PostInit();                 // makro shader
-bool PostNeedsDepth();           // kabur jauh / kabur gerak menyala
+
+void PostInit();                     // makro shader (thread game)
 void PostRun(const pass::Context& c, const PostIn& in);
+unsigned PostBlurred();              // gambar jadi frame lalu, 1/8 ukuran & kabur (tingkat pendar): pantulan di permukaan kasar. 0 = belum ada
 
 } // namespace iris::dx

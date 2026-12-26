@@ -14,15 +14,15 @@ static const cfg::Key kKeys[] =
     cfg::Bool("ProgramCache", &g_Shader.programCache, true, cfg::RESTART, "Cache program shader",
               "simpan biner program shader (files/IrisDX_shader/cache): pemuatan berikutnya tanpa compile ulang"),
     cfg::Int("DebugView", &g_Shader.debugView, 0, 0, 6, cfg::RESTART, "Tampilan debug",
-             "0 biasa, 1 arah permukaan, 2 jenis permukaan, 3 matahari & keterbukaan, 4 celah gelap, 5 cahaya lampu, 6 lingkungan pantulan"),
+             "0 biasa, 1 arah permukaan, 2 jenis & bahan, 3 warna dasar, 4 celah gelap, 5 semua cahaya, 6 pantulan"),
     cfg::Bool("DumpShaders", &g_Shader.dump, false, cfg::RESTART, "Simpan shader final",
               "simpan program shader final (vertex + fragment, juga teks asli game) ke files/IrisDX_shader/dump"),
 };
 const cfg::Section kSection = { "Shader", "Sistem shader: semua shader game diganti shader IrisDX.", kKeys, IRIS_COUNTOF(kKeys) };
 
 // ------------------------------------------------------------------ registri
-static int s_Binding[BLOCK_COUNT] = { -1, -1, -1, -1 };
-static const int kDefaultBinding[BLOCK_COUNT] = { 7, 8, 9, 11 };          // nilai makro saat blok mati
+static int s_Binding[BLOCK_COUNT] = { -1, -1, -1, -1, -1 };
+static const int kDefaultBinding[BLOCK_COUNT] = { 7, 8, 9, 11, 10 };          // nilai makro saat blok mati
 
 struct Def { char name[40]; char value[40]; };
 static Def s_Defs[40];
@@ -165,9 +165,10 @@ static void GameHeader(SB& h, uint32_t flags, int cat, int postId)
     if(main)
         for(const auto& b : kBits) h.fmt("#define IRIS_F_%s %d\n", b.n, (flags & b.b) ? 1 : 0);
     Block(h, "COREWORLD", "COREWORLD", BLOCK_WORLD, true);
-    Block(h, "SHADOWS", "SHADOW", BLOCK_SHADOW, main);
+    Block(h, "SHADOWS", "SHADOW", BLOCK_SHADOW, false);         // bayangan, lampu & kotak benda dihitung di pass cahaya
     Block(h, "CASTER", "CASTER", BLOCK_CASTER, main);
-    Block(h, "LIGHTS", "LIGHTS", BLOCK_LIGHTS, false);          // lampu dihitung di pass adegan
+    Block(h, "LIGHTS", "LIGHTS", BLOCK_LIGHTS, false);
+    Block(h, "BOXES", "BOXES", BLOCK_BOXES, false);
 }
 
 static void Name(char* dst, size_t n, const char* s) { snprintf(dst, n, "%s", s); }
@@ -229,7 +230,7 @@ int ComposePost(int postId, Program& out, SB& err)
 int ComposePass(const char* base, unsigned needs, Program& out, SB& err)
 {
     memset(&out, 0, sizeof(out));
-    snprintf(out.name, sizeof(out.name), "%s", base);
+    snprintf(out.name, sizeof(out.name), "%s%s", base, needs & NEED_FETCH ? "_ubin" : "");
     char fn[48], vn[48];
     snprintf(fn, sizeof(fn), "%s.fragment", base);
     snprintf(vn, sizeof(vn), "%s.vertex", base);
@@ -239,6 +240,8 @@ int ComposePass(const char* base, unsigned needs, Program& out, SB& err)
     Block(def, "SHADOWS", "SHADOW", BLOCK_SHADOW, needs & NEED_SHADOWS);
     Block(def, "CASTER", "CASTER", BLOCK_CASTER, false);
     Block(def, "LIGHTS", "LIGHTS", BLOCK_LIGHTS, needs & NEED_LIGHTS);
+    Block(def, "BOXES", "BOXES", BLOCK_BOXES, needs & NEED_LIGHTS);
+    def.fmt("#define DX_FETCH %d\n", needs & NEED_FETCH ? 1 : 0);
     def.fmt("#define IRIS_PASS 1\n#define IRIS_PASS_%s 1\n", base);
     return Build(out, fn, vn, def.c_str(), err);
 }

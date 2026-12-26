@@ -1,0 +1,8 @@
+// fetchfill.vertex - segitiga layar penuh pada kedalaman uRef.x (uji baca ubin, dx/render)
+precision highp float;
+uniform vec4 uRef;
+void main()
+{
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, uRef.x * 2.0 - 1.0, 1.0);
+}

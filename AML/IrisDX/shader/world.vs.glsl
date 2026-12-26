@@ -1,8 +1,8 @@
 // world.vs.glsl - vertex shader semua benda dunia IrisDX. Kategori menentukan DX_KIND sebelum menyertakan berkas ini.
 //
 // Bagian IRIS_* = semua baris vertex shader asli game (RQShader::BuildVertexSource) dalam GLSL ES 3.20, dijaga makro per
-// kombinasi flag. Dipakai utuh untuk efek, interior, dan kalau IrisDX belum siap. Bagian DX_LIT menambah keluaran untuk
-// pencahayaan di world.fs.glsl.
+// kombinasi flag. Dipakai utuh untuk efek, interior, dan kalau IrisDX belum siap. Bagian DX_LIT menyiapkan data bahan &
+// keterbukaan dari data game (warna verteks, bahan RenderWare, cahaya tabrakan) untuk world.fs.glsl.
 precision highp float;
 #include "dx.glsl"
 #include "world_kind.glsl"
@@ -112,28 +112,16 @@ out mediump vec2 Out_WaterDetail2;
 out mediump float Out_WaterAlphaBlend;
 #endif
 #if DX_LIT
-layout(location = 7) in highp vec4 irisMaterialIn;   // kekasaran, F0, porositas, 2 + jenis (materials.dat), konstan per draw
-out highp vec3 dxRel;        // titik - kamera (m)
-out highp vec3 dxSh;         // koordinat peta bayangan tingkat 0
-out mediump vec3 dxNrm;      // normal dunia, nol = model tanpa normal (dihitung per piksel)
-out mediump vec4 dxLamp;     // rgb cahaya sendiri (prelight malam / emisif), a keterbukaan dari prelight siang
-out lowp vec4 dxMat;         // rgb warna material, a koefisien pantul
-flat out highp int dxType;   // jenis materials.dat, -1 = tidak dikenal
-#if DX_KIND == DX_K_VEHICLE && DX_CARDROPS
-out highp vec3 dxObjP;       // posisi & normal ruang objek: tetesan air ikut bergerak dengan mobil
-out mediump vec3 dxObjN;
+layout(location = 7) in highp vec4 irisMaterialIn;   // kekasaran, F0, daya serap, 2 + jenis (materials.dat), konstan per draw
+layout(location = 8) in highp vec4 irisOpenIn;       // x keterbukaan ke langit (cahaya tabrakan entitas), y 1 = diketahui
+out highp vec3 dxRel;             // titik - kamera (m)
+#if DX_KIND != DX_K_WATER
+#if DX_HASN
+out mediump vec3 dxNrm;           // normal dunia, nol = tidak ada (dihitung per piksel)
 #endif
-#if DX_SWAYS
-// daun: geser mendatar menurut angin, makin tinggi dari pangkal model makin besar. Dua gelombang dari posisi dunia, jadi tiap
-// pohon bergerak sendiri. Pass bayangan memakai posisi yang sama.
-highp vec3 dxSway(highp vec3 w)
-{
-	if(irisMaterialIn.w < 4.5 || irisMaterialIn.w > 5.5 || DX_SWAY <= 0.0) return vec3(0.0);
-	highp float t = fxTime.x, h = clamp((w.z - ObjMatrix[3].z) * 0.14, 0.0, 1.0);
-	highp float s = sin(t * 1.09956 + w.x * 0.31 + w.y * 0.17) + 0.55 * sin(t * 2.36876 + w.y * 0.83 - w.x * 0.41) + 0.25 * sin(t * 5.29673 + (w.x + w.y + w.z) * 1.9);
-	highp float a = h * h * (0.05 + 0.22 * fxRain.w) * float(DX_SWAY);
-	return vec3(s * a, s * a * 0.6, 0.0);
-}
+out mediump vec4 dxTint;          // rgb pengali warna tekstur, a keterbukaan ke langit
+out mediump vec3 dxEmit;          // cahaya: bangunan = dari prelight malam (dikali warna dasar), lainnya = bahan menyala
+flat out mediump vec4 dxMat;      // x kekasaran, y kode daya pantul, z kode jenis, w timbul (m), -1 = kaca
 #endif
 #endif
 void main() {
@@ -165,9 +153,6 @@ void main() {
 #endif
 #if IRIS_V_WORLDPOS
 	vec4 WorldPos = ObjMatrix * vec4(Position,1.0);
-#endif
-#if DX_LIT && DX_SWAYS
-	WorldPos.xyz += dxSway(WorldPos.xyz);
 #endif
 #if IRIS_V_SPHERE_XFORM
     vec3 ReflVector = WorldPos.xyz - CameraPosition.xyz;
@@ -268,64 +253,91 @@ Out_WaterAlphaBlend = distance(WorldPos.xy, CameraPosition.xy) * WaterSpecs.y;
 		highp vec3 dxCam = -(transpose(mat3(ViewMatrix)) * ViewMatrix[3].xyz);
 #endif
 		dxRel = WorldPos.xyz - dxCam;
-		dxSh = dxShadowCoord(WorldPos.xyz);
-		dxType = int(irisMaterialIn.w + 0.5) - 2;
-#if DX_KIND == DX_K_WATER
-		dxNrm = vec3(0.0, 0.0, 1.0); dxLamp = vec4(0.0); dxMat = vec4(1.0);
-#else
-#if (DX_KIND == DX_K_PED || DX_KIND == DX_K_OBJECT) && (IRIS_V_NORMAL == 2 || IRIS_V_NORMAL == 3)
+#if DX_KIND != DX_K_WATER
+#if DX_HASN
+#if DX_KIND == DX_K_PED || DX_KIND == DX_K_OBJECT
 		highp vec3 dxN = WorldNormal;
-#elif DX_KIND == DX_K_VEHICLE || (DX_KIND == DX_K_BUILDING && IRIS_VD_Normal)
-		highp vec3 dxN = (ObjMatrix * vec4(Normal, 0.0)).xyz;
 #else
-		highp vec3 dxN = vec3(0.0);
+		highp vec3 dxN = (ObjMatrix * vec4(Normal, 0.0)).xyz;
 #endif
 		dxNrm = dot(dxN, dxN) > 1e-6 ? normalize(dxN) : vec3(0.0);
-#if IRIS_VD_MaterialDiffuse
-		dxMat.rgb = MaterialDiffuse.rgb;
-#else
-		dxMat.rgb = vec3(1.0);
 #endif
-		// pantulan: peta pantul bawaan game, atau kaca / logam / keramik / cat menurut materials.dat
-		highp float dxC = 0.0;
-#if IRIS_VD_EnvMapCoefficient || IRIS_PD_EnvMapCoefficient
-		dxC = 0.6;
-#endif
-#if DX_KIND == DX_K_BUILDING || DX_KIND == DX_K_OBJECT
-		if(dxType == 2) dxC = 0.85; else if(dxType == 1) dxC = max(dxC, 0.45); else if(dxType == 12) dxC = max(dxC, 0.30);
-#endif
-		dxMat.a = dxC;
+		int t = int(irisMaterialIn.w + 0.5) - 2, kind = DX_KIND;      // jenis materials.dat, -1 = tidak dikenal
+		bool leaf = t == 3 || (t < 0 && bool(IRIS_F_CAMNORMAL));
+		// ---- warna & keterbukaan dari data game
 #if DX_KIND == DX_K_BUILDING
 #if IRIS_VD_GlobalColor
-		highp vec3 dxDay = GlobalColor.rgb;
+		highp vec3 day = GlobalColor.rgb;                          // prelight siang: cahaya panggang = seberapa terbuka ke langit
 #else
-		highp vec3 dxDay = vec3(1.0);
+		highp vec3 day = vec3(1.0);
 #endif
 #if IRIS_VD_Color2
-		highp vec3 dxNgt = Color2.rgb;
+		highp vec3 ngt = Color2.rgb;                               // prelight malam: jendela menyala & tanah dekat lampu
 #else
-		highp vec3 dxNgt = vec3(0.0);
+		highp vec3 ngt = day * 0.5;
 #endif
-		// jendela & area yang diterangi lampu kota di prelight malam: menonjol malam hari saja
-		highp vec3 dxG = min(dxNgt * 1.2, vec3(1.3)); dxG *= dxG;
-		dxLamp.rgb = dxG * dxG * fxLight.w;
-		// prelight siang gelap = kolong, bawah atap: cahaya sekitar berkurang & tidak kehujanan
-		dxLamp.a = smoothstep(0.05, 0.42, dot(dxDay, vec3(0.299, 0.587, 0.114)));
+		highp float ld = dot(day, vec3(0.2126, 0.7152, 0.0722));
+		dxTint.a = clamp(ld * 2.2, 0.0, 1.0);
+		dxTint.rgb = mix(vec3(1.0), clamp(day / max(ld, 0.04), 0.6, 1.5), 0.5);        // rona tanah & dinding dari warna verteks
+#if IRIS_VD_MaterialDiffuse
+		dxTint.rgb *= MaterialDiffuse.rgb;
+#endif
+		// yang lebih terang dari malam biasa (0.55 x siang) = kena lampu
+		highp vec3 g = max(ngt - day * 0.55, 0.0);
+		dxEmit = fxCity.rgb * (g * g * (leaf ? 0.08 : 1.0));
 #else
+#if IRIS_VD_MaterialDiffuse
+		dxTint.rgb = MaterialDiffuse.rgb;
+#else
+		dxTint.rgb = vec3(1.0);
+#endif
+		dxTint.a = irisOpenIn.y > 0.5 ? irisOpenIn.x : 1.0;
+#if DX_KIND == DX_K_OBJECT && IRIS_F_EMISSIVE && IRIS_VD_GlobalColor
+		dxTint.a *= clamp(dot(GlobalColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * 2.2, 0.0, 1.0);
+#endif
 #if IRIS_VD_MaterialEmissive && (IRIS_V_AMBIENT == 3 || DX_KIND == DX_K_VEHICLE)
-		dxLamp = vec4(MaterialEmissive.rgb, 1.0);
+		highp vec3 me = MaterialEmissive.rgb; me *= me;
+		dxEmit = min(me * (1000.0 * fxMisc.x), vec3(12.0));        // lampu yang menyala ~1000 cd/m2
 #else
-		dxLamp = vec4(0.0, 0.0, 0.0, 1.0);
+		dxEmit = vec3(0.0);
 #endif
 #endif
+		// ---- bahan
+		highp float r = irisMaterialIn.x, f0 = irisMaterialIn.y, po = irisMaterialIn.z;
+#if DX_KIND == DX_K_VEHICLE
+		highp float gloss = 0.0;
+#if IRIS_VD_EnvMapCoefficient || IRIS_PD_EnvMapCoefficient
+		gloss = 1.0;
 #endif
-#if DX_KIND == DX_K_VEHICLE && DX_CARDROPS
-		dxObjP = Position; dxObjN = Normal;
+		if(t < 0 || r < 0.0) { r = mix(0.55, 0.16, gloss); f0 = mix(0.04, 0.07, gloss); }        // cat & kaca mobil: lapisan bening
+		if(po < 0.0 || t < 0) po = 0.0;
+#elif DX_KIND == DX_K_PED
+		if(t < 0 || r < 0.0) r = 0.62;
+		if(t < 0 || f0 < 0.0) f0 = 0.035;
+		if(t < 0 || po < 0.0) po = 0.5;
+#elif DX_KIND == DX_K_OBJECT
+		if(t < 0 || r < 0.0) r = 0.60;
+		if(t < 0 || f0 < 0.0) f0 = 0.04;
+		if(t < 0 || po < 0.0) po = 0.4;
+#else
+		if(t < 0 || r < 0.0) r = 0.82;
+		if(t < 0 || f0 < 0.0) f0 = 0.04;
+		if(t < 0 || po < 0.0) po = 0.6;
+		if(t == 9) po = 0.75;                                       // rumput menyerap air: tanpa genangan
+#endif
+		if(leaf) kind = DX_K_LEAF;
+		dxMat = vec4(r, t == 1 ? DX_METAL : dxPackF0(f0), dxPack(kind, po), 0.0);
+#if DX_BUMP
+		// tinggi timbul (m) per beda terang tekstur
+		dxMat.w = t == 2 ? -1.0 : leaf ? 0.0 : t == 1 || t >= 13 ? 0.010 : t == 8 || t == 12 ? 0.018 : 0.032;
+#else
+		dxMat.w = t == 2 ? -1.0 : 0.0;
+#endif
 #endif
 	}
 #endif
 #if IRIS_CASTER
-	// pass caster Iris (bayangan matahari & lampu): posisi di peta kedalaman cahaya (skinning & matriks objek sudah di WorldPos)
+	// pass bayangan: posisi di peta kedalaman cahaya (skinning & matriks objek sudah di WorldPos)
 	if(dxCasting())
 	{
 #if IRIS_V_WORLDPOS || IRIS_V_WORLDPOS_SKIN

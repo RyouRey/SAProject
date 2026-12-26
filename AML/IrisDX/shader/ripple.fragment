@@ -10,8 +10,8 @@ vec2 rings(vec2 p, float n, float seed, float speed)
     {
         vec2 c = b + vec2(x, y), w = mod(c, n);
         vec2 h = dxHash22(w + seed);
-        float t = fract(fxTime.x * speed + dxHash12(w + seed * 1.7) );
-        float k = floor(fxTime.x * speed + dxHash12(w + seed * 1.7));
+        float t = fract(fxCam.w * speed + dxHash12(w + seed * 1.7) );
+        float k = floor(fxCam.w * speed + dxHash12(w + seed * 1.7));
         h = fract(h + vec2(k * 0.618, k * 0.377));
         vec2 v = g - c - h * 0.8 - 0.1;
         float r = length(v) + 1e-4, R = t * 0.95;

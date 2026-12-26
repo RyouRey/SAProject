@@ -42,7 +42,7 @@ struct Render
     bool     rippleOn, cloudFail;
 };
 Render R;
-Prog s_Cloud = { "cloud", 0, 0, 0, false, {}, 0 }, s_Sky = { "sky", 0, 0, 0, false, {}, 0 }, s_Ripple = { "ripple", 0, 0, 0, false, {}, 0 };
+Prog s_Cloud = { "cloud", 0, 0, 0, false, {}, 0 }, s_Ripple = { "ripple", 0, 0, 0, false, {}, 0 };
 int  s_Prof = -1;
 uint64_t s_Cols, s_Ripples;
 
@@ -157,15 +157,6 @@ void SkyBind(Prog& p)
     BindTex(10, R.noise);
     // campuran dua peta jadi mengikuti lajur peta berikutnya: awan bergerak halus tanpa lompatan
     Set4(p, "uCloudMix", (float)R.col / (float)kCols, R.done > 0 ? 1.0f : 0.0f, (float)(R.oldMap * kCols), (float)(R.newMap * kCols));
-}
-
-void SkyDraw(const pass::Context& c, const float view[4], const float r[3], const float u[3], const float f[3], float tx, float ty)
-{
-    if(!ProgUse(s_Sky, c.contextSerial)) return;
-    SkyBind(s_Sky);
-    Set4(s_Sky, "uSize", 1.0f / view[2], 1.0f / view[3], view[0], view[1]);
-    Set4(s_Sky, "uR", r, tx); Set4(s_Sky, "uU", u, ty); Set4(s_Sky, "uF", f, 0.0f);
-    pass::DrawFullscreen();
 }
 
 unsigned SkyWaves()   { return R.waves; }

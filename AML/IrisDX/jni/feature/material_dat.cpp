@@ -4,9 +4,9 @@ namespace iris::material {
 
 extern const char kDefaultDat[];
 const char kDefaultDat[] =
-    "# IrisDX - jenis bahan per tekstur (materials.dat). Formatnya sama dengan materials.dat milik Iris, jadi boleh saling pakai.\n"
-    "# IrisDX hanya memakai JENIS-nya (kaca, logam & keramik memantulkan langit; daun bergoyang & tembus cahaya; rumput, tanah & pasir\n"
-    "# tidak menyimpan genangan). Angka kekasaran, F0 & porositas boleh ada tapi tidak dipakai.\n"
+    "# IrisDX - bahan per tekstur (materials.dat). Formatnya sama dengan materials.dat milik Iris, jadi boleh saling pakai.\n"
+    "# Yang dipakai: jenis, kekasaran (0 = licin, 1 = kusam), F0 (daya pantul, 0.04 = benda biasa) dan porositas (daya serap air: gelap &\n"
+    "# genangan saat hujan). Angka yang tidak ditulis diisi menurut jenisnya. Logam memantulkan warna teksturnya sendiri.\n"
     "# Bagian 1 = nama tekstur GTA SA dari OBB (jenis ditentukan dari gambarnya), bagian 2 = pola umum untuk tekstur mod\n"
     "# Taruh di: files/IrisDX_shader/materials.dat (folder data game)\n"
     "#   Kalau file ini tidak ada, salinan bawaan di libIrisDX.so dipakai (isinya sama dengan file ini).\n"

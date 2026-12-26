@@ -1,4 +1,5 @@
-// bloom.fragment - pendar: uParams.z 0 = turun pertama (layar -> seperempat, hanya bagian terang), 1 = turun setengah, 2 = naik
+// bloom.fragment - pendar: uParams.z 0 = turun pertama (layar -> seperempat, titik sangat terang ditimbang supaya tidak berkedip),
+// 1 = turun setengah, 2 = naik. Tanpa ambang: yang berpendar hanya yang memang jauh lebih terang dari sekitarnya, seperti di mata.
 precision highp float;
 #include "dx.glsl"
 layout(binding = 0) uniform highp sampler2D uSrc;
@@ -6,20 +7,20 @@ layout(binding = 1) uniform highp sampler2D uLow;
 uniform vec4 uParams;   // xy 1 / ukuran sumber, z langkah, w sebaran
 uniform vec4 uSize;     // xy 1 / ukuran target
 layout(location = 0) out vec4 o;
-vec3 bright(vec3 c)
-{
-    // setelah kontras akhir, lutut halus di sekitar 0.75
-    c = pow(min(max(c, 0.0), vec3(8.0)), vec3(fxTime.w));
-    float l = max(c.r, max(c.g, c.b));
-    float k = clamp((l - 0.55) * 1.6, 0.0, 1.0);
-    return c * (k * k * 0.9 + 0.05) / (1.0 + l * 0.12);
-}
 void main()
 {
     vec2 uv = gl_FragCoord.xy * uSize.xy, t = uParams.xy;
     if(uParams.z < 0.5)
-        o = vec4(0.25 * (bright(textureLod(uSrc, uv + t * vec2(-1.0, -1.0), 0.0).rgb) + bright(textureLod(uSrc, uv + t * vec2(1.0, -1.0), 0.0).rgb) +
-                         bright(textureLod(uSrc, uv + t * vec2(-1.0, 1.0), 0.0).rgb) + bright(textureLod(uSrc, uv + t * vec2(1.0, 1.0), 0.0).rgb)), 1.0);
+    {
+        vec3 s = vec3(0.0); float w = 0.0;
+        for(int i = 0; i < 4; ++i)
+        {
+            vec3 c = min(textureLod(uSrc, uv + t * vec2((i & 1) * 2 - 1, (i & 2) - 1), 0.0).rgb, vec3(200.0));
+            float k = 1.0 / (1.0 + 0.25 * max(c.r, max(c.g, c.b)));
+            s += c * k; w += k;
+        }
+        o = vec4(s / w, 1.0);
+    }
     else if(uParams.z < 1.5)
     {
         vec3 a = textureLod(uSrc, uv, 0.0).rgb * 0.5;
@@ -34,6 +35,6 @@ void main()
                       textureLod(uLow, uv + vec2(0.0, t.y), 0.0).rgb + textureLod(uLow, uv - vec2(0.0, t.y), 0.0).rgb);
         b += 0.0625 * (textureLod(uLow, uv + t, 0.0).rgb + textureLod(uLow, uv - t, 0.0).rgb +
                        textureLod(uLow, uv + vec2(t.x, -t.y), 0.0).rgb + textureLod(uLow, uv + vec2(-t.x, t.y), 0.0).rgb);
-        o = vec4(texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0).rgb + b * uParams.w, 1.0);
+        o = vec4(mix(texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0).rgb, b, uParams.w), 1.0);
     }
 }
