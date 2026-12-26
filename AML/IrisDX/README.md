@@ -1,4 +1,4 @@
-# IrisDX 2.0.0 — `libIrisDX.so`
+# IrisDX 2.0.1 — `libIrisDX.so`
 
 Mod AML untuk GTA SA Android 2.10 64-bit. Shader yang dibuat ulang: **128 bit data per piksel, cahaya dihitung sekali per piksel di
 dalam ubin GPU, dan hampir semua masukannya diambil dari data game sendiri**. Efeknya sedikit, tapi cahayanya memakai satuan fisika

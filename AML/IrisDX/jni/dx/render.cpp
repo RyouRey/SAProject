@@ -364,7 +364,7 @@ void WorldBegin(const pass::Context& c, void* user)
     if(!f.active || !Ready(c, f)) { StageOff(c, nullptr); return; }
     R.cur = f;
     Upload(f.ubo); R.stage = -1; Select(ST_WORLD);
-    SkyPrepare(c, f.rain);
+    SkyPrepare(c, f.rain, f.ubo.misc[3], f.ubo.look[3]);
 
     // 4 data & kedalaman IrisDX menggantikan lampiran game; isi lama (gradien langit game) tidak dipakai
     R.fb = c.drawFbo;

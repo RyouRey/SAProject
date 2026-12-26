@@ -81,7 +81,10 @@ in mediump vec4 dxTint;
 in mediump vec3 dxEmit;
 flat in mediump vec4 dxMat;
 
-// alpha akhir seperti shader asli game (tanpa tekstur pantulan)
+// gambar berlubang bertanda camnorm di texdb game (daun, rumput, pagar, kabel): game menguji alfa TEKSTUR dulu, sesudah itu alfanya
+// ditimpa alfa warna (padat). Jadi alfa tekstur = bentuknya, dan tidak boleh hilang
+#define DX_CUTOUT (IRIS_P_ALPHATEST && IRIS_P_ALPHA_FROM_COLOR && IRIS_PD_Diffuse && IRIS_PD_Out_Tex0)
+// alfa seperti shader asli game (tanpa tekstur pantulan), sebelum ditimpa alfa warna
 mediump float dxAlpha(mediump float texA)
 {
 	mediump float a = 1.0;
@@ -93,9 +96,6 @@ mediump float dxAlpha(mediump float texA)
 #endif
 #if IRIS_P_COLORONLY
 	a = Out_Color.w;
-#endif
-#if IRIS_P_ALPHA_FROM_COLOR
-	a = Out_Color.a;
 #endif
 	return a;
 }
@@ -126,11 +126,15 @@ void dxMain()
 #if DX_BUMP
 	mediump float h = dxLuma(tex.rgb);
 	mediump vec2 dh = vec2(dFdx(h), dFdy(h));
-#if IRIS_P_ALPHATEST
+#endif
+#if DX_CUTOUT || (DX_BUMP && IRIS_P_ALPHATEST)
 	mediump float da = fwidth(tex.a);
+	highp vec2 ts = vec2(textureSize(Diffuse, 0)), tx = dFdx(Out_Tex0) * ts, ty = dFdy(Out_Tex0) * ts;
+	mediump float small = clamp(0.5 * log2(max(max(dot(tx, tx), dot(ty, ty)), 1e-6)), 0.0, 1.0);       // 0 gambar diperbesar (dekat), 1 diperkecil (jauh)
 #endif
-#endif
-#if IRIS_P_ALPHATEST == 1
+#if DX_CUTOUT
+	alpha = tex.a;
+#elif IRIS_P_ALPHATEST == 1
 	if(tex.a < IRIS_ALPHA_REF) { discard; }
 #elif IRIS_P_ALPHATEST == 2
 	if(alpha < IRIS_ALPHA_REF) { discard; }
@@ -143,16 +147,20 @@ void dxMain()
 		return;
 	}
 #endif
-#if DX_BUMP && IRIS_P_ALPHATEST
-	// daun: tepinya selebar satu piksel layar. Gambar daun yang diperbesar (dekat, alfa berubah pelan): padat atau berlubang saja, supaya
-	// daun di belakangnya tidak dikelilingi garis langit (piksel tembus yang digambar lebih dulu menutupi kedalaman); yang diperkecil
-	// (jauh): tercampur halus dengan langit
+#if DX_CUTOUT || (DX_BUMP && IRIS_P_ALPHATEST)
+	// Dekat: padat atau berlubang saja dengan tepi satu piksel layar, supaya daun di belakangnya tidak dikelilingi garis langit (piksel
+	// tembus yang digambar lebih dulu menutupi kedalaman). Jauh: satu piksel menutup banyak lubang -> tercampur sebanyak isinya, jadi
+	// kabel & ranting tidak putus-putus
+#if !DX_CUTOUT
 	if(dxMat.w == 0.0)
+#endif
 	{
-		alpha = clamp((alpha - 0.4) / max(da, 0.02) + 0.5, 0.0, 1.0);
-		alpha = mix(step(0.5, alpha), min(alpha * 1.2, 1.0), smoothstep(0.25, 0.65, da));
-		if(alpha < 0.1) { discard; }
+		alpha = mix(step(0.0, (alpha - 0.4) / max(da, 0.02)), min(alpha * 1.4, 1.0), small);
+		if(alpha < (dxSolid() ? 0.4 : 0.08)) { discard; }
 	}
+#if DX_CUTOUT && IRIS_PD_Out_Color
+	alpha *= Out_Color.a;
+#endif
 #endif
 #if IRIS_P_ALPHAMOD
 	alpha *= AlphaModulate;

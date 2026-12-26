@@ -3,7 +3,7 @@
 #pragma once
 
 #define IRIS_NAME    "IrisDX"
-#define IRIS_VERSION "2.0.0"
+#define IRIS_VERSION "2.0.1"
 
 namespace iris {
 

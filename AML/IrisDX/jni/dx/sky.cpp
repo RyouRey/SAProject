@@ -38,6 +38,7 @@ struct Render
     int      oldMap, newMap, workMap;    // dua peta jadi & peta yang sedang digambar
     int      col;                        // lajur berikutnya
     int      done;                       // peta selesai (0 = belum ada awan)
+    float    shift, cover;               // letak & tutupan awan peta yang sedang digambar: tetap dari lajur pertama sampai terakhir
     GLuint   ripple, rippleFbo;
     bool     rippleOn, cloudFail;
 };
@@ -108,7 +109,7 @@ void SkyInit()
     else MakeAll(nullptr);
 }
 
-void SkyPrepare(const pass::Context& c, bool rain)
+void SkyPrepare(const pass::Context& c, bool rain, float shift, float cover)
 {
     if(!Ensure(c.contextSerial)) return;
     gpuprof::Scope prof(s_Prof);
@@ -130,7 +131,8 @@ void SkyPrepare(const pass::Context& c, bool rain)
             }
             pass::Discard(1);
             gl.glViewport(0, 0, kColW, kMapH);
-            Set4(s_Cloud, "uSize", (float)R.col, 1.0f / (float)kMapH);
+            if(R.col == 0) { R.shift = shift; R.cover = cover; }           // kalau ikut bergerak, lajur 31 & 0 tidak bertemu (garis patah)
+            Set4(s_Cloud, "uSize", (float)R.col, 1.0f / (float)kMapH, R.shift, R.cover);
             pass::DrawFullscreen();
             ++s_Cols;
             if(++R.col < kCols) continue;

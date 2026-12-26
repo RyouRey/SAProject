@@ -7,7 +7,7 @@
 #include "platform/plat.h"
 
 // versi di sini harus sama dengan IRIS_VERSION (platform/iris.h)
-MYMOD(net.iris.dx, IrisDX, 2.0.0, Iris)
+MYMOD(net.iris.dx, IrisDX, 2.0.1, Iris)
 // tanpa NEEDGAME: nama paket launcher bebas. Game yang salah ditolak di game::Open (simbol libGTASA)
 
 namespace iris::plat {

@@ -8,7 +8,7 @@ namespace iris::dx {
 struct Prog;
 
 void SkyInit();                              // thread game: mulai membuat derau di thread latar
-void SkyPrepare(const pass::Context& c, bool rain);   // sebelum dunia terpasang: satu lajur awan, riak hujan (mengubah FBO & viewport)
+void SkyPrepare(const pass::Context& c, bool rain, float shift, float cover);   // sebelum dunia terpasang: satu lajur awan, riak hujan (mengubah FBO & viewport)
 void SkyBind(Prog& p);                       // awan (unit 8) & derau (unit 10) + uCloudMix untuk shader yang memakai sky.glsl
 unsigned SkyWaves();                         // tekstur ombak (0 = belum siap)
 unsigned SkyRipples();                       // riak hujan (tekstur netral kalau tidak hujan)
