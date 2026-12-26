@@ -1,0 +1,408 @@
+// scene.fragment - satu pass layar penuh sesudah dunia digambar: celah gelap, lampu, jalan basah & genangan, pantulan layar, air,
+// kilau matahari, kabut. Membaca 3 data per piksel + kedalaman, menulis layar baru; efek game (partikel, asap, lampu bersinar)
+// digambar di atas hasilnya, jadi tidak ikut tertutup pantulan atau kabut.
+precision highp float;
+#include "dx.glsl"
+#include "sky.glsl"
+layout(binding = 0) uniform highp sampler2D uC;         // target 0: warna dunia
+layout(binding = 1) uniform highp sampler2D uN;         // target 1: arah permukaan / tinggi muka air
+layout(binding = 2) uniform mediump sampler2D uM;       // target 2: jenis, matahari, keterbukaan
+layout(binding = 3) uniform highp sampler2D uD;         // kedalaman
+layout(binding = 4) uniform highp sampler2D uPrev;      // layar jadi frame lalu (pantulan)
+layout(binding = 5) uniform mediump sampler2D uWave;    // rg kemiringan ombak, b tinggi, a kaustik
+layout(binding = 6) uniform mediump sampler2D uRipple;  // rg riak hujan
+layout(binding = 7) uniform highp sampler2D uLin;       // jarak pandang (m), setengah ukuran: pelacakan pantulan & celah gelap
+uniform vec4 uView;                 // xy awal viewport, zw 1 / ukuran viewport
+uniform vec4 uTex;                  // uv layar -> uv tekstur: xy geser, zw skala
+uniform vec4 uProj;                 // x near, y far, z tan mendatar, w tan tegak
+uniform vec4 uR, uU, uF;            // xyz sumbu kamera
+uniform vec4 uPC;                   // xyz kamera lalu - kamera sekarang, w 1 = layar frame lalu berlaku
+uniform vec4 uPR, uPU, uPF;         // sumbu kamera lalu (kanan & atas dibagi tan)
+layout(location = 0) out vec4 o;
+
+#ifndef IRIS_LIGHTS
+#define IRIS_LIGHTS 0
+#endif
+#if IRIS_LIGHTS
+layout(std140, binding = IRIS_LIGHTS_BINDING) uniform DXLights      // urutan = dx/lights.h UBO
+{
+    highp vec4 lpPos[32];           // xyz pusat relatif kamera (m), w 1 / jangkauan^2
+    highp vec4 lpCol[32];           // rgb kekuatan (satuan layar x m^2), w jari-jari sumber^2
+    highp vec4 lpDir[32];           // xyz arah sorot, w jenis: 0 bola, 1 kerucut, 2 lampu depan mobil
+    highp vec4 lpCone[32];          // kerucut: x cos luar, y 1 / (cos dalam - cos luar)
+    highp uvec4 lpMask[24];         // lampu yang menyentuh tiap petak layar (12 x 8, satu bit per lampu), dipakai scene.vertex
+    highp vec4 lpInfo;              // x jumlah
+};
+flat in highp uint vLamps;
+#endif
+
+float lin(float z) { return uProj.x * uProj.y / max(uProj.y - z * (uProj.y - uProj.x), 1e-6); }
+vec2  tc(vec2 uv)  { return uv * uTex.zw + uTex.xy; }
+float depthAt(vec2 uv) { return textureLod(uLin, tc(uv), 0.0).r; }        // setengah ukuran, sudah dalam meter
+float depthFine(vec2 uv) { return lin(textureLod(uD, tc(uv), 0.0).r); }
+vec3  rayAt(vec2 uv) { vec2 n = uv * 2.0 - 1.0; return uF.xyz + uR.xyz * (n.x * uProj.z) + uU.xyz * (n.y * uProj.w); }
+
+// warna layar di titik P (relatif kamera sekarang): layar frame lalu kalau ada (sudah lengkap dengan lampu & kabut)
+vec3 screenAt(vec3 P, vec2 uv)
+{
+    if(uPC.w > 0.5)
+    {
+        vec3 v = P - uPC.xyz;
+        float z = dot(v, uPF.xyz);
+        if(z > 0.05)
+        {
+            vec2 q = vec2(dot(v, uPR.xyz), dot(v, uPU.xyz)) / z * 0.5 + 0.5;
+            if(q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) return textureLod(uPrev, tc(q), 0.0).rgb;
+        }
+    }
+    return textureLod(uC, tc(uv), 0.0).rgb;
+}
+
+// pantulan layar: sinar P + R dilacak lurus di layar (1/kedalaman linear di layar), lalu dipersempit. rgb warna, a keyakinan
+vec4 trace(vec3 P, vec3 R, float jit, int steps, float range)
+{
+#if DX_SSR
+    vec3 a = vec3(dot(P, uR.xyz), dot(P, uU.xyz), dot(P, uF.xyz)), r = vec3(dot(R, uR.xyz), dot(R, uU.xyz), dot(R, uF.xyz));
+    float len = range;
+    if(r.z < 0.0) len = min(len, (a.z - uProj.x * 2.0) / -r.z);
+    if(len <= 0.05) return vec4(0.0);
+    vec3 b = a + r * len;
+    vec2 k = 1.0 / uProj.zw;
+    vec3 s0 = vec3(a.xy * k / a.z, 1.0 / a.z), ds = vec3(b.xy * k / b.z, 1.0 / b.z) - s0;
+    // potong di tepi layar
+    vec2 lim = (sign(ds.xy) - s0.xy) / (ds.xy + vec2(lessThan(abs(ds.xy), vec2(1e-6))) * 1e-6);
+    float m = min(1.0, min(ds.x == 0.0 ? 1.0 : lim.x, ds.y == 0.0 ? 1.0 : lim.y));
+    ds *= max(m, 0.0);
+    float tp = 0.0, zp = a.z;
+    for(int i = 0; i < steps; ++i)
+    {
+        float t = (float(i) + 0.35 + 0.65 * jit) / float(steps);
+        t = t * (0.45 + 0.55 * t);
+        vec3 s = s0 + ds * t;
+        float zr = 1.0 / s.z, zs = depthAt(s.xy * 0.5 + 0.5);
+        float dz = zr - zs, thick = abs(zr - zp) * 1.3 + 0.12 + 0.01 * zr;
+        if(dz > 0.004 * zr + 0.01 && dz < thick)
+        {
+            float lo = tp, hi = t;
+            for(int j = 0; j < 4; ++j)
+            {
+                float mid = 0.5 * (lo + hi);
+                vec3 q = s0 + ds * mid;
+                if(1.0 / q.z - depthAt(q.xy * 0.5 + 0.5) > 0.0) hi = mid; else lo = mid;
+            }
+            vec3 q = s0 + ds * hi;
+            vec2 uv = q.xy * 0.5 + 0.5;
+            float zh = depthFine(uv);
+            if(zh > uProj.y * 0.98 || abs(1.0 / q.z - zh) > 0.35 + 0.03 * zh) { tp = t; zp = zr; continue; }
+            vec2 e = min(uv, 1.0 - uv);
+            float conf = smoothstep(0.0, 0.06, e.x) * smoothstep(0.0, 0.05, e.y) * (1.0 - smoothstep(0.75, 1.0, hi));
+            vec3 H = rayAt(uv) * zh;
+            return vec4(screenAt(H, uv), conf);
+        }
+        tp = t; zp = zr;
+    }
+#endif
+    return vec4(0.0);
+}
+
+// lingkungan di arah R tanpa layar: langit & awan di atas, tanah di bawah
+vec3 envAt(vec3 R)
+{
+    vec3 g = fxFogCol.rgb * 0.35 + fxAmb.rgb * 0.10;
+    return mix(g, dxSkyCloud(normalize(vec3(R.xy, max(R.z, 0.02)))), smoothstep(-0.12, 0.06, R.z));
+}
+
+// celah gelap: sampel spiral di sekitar piksel, 4 putaran per blok 2x2 (dirata-ratakan lewat turunan layar di pemanggil)
+float occlusion(vec2 uv, vec3 P, vec3 N, float d, ivec2 px)
+{
+    const int kN = DX_AO_STEPS;
+    float R = 0.65 + 0.012 * d;
+    float rs = min(R / (d * uProj.w) * 0.5, 0.16);
+    float rot = float((px.x & 1) + 2 * (px.y & 1)) * 0.25;
+    float a = rot * 6.2831853;
+    vec2 v = vec2(cos(a), sin(a));
+    const mat2 G = mat2(-0.737369, 0.675490, -0.675490, -0.737369);      // sudut emas
+    float asp = uProj.w / uProj.z, sum = 0.0;
+    for(int i = 0; i < kN; ++i)
+    {
+        float q = (float(i) + 0.35 + rot * 0.6) / float(kN);
+        vec2 u = uv + v * vec2(asp, 1.0) * (rs * q);
+        v = G * v;
+        vec3 S = rayAt(u) * depthAt(u) - P;
+        float l2 = dot(S, S) + 1e-5;
+        float c = dot(S, N) * inversesqrt(l2);
+        sum += clamp(c - 0.10 - 0.002 * d, 0.0, 1.0) * clamp(1.4 - l2 / (R * R) * 0.9, 0.0, 1.0);
+    }
+    return 1.0 - clamp(sum / float(kN) * 3.3, 0.0, 1.0);
+}
+
+#if IRIS_LIGHTS
+// kekuatan sorot ke arah titik (v = titik -> lampu, satuan)
+float beam(int i, vec3 v)
+{
+    float kind = lpDir[i].w;
+    if(kind < 0.5) return 1.0;
+    vec3 D = lpDir[i].xyz;
+    float c = -dot(v, D);
+    if(kind < 1.5) { float t = clamp((c - lpCone[i].x) * lpCone[i].y, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+    // lampu depan: lebar ke samping, dipotong di atas garis mendatar
+    if(c <= 0.05) return 0.0;
+    vec3 Rt = normalize(cross(D, vec3(0.0, 0.0, 1.0))), Up = cross(Rt, D);
+    float x = -dot(v, Rt) / c, y = -dot(v, Up) / c;
+    float vy = y < -0.03 ? exp(-(y + 0.03) * (y + 0.03) * 90.0) : 1.0 - smoothstep(-0.01, 0.05, y) * 0.95;
+    return exp(-x * x * 7.0) * vy;
+}
+// cahaya semua lampu di titik P. spec: pantulan lampu di permukaan basah (arah pantul Rr, tajam e; 0 = tanpa)
+vec3 lamps(vec3 P, vec3 N, bool leaf, vec3 Rr, float e, out vec3 spec)
+{
+    vec3 sum = vec3(0.0);
+    spec = vec3(0.0);
+    // hanya lampu yang menyentuh petak layar ini
+    for(uint m = vLamps; m != 0u; m &= m - 1u)
+    {
+        int i = findLSB(m);
+        vec3 v = lpPos[i].xyz - P;
+        float d2 = dot(v, v), q = d2 * lpPos[i].w;
+        if(q >= 1.0) continue;
+        v *= inversesqrt(d2 + 1e-6);
+        float w = 1.0 - q; w *= w;
+        float nl = dot(N, v);
+        nl = leaf ? 0.35 + 0.65 * abs(nl) : max(nl, 0.0);
+        float b = w * beam(i, v);
+        sum += lpCol[i].rgb * (b * nl / (d2 + lpCol[i].w));
+        if(e > 0.0)
+        {
+            // pantulan memanjang ke arah kamera seperti di aspal basah: sebaran tegak lebih lebar dari mendatar
+            vec3 s = v - Rr;
+            float h = dot(s.xy, vec2(-Rr.y, Rr.x)) * inversesqrt(max(dot(Rr.xy, Rr.xy), 1e-4));
+            float g = exp(-(dot(s, s) * 0.12 + h * h * 1.6) * e);
+            spec += lpCol[i].rgb * ((1.0 - q) * beam(i, v) * g / (d2 * 0.10 + 4.0));
+        }
+    }
+    return sum;
+}
+#endif
+
+vec2 waveSlope(vec2 p, float dist)
+{
+    float t = fxTime.x;
+    float amp = 0.55 + 0.9 * fxRain.w;
+    vec2 s = (texture(uWave, p * 0.0125 + t * vec2(0.006, 0.004)).rg - 0.5) * 0.9;
+    s += (texture(uWave, p.yx * 0.041 - t * vec2(0.013, 0.010)).rg - 0.5).yx * 0.8;
+    s += (texture(uWave, p * 0.13 + t * vec2(-0.031, 0.024)).rg - 0.5) * (0.6 * smoothstep(140.0, 20.0, dist));
+    return s * amp;
+}
+
+vec3 waterShade(vec2 uv, vec3 ray, float zb, vec2 e, float vis, float jit, out float dist, out vec3 Ps)
+{
+    float h = dxHeight(e);
+    float rl = length(ray);
+    vec3 V = ray / rl;
+    float ts = (h - fxCam.z) / (abs(ray.z) > 1e-4 ? ray.z : -1e-4);
+    if(ts < uProj.x || ts > zb) ts = min(zb, uProj.y);
+    Ps = ray * ts;
+    dist = ts * rl;
+    vec2 wp = fxCam.xy + Ps.xy;
+    vec2 sl = waveSlope(wp, dist) * 0.42;
+    if(fxRain.x > 0.02 && dist < 40.0)
+        sl += (texture(uRipple, wp * 0.33).rg - 0.5) * (fxRain.x * smoothstep(40.0, 10.0, dist));
+    bool under = fxFog.w > 0.5;
+    vec3 N = normalize(vec3(-sl, 1.0));
+    float day = 1.0 - fxLight.w;
+    vec3 deep = (fxTop.rgb * vec3(0.16, 0.30, 0.34) + fxAmb.rgb * vec3(0.020, 0.105, 0.115) + fxTint.rgb * vec3(0.010, 0.075, 0.075) * vis) * float(DX_WATER) * fxMisc.x;
+    if(under)
+    {
+        // dari dalam air: jendela terang di atas kepala, di luarnya memantulkan air
+        float win = smoothstep(0.55, 0.80, abs(V.z) + sl.x * 0.35);
+        return mix(deep * 1.4, dxSkyCloud(normalize(vec3(V.xy + sl * 0.6, abs(V.z)))) * vec3(0.55, 0.85, 0.9), win);
+    }
+    float NoV = clamp(dot(N, -V), 0.02, 1.0);
+    float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
+    F *= mix(1.0, 0.72, smoothstep(60.0, 500.0, dist));                       // ombak jauh: rata-rata kemiringan
+
+    // dasar yang terlihat lewat air, bergeser karena ombak
+    float lw = (zb - ts) * rl;
+    vec2 ru = uv + sl * vec2(uProj.w / uProj.z, 1.0) * (min(lw * 0.10, 0.45) / (1.0 + dist * 0.12));
+    float zr = depthFine(ru);
+    if(zr < ts) { ru = uv; zr = zb; }
+    vec3 bot = textureLod(uC, tc(ru), 0.0).rgb;
+    lw = max(zr - ts, 0.0) * rl;
+    float dep = lw * abs(V.z);
+    vec3 Pb = rayAt(ru) * zr + fxCam.xyz;
+    float ca = texture(uWave, Pb.xy * 0.16 + fxTime.x * vec2(0.021, -0.017)).a * texture(uWave, Pb.yx * 0.13 - fxTime.x * vec2(0.019, 0.023)).a;
+    bot *= 1.0 + fxTint.rgb * (ca * 5.5 * vis * day * smoothstep(0.05, 0.6, dep) * exp(-dep * 0.35));
+    vec3 T = exp(-lw * vec3(0.62, 0.22, 0.17));
+    vec3 body = bot * T + deep * (1.0 - T);
+
+    // pantulan: layar, selain itu langit & awan
+    vec3 R = reflect(V, normalize(vec3(-sl * mix(0.55, 0.22, smoothstep(10.0, 200.0, dist)), 1.0)));
+    R.z = abs(R.z) + 0.004;
+    vec3 refl = envAt(R);
+    if(dist < 260.0)
+    {
+        vec4 s = trace(Ps, normalize(R), jit, DX_SSR_STEPS, 160.0);
+        refl = mix(refl, s.rgb, s.a);
+    }
+    vec3 c = mix(body, refl, F);
+    // kilau matahari / bulan
+    vec3 Rs = reflect(V, N);
+    float sp = max(dot(Rs, fxLight.xyz), 0.0);
+    c += fxTint.rgb * vis * (pow(sp, 420.0) * 7.0 + pow(sp, 60.0) * 0.35) * float(DX_SPEC);
+    // busa di tepi & sekitar benda
+    float fo = texture(dxNoise2, wp * 0.11 + sl * 0.05 + fxTime.x * vec2(0.010, 0.006)).g;
+    float edge = dep + sin(fxTime.x * 0.8985 + wp.x * 0.23 + wp.y * 0.19) * 0.12;
+    float foam = smoothstep(0.70, 0.05, edge) * smoothstep(0.38, 0.85, fo + smoothstep(0.28, 0.0, edge) * 0.45) * float(DX_FOAM);
+    c = mix(c, (fxAmb.rgb * 0.62 + fxTint.rgb * (0.50 * vis)), clamp(foam, 0.0, 0.80) * smoothstep(300.0, 60.0, dist));
+    return c;
+}
+
+vec3 fogged(vec3 c, vec3 V, float dist)
+{
+    // tipis dekat tanah, makin tipis ke atas (integral eksponensial sepanjang garis pandang)
+    float b = fxFog.z, dz = V.z * dist, hz = max(fxCam.z, 0.0);
+    float k = abs(b * dz) > 1e-3 ? (1.0 - exp(-b * dz)) / (b * dz) : 1.0;
+    float f = 1.0 - exp(-max(dist - 6.0, 0.0) * fxFogCol.w * k * exp(-b * hz));
+    float cs = clamp(dot(V, fxSunDir.xyz), 0.0, 1.0);
+    vec3 fc = fxFogCol.rgb + fxSun.rgb * (fxSunDir.w * (0.22 * cs * cs * cs * cs));
+    c = mix(c, fc, clamp(f, 0.0, 1.0));
+    // batas jarak pandang: larut ke langit di belakangnya
+    float far = clamp((dist - fxFog.x) * fxFog.y, 0.0, 1.0);
+    if(far > 0.0) c = mix(c, dxSkyCloud(normalize(vec3(V.xy, max(V.z, 0.012)))), far * far * (3.0 - 2.0 * far));
+    return c;
+}
+
+void main()
+{
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    vec2 uv = (gl_FragCoord.xy - uView.xy) * uView.zw;
+    vec3 c = texelFetch(uC, px, 0).rgb;
+    float zb = texelFetch(uD, px, 0).r;
+    vec4 m = texelFetch(uM, px, 0);
+    int kind = dxKind(m.r);
+    float d = lin(zb);
+    vec3 ray = rayAt(uv);
+    vec3 P = ray * d;
+    float dist = length(P);
+    vec3 V = P / max(dist, 1e-4);
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    bool solid = kind != DX_K_NONE && kind != DX_K_WATER && zb < 1.0;
+
+    vec3 N = vec3(0.0, 0.0, 1.0);
+    float occ = 1.0;
+    if(solid)
+    {
+        N = normalize(texelFetch(uN, px, 0).xyz * 2.0 - 1.0);
+        if(float(DX_AO) > 0.0 && kind != DX_K_VEHICLE && kind != DX_K_LEAF && dist < 90.0)
+            occ = mix(occlusion(uv, P, N, d, px), 1.0, smoothstep(55.0, 90.0, dist));
+    }
+    // rata-rata blok 2x2: empat putaran sampel berbeda, tanpa pass kabur
+    occ -= dFdx(occ) * (float(px.x & 1) - 0.5);
+    occ -= dFdy(occ) * (float(px.y & 1) - 0.5);
+
+    if(kind == DX_K_WATER)
+    {
+        vec3 Ps;
+        c = waterShade(uv, ray, d, texelFetch(uN, px, 0).xy, m.g, jit, dist, Ps);
+        P = Ps; V = P / max(dist, 1e-4);
+    }
+    else if(solid)
+    {
+        float vis = m.g, open = m.b, coef = dxCoef(m.r);
+        bool leaf = kind == DX_K_LEAF;
+        // cahaya yang dipakai di target 0 -> warna dasar permukaan (untuk lampu) & bagian cahaya sekitar (untuk celah gelap)
+        float nl = max(dot(N, fxLight.xyz), 0.0);
+        vec3 A = fxAmb.rgb * (0.90 + 0.10 * N.z), S = fxTint.rgb * (nl * vis);
+        A *= kind == DX_K_BUILDING ? 0.76 + 0.24 * open : 1.2;
+        vec3 base = clamp(c / max(A + S, vec3(0.02)), 0.0, 1.0);
+        float af = dot(A, vec3(0.333)) / max(dot(A + S, vec3(0.333)), 1e-3);
+        c *= mix(1.0, occ, clamp(af * 1.15, 0.0, 1.0) * float(DX_AO));
+
+        // basah: lantai yang terbuka ke langit menggelap, genangan menurut pola derau
+        float up = smoothstep(0.55, 0.90, N.z);
+        float wet = fxRain.y * open * (kind == DX_K_BUILDING || kind == DX_K_OBJECT ? 1.0 : 0.0);
+        float pud = 0.0;
+        vec3 Nr = N;
+        vec2 wp = fxCam.xy + P.xy;
+        if(wet > 0.01 && up > 0.0)
+        {
+            float n = texture(dxNoise2, wp * 0.021).r * 0.65 + texture(dxNoise2, wp * 0.083 + 0.3).r * 0.35;
+            float lv = 1.0 - fxRain.z * 0.52 * float(DX_PUDDLE);
+            pud = smoothstep(lv, lv + 0.10, n + 0.12) * smoothstep(0.86, 0.96, N.z) * wet;
+            Nr = normalize(mix(N, vec3(0.0, 0.0, 1.0), pud * 0.96 + 0.25 * wet));
+            if(fxRain.x > 0.02 && dist < 45.0)
+            {
+                vec2 rp = texture(uRipple, wp * 0.42).rg - 0.5;
+                Nr = normalize(Nr + vec3(rp, 0.0) * (fxRain.x * (0.25 + 0.75 * pud) * 0.95 * smoothstep(45.0, 8.0, dist)));
+            }
+            float dark = mix(1.0, 0.58, wet * up * (0.60 + 0.40 * pud));
+            c *= dark; base *= dark;
+        }
+
+        float NoV = clamp(dot(Nr, -V), 0.0, 1.0);
+        vec3 R = reflect(V, Nr);
+#if IRIS_LIGHTS
+        vec3 lsp;
+        float le = wet * up > 0.05 ? mix(12.0, 55.0, pud) : kind == DX_K_VEHICLE ? 60.0 : 0.0;
+        vec3 E = lamps(P, N, leaf, R, le, lsp);
+        c += base * E * (float(DX_LIGHT) * mix(1.0, occ, 0.6));
+        c += lsp * (kind == DX_K_VEHICLE ? 0.10 : 0.85 * wet * up * (0.25 + 0.75 * pud)) * float(DX_LIGHT);
+#endif
+
+        // pantulan
+        float rf = 0.0;
+        int steps = DX_SSR_STEPS;
+        if(kind == DX_K_VEHICLE)      { rf = clamp(1.0 - (NoV * 1.3 + 0.06), 0.20, 0.62) * coef * 1.65; steps = DX_SSR_STEPS * 2 / 3; }
+        else if(coef > 0.0)           { rf = (0.04 + 0.96 * pow(1.0 - NoV, 4.0)) * coef + 0.10 * coef; steps = 0; }
+        if(wet * up > 0.01)
+        {
+            float f5 = pow(1.0 - NoV, 5.0);
+            rf = max(rf, mix((0.02 + 0.55 * f5) * 0.55 * wet, 0.10 + 0.90 * pow(1.0 - NoV, 3.0), pud) * up);
+            steps = DX_SSR_STEPS;
+        }
+        if(rf > 0.004)
+        {
+            vec3 e = envAt(R) * mix(0.55, 1.0, open);
+            if(steps > 0 && dist < 120.0)
+            {
+                vec4 s = trace(P + N * (0.01 + 0.002 * d), R, jit, steps, 70.0);
+                e = mix(e, s.rgb, s.a);
+            }
+            c = mix(c, e, clamp(rf, 0.0, 0.95));
+        }
+
+        // kilau matahari / bulan: jalan rendah matahari, cat & kaca kendaraan
+        if(vis > 0.0 && float(DX_SPEC) > 0.0)
+        {
+            float sp = max(dot(R, fxLight.xyz), 0.0);
+            if(kind == DX_K_VEHICLE) c += fxTint.rgb * (vis * (pow(sp, 700.0) * 5.0 + pow(sp, 40.0) * 0.12) * float(DX_SPEC));
+            else if(up > 0.0 && !leaf)
+                c += fxTint.rgb * (vis * up * float(DX_SPEC) * (pow(sp, 22.0) * (0.09 + 0.75 * pow(1.0 - NoV, 4.0)) * (0.30 + base.g) + pud * pow(sp, 500.0) * 6.0));
+        }
+#if PHYS_DEBUG_VIEW == 1
+        o = vec4(N * 0.5 + 0.5, 1.0); return;
+#elif PHYS_DEBUG_VIEW == 2
+        o = vec4(vec3(kind & 1, (kind >> 1) & 1, (kind >> 2) & 1) * (0.4 + 0.6 * coef), 1.0); return;
+#elif PHYS_DEBUG_VIEW == 3
+        o = vec4(vec3(vis, open, nl), 1.0); return;
+#elif PHYS_DEBUG_VIEW == 4
+        o = vec4(vec3(occ), 1.0); return;
+#elif PHYS_DEBUG_VIEW == 5 && IRIS_LIGHTS
+        o = vec4(E, 1.0); return;
+#elif PHYS_DEBUG_VIEW == 6
+        o = vec4(rf > 0.004 ? envAt(R) : vec3(0.0), 1.0); return;
+#endif
+    }
+    if(zb < 1.0 || kind == DX_K_WATER)
+    {
+        if(fxFog.w > 0.5)
+        {
+            // kamera di dalam air: jarak pandang pendek, makin biru
+            vec3 T = exp(-dist * vec3(0.16, 0.060, 0.050));
+            vec3 deep = fxTop.rgb * vec3(0.10, 0.22, 0.26) + fxAmb.rgb * vec3(0.03, 0.14, 0.16);
+            c = c * T + deep * (1.0 - T);
+        }
+        else if(kind != DX_K_NONE) c = fogged(c, V, dist);
+    }
+    else if(fxFog.w > 0.5) c = fxTop.rgb * vec3(0.10, 0.22, 0.26) + fxAmb.rgb * vec3(0.03, 0.14, 0.16);
+    o = vec4(max(c, vec3(0.0)), 1.0);
+}

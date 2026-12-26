@@ -1,0 +1,171 @@
+// final.fragment - pass akhir ke layar game: FXAA, tetesan di lensa, berkas matahari, pendar, kontras & terang akhir, garis hujan.
+precision highp float;
+#include "dx.glsl"
+layout(binding = 0) uniform highp sampler2D uC;        // layar IrisDX + efek game
+layout(binding = 1) uniform highp sampler2D uBloom;
+layout(binding = 2) uniform highp sampler2D uRays;
+layout(binding = 3) uniform highp sampler2D uD;        // kedalaman (hanya DOF & kabur gerak)
+uniform vec4 uView;     // xy awal viewport, zw 1 / ukuran viewport
+uniform vec4 uTex;      // uv layar -> uv tekstur: xy geser, zw skala
+uniform vec4 uParams;   // x pendar, y berkas (0 = tidak ada), z rasio layar, w vinyet
+#if DX_DOF || DX_MOTION
+uniform vec4 uProj;     // x near, y far, z tan mendatar, w tan tegak
+#endif
+#if DX_MOTION
+uniform vec4 uR, uU, uF, uPC, uPR, uPU, uPF;
+#endif
+layout(location = 0) out vec4 o;
+
+vec3  scene(vec2 uv) { return textureLod(uC, uv * uTex.zw + uTex.xy, 0.0).rgb; }
+// kira-kira kurva akhir (1 - exp(-G x^1.55)) tanpa pow & exp: hanya untuk mencari tepi, dipanggil belasan kali per piksel
+float curve(float x) { float t = x * sqrt(max(x, 0.0)) * fxCam.w; return 1.15 * t / (t + 0.80); }
+float luma(vec3 c)   { return curve(dot(c, vec3(0.299, 0.587, 0.114))); }
+
+// FXAA (gagasan T. Lottes): cari ujung tepi sepanjang arah tepi, geser sampel ke sisi seberang sebanding jaraknya
+vec2 fxaa(vec2 uv, vec3 cc)
+{
+#if DX_FXAA
+    vec2 t = uView.zw;
+    float M = luma(cc);
+    float Nn = luma(scene(uv + vec2(0.0, t.y))), Ss = luma(scene(uv - vec2(0.0, t.y)));
+    float E = luma(scene(uv + vec2(t.x, 0.0))), Ww = luma(scene(uv - vec2(t.x, 0.0)));
+    float hi = max(M, max(max(Nn, Ss), max(E, Ww))), lo = min(M, min(min(Nn, Ss), min(E, Ww)));
+    float rg = hi - lo;
+    if(rg < max(0.045, hi * 0.125)) return uv;
+    float NE = luma(scene(uv + t)), SW = luma(scene(uv - t)), NW = luma(scene(uv + vec2(-t.x, t.y))), SE = luma(scene(uv + vec2(t.x, -t.y)));
+    float eh = abs(NW + SW - 2.0 * Ww) + 2.0 * abs(Nn + Ss - 2.0 * M) + abs(NE + SE - 2.0 * E);
+    float ev = abs(NW + NE - 2.0 * Nn) + 2.0 * abs(Ww + E - 2.0 * M) + abs(SW + SE - 2.0 * Ss);
+    bool hz = eh >= ev;
+    float a = hz ? Ss : Ww, b = hz ? Nn : E, ga = abs(a - M), gb = abs(b - M);
+    vec2 n = hz ? vec2(0.0, t.y) : vec2(t.x, 0.0);
+    if(ga > gb) n = -n;
+    float g = max(ga, gb) * 0.25, mid = 0.5 * (M + (ga > gb ? a : b));
+    vec2 e = hz ? vec2(t.x, 0.0) : vec2(0.0, t.y), p = uv + n * 0.5;
+    float da = 1.0, db = 1.0, la = 0.0, lb = 0.0;
+    bool fa = false, fb = false;
+    const float st[6] = float[6](1.0, 1.5, 2.0, 2.0, 4.0, 8.0);
+    for(int i = 0; i < 6; ++i)
+    {
+        if(!fa) { la = luma(scene(p - e * da)) - mid; fa = abs(la) >= g; if(!fa) da += st[i]; }
+        if(!fb) { lb = luma(scene(p + e * db)) - mid; fb = abs(lb) >= g; if(!fb) db += st[i]; }
+        if(fa && fb) break;
+    }
+    float len = da + db, near = min(da, db), l = da < db ? la : lb;
+    float off = (M - mid < 0.0) == (l < 0.0) ? 0.0 : 0.5 - near / len;
+    float av = (2.0 * (Nn + Ss + E + Ww) + NE + NW + SE + SW) / 12.0;
+    float sub = clamp(abs(av - M) / rg, 0.0, 1.0);
+    sub = sub * sub * (3.0 - 2.0 * sub);
+    return uv + n * max(off, sub * sub * 0.55);
+#else
+    return uv;
+#endif
+}
+
+// tetesan air di lensa: geser gambar di belakangnya
+vec2 drops(vec2 uv, out float glint)
+{
+    glint = 0.0;
+    vec2 s = vec2(0.0);
+#if DX_LENSDROPS
+    if(fxRain.x > 0.03)
+    {
+        for(int k = 0; k < 2; ++k)
+        {
+            float n = k == 0 ? 9.0 : 21.0;
+            vec2 p = uv * vec2(uParams.z, 1.0) * n;
+            vec2 c = floor(p);
+            vec2 h = dxHash22(c + float(k) * 31.0);
+            float life = fract(fxTime.x * (0.11 + 0.10 * h.x) + h.y);
+            float id = floor(fxTime.x * (0.11 + 0.10 * h.x) + h.y);
+            vec2 q = dxHash22(c + id * 7.3 + 3.0);
+            if(q.x > 0.34 * fxRain.x) continue;
+            vec2 v = p - c - 0.25 - 0.5 * dxHash22(c + id + 11.0);
+            v.y *= 0.82;
+            float r = (k == 0 ? 0.085 : 0.15) * (0.6 + 0.8 * q.y) * (1.0 - life * 0.5);
+            float d = length(v) / r;
+            if(d < 1.0)
+            {
+                s -= v / r * d * (k == 0 ? 0.030 : 0.016) * (1.0 - life * life);
+                glint += smoothstep(0.55, 0.0, length(v / r - vec2(-0.35, 0.45))) * 0.30 * (1.0 - life);
+            }
+        }
+    }
+#endif
+    return s;
+}
+
+float streaks(vec2 uv)
+{
+    float s = 0.0;
+#if DX_STREAKS
+    if(fxRain.x > 0.02)
+    {
+        for(int k = 0; k < 2; ++k)
+        {
+            float K = k == 0 ? 46.0 : 95.0;
+            vec2 p = uv * vec2(uParams.z, 1.0);
+            p.x += p.y * (0.05 + 0.16 * fxRain.w) + float(k) * 0.37;
+            float cx = floor(p.x * K), h = dxHash12(vec2(cx, 3.0 + float(k)));
+            float y = p.y * (k == 0 ? 0.9 : 1.7) + fxTime.x * (2.6 + 1.6 * h) + h * 19.0;
+            float cy = floor(y), f = y - cy;
+            if(dxHash12(vec2(cx, cy)) > 0.42 * fxRain.x) continue;
+            float w = abs(fract(p.x * K) - 0.5);
+            s += smoothstep(0.0, 0.08, f) * smoothstep(k == 0 ? 0.42 : 0.30, 0.08, f) * smoothstep(k == 0 ? 0.10 : 0.16, 0.0, w) * (k == 0 ? 0.55 : 0.35);
+        }
+    }
+#endif
+    return s;
+}
+
+void main()
+{
+    vec2 uv = (gl_FragCoord.xy - uView.xy) * uView.zw;
+    float gl0;
+    vec2 q = uv + drops(uv, gl0);
+    if(fxFog.w > 0.5) q += vec2(sin(uv.y * 21.0 + fxTime.x * 1.7), cos(uv.x * 17.0 + fxTime.x * 1.3)) * 0.0016;
+    vec3 c = scene(q);
+    q = fxaa(q, c);
+    c = scene(q);
+#if DX_DOF || DX_MOTION
+    float z = textureLod(uD, q * uTex.zw + uTex.xy, 0.0).r;
+    float d = uProj.x * uProj.y / max(uProj.y - z * (uProj.y - uProj.x), 1e-6);
+#endif
+#if DX_MOTION
+    if(uPC.w > 0.5 && d > 2.5)
+    {
+        vec2 n = q * 2.0 - 1.0;
+        vec3 P = (uF.xyz + uR.xyz * (n.x * uProj.z) + uU.xyz * (n.y * uProj.w)) * d - uPC.xyz;
+        float pz = dot(P, uPF.xyz);
+        if(pz > 0.1)
+        {
+            vec2 v = (q - (vec2(dot(P, uPR.xyz), dot(P, uPU.xyz)) / pz * 0.5 + 0.5)) * 0.55;
+            float L = length(v);
+            if(L > 0.0015)
+            {
+                v *= min(1.0, 0.05 / L);
+                for(int i = 1; i <= 5; ++i) c += scene(q - v * (float(i) / 5.0));
+                c /= 6.0;
+            }
+        }
+    }
+#endif
+#if DX_DOF
+    float coc = smoothstep(60.0, 320.0, d) * 2.6;
+    if(coc > 0.3)
+    {
+        vec3 s = c;
+        for(int i = 0; i < 8; ++i) { float a = float(i) * 0.7854 + 0.39; s += scene(q + vec2(cos(a), sin(a)) * uView.zw * coc * (1.0 + float(i & 1) * 0.7)); }
+        c = s / 9.0;
+    }
+#endif
+    float st = streaks(uv);
+    c += (fxHor.rgb * 0.30 + fxAmb.rgb * 0.22) * st + c * gl0;
+    vec3 y = pow(max(c, vec3(0.0)), vec3(fxTime.w));
+    y += textureLod(uBloom, q * uTex.zw + uTex.xy, 0.0).rgb * uParams.x;
+    if(uParams.y > 0.0) y += fxSun.rgb * (textureLod(uRays, uv, 0.0).r * uParams.y);
+    y = 1.0 - exp(-fxCam.w * y);
+    y = max(mix(vec3(dot(y, vec3(0.299, 0.587, 0.114))), y, fxMisc.y), 0.0);
+    vec2 v2 = uv - 0.5;
+    y *= 1.0 - uParams.w * smoothstep(0.12, 0.60, dot(v2, v2));
+    o = vec4(y + (dxHash12(gl_FragCoord.xy + fract(fxTime.x) * 61.0) - 0.5) / 255.0, 1.0);
+}

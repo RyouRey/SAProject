@@ -1,0 +1,10 @@
+// depth.fragment - kedalaman -> jarak pandang (m), setengah ukuran layar: sampel acak pantulan & celah gelap jadi murah di cache
+precision highp float;
+layout(binding = 0) uniform highp sampler2D uD;
+uniform vec4 uProj;     // x near, y far
+layout(location = 0) out highp float o;
+void main()
+{
+    float z = texelFetch(uD, ivec2(gl_FragCoord.xy) * 2, 0).r;
+    o = uProj.x * uProj.y / max(uProj.y - z * (uProj.y - uProj.x), 1e-6);
+}

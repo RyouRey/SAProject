@@ -1,0 +1,5 @@
+#version 320 es
+// IrisDX - object: objek yang diterangi game
+#include "dx_config.glsl"
+#define DX_KIND DX_K_OBJECT
+#include "world.vs.glsl"

@@ -1,0 +1,28 @@
+// ripple.fragment - riak tetes hujan, petak 256 x 256 yang berulang (2.4 - 3 m), digambar tiap frame hanya saat hujan.
+precision highp float;
+#include "dx.glsl"
+layout(location = 0) out vec4 o;
+vec2 rings(vec2 p, float n, float seed, float speed)
+{
+    vec2 g = p * n, b = floor(g), s = vec2(0.0);
+    for(int y = -1; y <= 1; ++y)
+    for(int x = -1; x <= 1; ++x)
+    {
+        vec2 c = b + vec2(x, y), w = mod(c, n);
+        vec2 h = dxHash22(w + seed);
+        float t = fract(fxTime.x * speed + dxHash12(w + seed * 1.7) );
+        float k = floor(fxTime.x * speed + dxHash12(w + seed * 1.7));
+        h = fract(h + vec2(k * 0.618, k * 0.377));
+        vec2 v = g - c - h * 0.8 - 0.1;
+        float r = length(v) + 1e-4, R = t * 0.95;
+        float a = (r - R) * 16.0;
+        s += v / r * (sin(a * 1.6) * exp(-a * a * 0.55) * (1.0 - t) * (1.0 - t));
+    }
+    return s;
+}
+void main()
+{
+    vec2 p = gl_FragCoord.xy / 256.0;
+    vec2 s = rings(p, 7.0, 3.1, 1.15) + rings(p, 11.0, 9.7, 1.45) * 0.7;
+    o = vec4(clamp(s * 0.5, -0.5, 0.5) + 0.5, 0.5, 1.0);
+}

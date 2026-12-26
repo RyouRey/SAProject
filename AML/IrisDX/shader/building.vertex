@@ -1,0 +1,5 @@
+#version 320 es
+// IrisDX - building: bangunan & tanah (prelight siang/malam)
+#include "dx_config.glsl"
+#define DX_KIND DX_K_BUILDING
+#include "world.vs.glsl"

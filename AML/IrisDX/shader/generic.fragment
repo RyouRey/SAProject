@@ -1,0 +1,5 @@
+#version 320 es
+// IrisDX - generic: bertekstur tanpa kabut (2D, langit game)
+#include "dx_config.glsl"
+#define DX_KIND DX_K_NONE
+#include "world.fs.glsl"

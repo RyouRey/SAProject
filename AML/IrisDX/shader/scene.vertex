@@ -1,0 +1,28 @@
+// scene.vertex - layar penuh sebagai 12 x 8 petak (instance): tiap petak membawa daftar lampu yang menyentuhnya, jadi piksel
+// tidak perlu memeriksa semua lampu.
+precision highp float;
+#include "dx.glsl"
+#ifndef IRIS_LIGHTS
+#define IRIS_LIGHTS 0
+#endif
+#if IRIS_LIGHTS
+layout(std140, binding = IRIS_LIGHTS_BINDING) uniform DXLights
+{
+    highp vec4 lpPos[32];
+    highp vec4 lpCol[32];
+    highp vec4 lpDir[32];
+    highp vec4 lpCone[32];
+    highp uvec4 lpMask[24];
+    highp vec4 lpInfo;
+};
+flat out highp uint vLamps;
+#endif
+void main()
+{
+    int t = gl_InstanceID, v = gl_VertexID;
+    vec2 c = vec2(float(t % 12) + float(v == 1 || v == 2 || v == 4), float(t / 12) + float(v == 2 || v == 4 || v == 5));
+    gl_Position = vec4(c / vec2(6.0, 4.0) - 1.0, 0.0, 1.0);
+#if IRIS_LIGHTS
+    vLamps = lpMask[t >> 2][t & 3];
+#endif
+}

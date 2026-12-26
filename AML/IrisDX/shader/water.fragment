@@ -1,0 +1,5 @@
+#version 320 es
+// IrisDX - water: permukaan air
+#include "dx_config.glsl"
+#define DX_KIND DX_K_WATER
+#include "world.fs.glsl"

@@ -1,0 +1,13 @@
+#version 320 es
+// IrisDX - post effect (kode asli: contrastPShader)
+// Perubahan wajib versi 320: varying -> in, texture2D -> texture, gl_FragColor -> fragColor.
+precision mediump float;
+uniform sampler2D Diffuse;
+in mediump vec2 Out_Tex0;
+uniform mediump vec3 ContrastMult;
+uniform mediump vec3 ContrastAdd;
+layout(location = 0) out vec4 fragColor;
+void main(){
+	fragColor = texture(Diffuse, Out_Tex0);
+	fragColor.xyz = fragColor.xyz * ContrastMult + ContrastAdd;
+}

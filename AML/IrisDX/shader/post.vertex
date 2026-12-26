@@ -1,0 +1,13 @@
+#version 320 es
+// IrisDX - post effect vertex (kode asli: contrastVShader)
+// Perubahan wajib versi 320: attribute -> in, varying -> out.
+precision highp float;
+in vec3 Position;
+in vec2 TexCoord0;
+out mediump vec2 Out_Tex0;
+out mediump float Out_Z;
+void main() {
+	gl_Position = vec4(Position.xy, 0.0, 1.0);
+	Out_Z = Position.z;
+	Out_Tex0 = TexCoord0;
+}
