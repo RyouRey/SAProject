@@ -128,11 +128,25 @@ void LimitsSetCount(const char* sym, int limit) {
     for (auto& i : s_counts) if (!strcmp(i.sym, sym)) i.limit = limit;
 }
 
-bool LimitsFull(void (*found)(const char*, int, int)) { // dipanggil saat crash: hanya membaca catatan sendiri dan penghitung statis
-    bool any = false;
-    for (auto& i : s_pools) if (i.last.limit && i.last.used >= i.last.limit) { any = true; found(i.name, i.last.used, i.last.limit); }
-    for (auto& i : s_counts) if (i.var && CountNow(i) >= i.limit) { any = true; found(i.name, CountNow(i), i.limit); }
-    return any;
+// Dipanggil saat crash: isi pool dihitung ulang lewat read() yang aman, tanpa pipa milik thread pemantau
+void LimitsEach(bool (*read)(void*, const void*, size_t), void (*f)(const char* name, int used, int limit, int peak)) {
+    static uint8_t buf[4096];
+    for (auto& i : s_pools) {
+        GamePool* p; GamePool a;
+        if (!i.var || !read(&p, (const void*)i.var, sizeof p) || !p || !read(&a, p, sizeof a) || !a.flags || a.size <= 0 || a.size > 2000000) continue;
+        int used = 0;
+        for (int k = 0; k < a.size;) {
+            const int c = a.size - k < (int)sizeof buf ? a.size - k : (int)sizeof buf;
+            if (!read(buf, a.flags + k, (size_t)c)) { used = i.last.used; break; }
+            for (int j = 0; j < c; j++) used += !(buf[j] & 0x80);
+            k += c;
+        }
+        f(i.name, used, a.size, i.peak.used);
+    }
+    for (auto& i : s_counts) if (i.var) { const int v = CountNow(i); if (v >= 0 && v < 10000000) f(i.name, v, i.limit, i.peak.used); }
+    if (ListsImgUsed()) f("Arsip IMG", ListsImgUsed(), ListsImgLimit(), 0);
+    // model hanya bisa bertambah saat memuat IDE. Pas penuh = wajar, jadi baru dilaporkan kalau penghitungnya melewati batas
+    if (s_storesOk) for (auto& i : s_stores) { const int v = StoreUsed(i), l = StoreLimit(i); if (v > l) f(i.name, v, l, 0); }
 }
 
 void LimitsInit() {

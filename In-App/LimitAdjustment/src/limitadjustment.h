@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LA_VERSION "0.26"
+#define LA_VERSION "0.27"
 
 struct Config {
     int enabled        = 1;    // 0 = library diam total
@@ -86,7 +86,7 @@ struct Config {
     int vsync          = 1;     // 1 = jangan diubah
     int cpuAllCores    = 1;    // thread game boleh memakai semua core
     int gameFixes      = 1;    // perbaikan bug dan fitur tersembunyi (src/fix/)
-    int assetCrashLog  = 1;    // assetscrash.log
+    int gameCrashLog   = 1;    // cache/gtasacrash.log
     int statusInterval = 10;
     int tableInterval  = 60;
     int warnPercent    = 90;
@@ -172,8 +172,8 @@ void ShadowsTable();
 bool ClockApply(uintptr_t base);
 bool CacheApply(uintptr_t base);
 
-// crash.cpp
-bool CrashApply(uintptr_t base, const char* dir);
+// gtasacrash.cpp
+bool CrashApply(const char* dir);
 void CrashSecond();
 
 // map.cpp
@@ -206,7 +206,7 @@ void MemoryInit();      void MemoryTick();       void MemorySecond();  void Memo
 void StreamingInit();   void StreamingSecond();  void StreamingTable();
 void TableRow(const char* name, int now, int peak, int limit);
 void LimitsSetCount(const char* sym, int limit);
-bool LimitsFull(void (*found)(const char*, int, int));
+void LimitsEach(bool (*read)(void*, const void*, size_t), void (*f)(const char* name, int used, int limit, int peak));
 void LimitsInit();      void LimitsTick();       void LimitsSecond();  void LimitsTable();
 void PerfInit();        void PerfTick(uint64_t nowMs); void PerfStatus(uint64_t nowMs, char* out, size_t n);
 void PerfFreeCores();   uint32_t PerfFrames();

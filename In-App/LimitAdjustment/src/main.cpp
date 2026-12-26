@@ -126,7 +126,7 @@ __attribute__((constructor)) static void Start() {
         } else {
             BootWrite(failed + 1);
             PatchesApply(GameBase());
-            CrashApply(GameBase(), s_dir);
+            CrashApply(s_dir);
             if (g_cfg.gameFixes) { // sesudah semua limit: sebagian fix menyambung hook limit
                 int skipped = 0;
                 const int ok = FixesApply(&skipped);
@@ -146,5 +146,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 26, 0, 0}};
+static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 27, 0, 0}};
 extern "C" __attribute__((visibility("default"))) AmlModInfo* __GetModInfo() { return &s_aml; }

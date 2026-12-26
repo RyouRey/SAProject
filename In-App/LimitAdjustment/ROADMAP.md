@@ -31,6 +31,8 @@
 
 - v0.26: `files_first` pindah ke `libAbsolutePath.so` (GTASA Launcher), yang sekarang memegang semua urusan file: folder files/, OBB mod, OBB asli. LimitAdjustment hanya mengurus isi libGTASA
 
+- v0.27: `cache/gtasacrash.log`: saat crash, menyebut limit yang penuh (beserta kunci .ini-nya), mod yang salah, atau hook mod di jalur crash (`src/gtasacrash.cpp`, `src/crashkit.h`). `assetscrash.log` pindah ke `libAbsolutePath.so`, kunci `asset_crashlog` diganti `game_crashlog`
+
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong
 
