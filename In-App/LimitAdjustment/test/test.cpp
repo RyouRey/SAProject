@@ -18,7 +18,7 @@ bool LimitsFull(void(*f)(const char*,int,int)){f("Objek transparan",1024,1024);r
 void Log(const char*f,...){va_list a;va_start(a,f);vprintf(f,a);puts("");va_end(a);} uintptr_t GameBase(){return (uintptr_t)B;}
 void* GameSym(const char*n){const char*k[]={"_ZN6CPools11ms_pPedPoolE","_ZN6CPools15ms_pVehiclePoolE","_ZN6CPools14ms_pObjectPoolE","_ZN6CPools13ms_pDummyPoolE","_ZN6CPools16ms_pBuildingPoolE"};for(int i=0;i<5;i++)if(!strcmp(n,k[i]))return &poolv[i];return 0;}
 #define STUB(n) bool n(uintptr_t){return 0;}
-STUB(ExpandApply)STUB(ListsApply)STUB(WorldApply)STUB(VisualApply)STUB(DataApply)STUB(ScmApply)STUB(IdsApply)STUB(MapApply)STUB(SaveApply)STUB(ShadowsApply)STUB(FrameApply)STUB(ClockApply)STUB(FilesHook)
+STUB(ExpandApply)STUB(ListsApply)STUB(WorldApply)STUB(VisualApply)STUB(DataApply)STUB(ScmApply)STUB(IdsApply)STUB(MapApply)STUB(SaveApply)STUB(ShadowsApply)STUB(FrameApply)STUB(ClockApply)
 static uint8_t aInfo[32768*20]; static char files[32][48];
 static void dirent_(int id,const char*n,const char*e,int img,int sect){char en[32]={0};strcpy(en+8,n);strcpy(en+8+strlen(n)+1,e);aInfo[id*20+7]=img;*(int*)(aInfo+id*20+12)=sect;la_setcd_note(aInfo+id*20,0,0,en,(uintptr_t)B+0x557B5C);}
 static int aml; static struct sigaction amlOld; static void amlH(int s,siginfo_t*i,void*u){aml++;printf("AML handler %d\n",aml);fflush(stdout);if(amlOld.sa_flags&SA_SIGINFO)amlOld.sa_sigaction(s,i,u);}

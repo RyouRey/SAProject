@@ -116,10 +116,6 @@ bool PatchesApply(uintptr_t base) {
             Log("Kecepatan muat texture: maks 768 -> %d ribu texel/detik", g_cfg.textureSpeed);
         }
     }
-    if (g_cfg.filesFirst && FilesHook(base)) {
-        any = true;
-        Log("File di folder files/ didahulukan dari isi APK");
-    }
     if (ExpandApply(base)) any = true;
     if (ListsApply(base)) any = true;
     if (WorldApply(base)) any = true;

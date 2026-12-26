@@ -3,14 +3,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LA_VERSION "0.25"
+#define LA_VERSION "0.26"
 
 struct Config {
     int enabled        = 1;    // 0 = library diam total
     int modelMemoryMb  = 384;  // batas BAWAH budget model; nilai stream.ini yang lebih besar dibiarkan
     int textureBudget  = 128;  // setara jumlah texture 1024x1024, asli 45. 0 = asli
     int textureSpeed   = 1500; // ribu texel per detik, asli 768. 0 = asli
-    int filesFirst     = 1;    // file di files/ didahulukan dari isi APK
     int gameCache      = 0;    // 1 = pakai CINFO.BIN dan MINFO.BIN bawaan game (bisa basi)
     int pedLimit       = 280;  // ped hidup bersamaan, asli 140
     int vehicleLimit   = 220;  // kendaraan hidup bersamaan, asli 110
@@ -193,9 +192,6 @@ bool ListsApply(uintptr_t base);
 void ListsAfterStreamingInit();
 int  ListsImgUsed();
 int  ListsImgLimit();
-
-// files.cpp
-bool FilesHook(uintptr_t base);
 
 // expand.cpp (penyimpan model dikenali dari alamat penghitungnya)
 bool ExpandApply(uintptr_t base);

@@ -133,6 +133,8 @@ __attribute__((constructor)) static void Start() {
                 Log("Perbaikan game: %d titik terpasang, %d dilewati", ok, skipped);
             }
             g_patched = true;
+            // files_first dulu di sini; sejak v0.26 semua urusan file dipegang libAbsolutePath.so
+            if (!getenv("ABSOLUTEPATH_LOADED")) Log("!  libAbsolutePath.so tidak dimuat: isi APK didahulukan dari folder files/, OBB mod tidak dimuat");
         }
     }
     pthread_t t;
@@ -144,5 +146,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 25, 0, 0}};
+static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 26, 0, 0}};
 extern "C" __attribute__((visibility("default"))) AmlModInfo* __GetModInfo() { return &s_aml; }

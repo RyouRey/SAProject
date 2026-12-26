@@ -16,8 +16,6 @@ static Key s_keys[] = {
      "Texture yang boleh tersimpan, dihitung setara jumlah texture 1024x1024. Asli 45. 0 = asli", false},
     {"texture_speed", &g_cfg.textureSpeed, 225, 20000, true,
      "Kecepatan muat texture (ribu texel per detik). Asli 768. Terlalu tinggi = patah-patah. 0 = asli", false},
-    {"files_first", &g_cfg.filesFirst, 0, 1, true,
-     "1 = file mod di folder files/ didahulukan dari file di dalam APK", false},
     {"game_cache", &g_cfg.gameCache, 0, 1, true,
      "1 = pakai cache CINFO.BIN dan MINFO.BIN (start sedikit lebih cepat). 0 = selalu dihitung ulang, aman saat limit atau mod peta berubah (seperti FLA)", false},
     {"ped_limit", &g_cfg.pedLimit, 140, 1000, true, "Jumlah pejalan kaki yang bisa hidup bersamaan. Asli 140. 0 = asli", false},
