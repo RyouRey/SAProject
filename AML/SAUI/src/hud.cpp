@@ -48,16 +48,19 @@ static void Info_Hook(uint8_t* w) {
     memcpy(w + 0xAC, &old, sizeof old);
 }
 
-static void Meter(float x1, float y, float w, float h, float f, uint32_t c) {
-    const float u = s_i.u, k = 6 * u, b = 4 * u, a = s_i.a, x0 = x1 - w;
+static void MeterAt(float x1, float y, float w, float h, float f, uint32_t c, float u, float a) {
+    const float k = 6 * u, b = 4 * u, x0 = x1 - w;
     f = f < 0 ? 0 : f > 1 ? 1 : f;
     FillSlant(x0 - b + k, x1 + b + k, y - b, h + 2 * b, k + 2 * u, C(0, a));
     FillSlant(x0 + k, x1 + k, y, h, k, C(kWhite, a * 0.16f));
     if (f > 0.004f) FillSlant(x0 + k, x0 + k + w * f, y, h, k, C(c, a));
 }
+static void Meter(float x1, float y, float w, float h, float f, uint32_t c) { MeterAt(x1, y, w, h, f, c, s_i.u, s_i.a); }
+static bool TimerBar(float x, float y, float w, float h, float pct);
 static const uint32_t kRetHealth = 0x37D920, kRetArmor = 0x37DACC, kRetBreath = 0x37DC24;
 static void Bar_Hook(float x, float y, uint16_t w, uint8_t h, float pct, int8_t e, uint8_t f, uint8_t g, const void* c, const void* c2) {
     const uintptr_t ret = SAUI_RET;
+    if (ret == 0x37CC78 && TimerBar(x, y, w, h, pct)) return;
     if (!s_i.on) x += HudHelpShift(ret); // batang stat di kotak bantuan
     if (!s_i.on || (ret != kRetHealth && ret != kRetArmor && ret != kRetBreath) || !HudBegin()) { o_bar(x, y, w, h, pct, e, f, g, c, c2); return; }
     const float u = s_i.u, rw = fabsf(s_i.px.right - s_i.px.left);
@@ -272,13 +275,14 @@ static uint32_t TokenColour(char c, uint32_t now, bool* ok) {
     *ok = false;
     return now;
 }
-static bool DrawSubtitle(float px, float py, const uint16_t* t) {
+struct Block { FontId f; float z, lh, maxW, edge; uint32_t col; float a; };
+static bool DrawBlock(float px, float py, const uint16_t* t, const Block& bk) {
     const uint16_t* t0 = t;
     enum { Max = 400 };
     static char ch[Max + 1];
     static uint32_t col[Max + 1];
     int n = 0;
-    uint32_t c = kText;
+    uint32_t c = bk.col;
     bool ok = true;
     for (; *t && ok; t++) {
         if (n >= Max) return false;
@@ -290,12 +294,9 @@ static bool DrawSubtitle(float px, float py, const uint16_t* t) {
     }
     if (!ok) return false;
     ch[n] = 0;
-    const float k = 1 / GfxScale(), z = 42, lh = 46;
-    const bool wide = s_camera && s_camera[0x43];
-    const float own = GfxWidth() - (wide ? 300 : 620), game = s_details ? *(const float*)(s_details + 0x2C) * k : own;
-    const float maxW = fmaxf(420, fminf(own, game > 50 ? game : own));
+    const float k = 1 / GfxScale(), z = bk.z, lh = bk.lh, maxW = bk.maxW;
     char ln[Max + 1];
-    auto width = [&](int a, int b) { memcpy(ln, ch + a, b - a); ln[b - a] = 0; return TextWidth(kFontBody, ln, z); };
+    auto width = [&](int a, int b) { memcpy(ln, ch + a, b - a); ln[b - a] = 0; return TextWidth(bk.f, ln, z); };
     struct { int a, b; } row[8];
     int rows = 0;
     for (int i = 0; i < n && rows < 8;) {
@@ -314,24 +315,38 @@ static bool DrawSubtitle(float px, float py, const uint16_t* t) {
         i = brk ? j + 1 : j > i ? j : n;
     }
     if (!rows) return true;
+    float fit = 1; // satu kata yang lebih lebar dari batas: hurufnya mengecil
+    for (int r = 0; r < rows; r++) fit = fminf(fit, maxW / fmaxf(1, width(row[r].a, row[r].b)));
     // tengah balok teks sama dengan tengah balok yang akan digambar game
     const float gh = s_height ? s_height(false) * k : lh, gn = s_lines ? s_lines(px, py, t0) : rows;
     float y = py * k + gh * gn / 2 - lh * rows / 2;
     y = fminf(y, 712 - lh * rows);
     for (int r = 0; r < rows; r++, y += lh) {
         const int a = row[r].a, b = row[r].b;
-        const float w = width(a, b), x = px * k - w / 2, cy = y + lh / 2;
+        const float zz = z * fit, w = width(a, b) * fit, x = px * k - w / 2, cy = y + lh / 2;
         static const float d[8][2] = {{1, 0}, {0.707f, 0.707f}, {0, 1}, {-0.707f, 0.707f}, {-1, 0}, {-0.707f, -0.707f}, {0, -1}, {0.707f, -0.707f}};
-        for (auto& o : d) DrawText(kFontBody, ln, x + o[0] * 2.5f, cy + o[1] * 2.5f, z, C(0));
+        for (auto& o : d) DrawText(bk.f, ln, x + o[0] * bk.edge, cy + o[1] * bk.edge, zz, C(0, bk.a));
         for (int i = a; i < b;) {
             int e = i;
             while (e < b && col[e] == col[i]) e++;
             const float whole = width(a, e), part = width(i, e);
-            DrawText(kFontBody, ln, x + whole - part, cy, z, C(col[i]));
+            DrawText(bk.f, ln, x + (whole - part) * fit, cy, zz, C(col[i], bk.a));
             i = e;
         }
     }
     return true;
+}
+
+static float LineH() { return s_height ? s_height(false) / GfxScale() : 29; } // satuan desain
+static float CentreW(float own) { const float g = s_details ? *(const float*)(s_details + 0x2C) / GfxScale() : own; return fmaxf(420, fminf(own, g > 50 ? g : own)); }
+static bool DrawSubtitle(float px, float py, const uint16_t* t) {
+    const bool wide = s_camera && s_camera[0x43];
+    return DrawBlock(px, py, t, {kFontBody, 42, 46, CentreW(GfxWidth() - (wide ? 300 : 620)), 2.5f, kText, 1});
+}
+// Pesan misi sampingan, hitungan mundur, bengkel: Pricedown, ukurannya mengikuti ukuran huruf game
+static bool DrawMessage(float px, float py, const uint16_t* t, uint32_t col) {
+    const float z = fminf(130, fmaxf(46, LineH() * 1.5f));
+    return DrawBlock(px, py, t, {kFontPrice, z, z * 0.92f, CentreW(GfxWidth() - 460), z > 80 ? 5.f : 3.f, col, s_details ? s_details[3] / 255.f : 1});
 }
 
 // Teks yang dicetak dari garis bawahnya: Wasted/Busted dan judul misi
@@ -339,6 +354,12 @@ static void (*o_bottom)(float, float, const uint16_t*);
 static void Bottom_Hook(float x, float y, const uint16_t* t) {
     const uintptr_t ret = SAUI_RET;
     const bool dead = ret == 0x51ED24, title = ret == 0x51F6D4;
+    if (ret == 0x51EE74 && t && HudBegin()) { // pesan besar (hitungan mundur, dst.)
+        const float n = s_lines ? s_lines(x, y, t) : 1;
+        const bool done = DrawMessage(x, y - (s_height ? s_height(false) : 0) * n, t, kStar);
+        HudEnd();
+        if (done) return;
+    }
     if (!(dead || title) || !t || !HudBegin()) { o_bottom(x, y, t); return; }
     const float a = s_details ? s_details[3] / 255.f : 1, right = GfxWidth() - 448;
     char s[96];
@@ -351,9 +372,98 @@ static void Bottom_Hook(float x, float y, const uint16_t* t) {
     HudEnd();
 }
 
+// ---- Pengatur waktu misi dan amukan: baris gelap miring, nama di kiri, angka di kanan ----
+static struct { float x0, x1, y0, y1, a; } s_row;
+static void Row(const float* r, const uint8_t* c) {
+    const float k = 1 / GfxScale();
+    s_row = {fminf(r[0], r[2]) * k, fmaxf(r[0], r[2]) * k, fminf(r[1], r[3]) * k, fmaxf(r[1], r[3]) * k, c[3] / 255.f};
+    const float h = s_row.y1 - s_row.y0 - 2, sl = h * 0.18f;
+    FillSlant(s_row.x0 + sl, s_row.x1 + sl, s_row.y0, h, sl, C(kPanel, 0.62f * s_row.a));
+    FillSlant(s_row.x0 + sl, s_row.x0 + sl + 6, s_row.y0, h, sl, C(kGreen, s_row.a));
+}
+static uint32_t Lighter(const uint8_t* c) { // warna HUD game, diterangkan supaya terbaca di latar gelap
+    if (!c || c[0] + c[1] + c[2] > 600) return kText;
+    uint32_t o = 0;
+    for (int i = 0; i < 3; i++) o = o << 8 | (uint32_t)(c[i] + (255 - c[i]) * 0.45f);
+    return o;
+}
+static bool RowText(float x, float y, const uint16_t* t, bool value) {
+    char s[64];
+    LabelW(t, s, sizeof s, false);
+    const float k = 1 / GfxScale(), h = LineH(), w = s_row.x1 - s_row.x0, rh = s_row.y1 - s_row.y0, cy = y * k + h / 2;
+    if (value) DrawTextEdge(kFontPrice, s, s_row.x1 - 8, cy, FitSize(kFontPrice, s, rh * 1.15f, w * 0.44f, 12), C(kGreen, s_row.a), 2, kRight);
+    else DrawText(kFontBody, s, s_row.x0 + 16, cy, FitSize(kFontBody, s, rh * 0.92f, w * 0.5f, 12), C(Lighter(s_details), s_row.a));
+    return true;
+}
+static bool TimerBar(float x, float y, float w, float h, float pct) {
+    if (!g_cfg.hudText || !HudBegin()) return false;
+    const float k = 1 / GfxScale();
+    MeterAt((x + w) * k - 4, y * k + 1, w * k - 4, h * k - 2, pct / 100, kGreen, 0.8f, s_row.a);
+    HudEnd();
+    return true;
+}
+
+// ---- Daftar toko dan daftar teks: panel dan baris bergaya menu. Tata letak dan sentuhannya tetap milik game ----
+static void (*o_shop)(uint8_t*);
+static void (*o_list)(uint8_t*);
+static uint8_t* s_list; // widget daftar yang sedang digambar
+static bool s_isShop;
+static float LF(uint32_t off) { return *(float*)(s_list + off); }
+static int LI(uint32_t off) { return *(int*)(s_list + off); }
+static void Shop_Hook(uint8_t* w) { s_list = w; s_isShop = true; o_shop(w); s_list = nullptr; }
+static void List_Hook(uint8_t* w) { s_list = w; s_isShop = false; o_list(w); s_list = nullptr; }
+static int ListRow(float yPx) { const float h = LF(0x120CC); return h > 1 ? (int)floorf((yPx - LF(0x120B4)) / h) : -1; }
+static float RowFade(float y0, float y1) { // baris yang baru masuk atau hampir keluar memudar, seperti aslinya
+    const float h = LF(0x120CC), top = *(float*)(s_list + 0x38), bot = *(float*)(s_list + 0x30);
+    const float out = y0 < top ? top - y0 : y1 > bot ? y1 - bot : 0;
+    return h > 1 ? fmaxf(0, 1 - out / h) : 1;
+}
+static bool ListShade(uintptr_t ret, const float* r) {
+    const float k = 1 / GfxScale(), a = s_list[0x58] / 255.f;
+    const float x0 = fminf(r[0], r[2]) * k, x1 = fmaxf(r[0], r[2]) * k, y0 = fminf(r[1], r[3]), y1 = fmaxf(r[1], r[3]);
+    if (ret == 0x37B0A4) { // latar toko setinggi layar, tepi kanan miring
+        const Pt p[4] = {{x0, 0}, {x1 + 40, 0}, {x1 + 4, 720}, {x0, 720}}, e[4] = {{x1 + 40, 0}, {x1 + 48, 0}, {x1 + 12, 720}, {x1 + 4, 720}};
+        FillPoly(p, 4, C(kInk, 0.86f * a));
+        FillPoly(e, 4, C(kGreen, a));
+        return true;
+    }
+    if (ret != 0x37A550) return false;
+    const int i = ListRow((y0 + y1) / 2);
+    const float f = a * RowFade(y0, y1), h = (y1 - y0) * k;
+    if (i == LI(0x120D8)) {
+        FillSlant(x0 + 10, x1, y0 * k, h, 10, C(0x2F4532, 0.95f * f));
+        FillSlant(x0 + 10, x0 + 18, y0 * k, h, 10, C(kGreen, f));
+    } else if (!s_isShop || (i & 1)) FillSlant(x0 + 10, x1, y0 * k, h, 10, s_isShop ? C(kWhite, 0.05f * f) : C(kPanel, 0.6f * f));
+    return true;
+}
+static bool ListText(uintptr_t ret, float x, float y, const uint16_t* t) {
+    const bool name = ret == 0x37B5B8, only = ret == 0x37B690, price = ret == 0x37B648, title = ret == 0x37B820, num = ret == 0x37C0D4, text = ret == 0x37C0F8;
+    if (!s_list || !(name || only || price || title || num || text) || !HudBegin()) return false;
+    char s[128], m[48];
+    LabelW(t, s, sizeof s, false);
+    const float k = 1 / GfxScale(), h = LineH(), cy = y * k + h / 2, rh = LF(0x120CC) * k, a = s_details ? s_details[3] / 255.f : 1;
+    const float maxW = fmaxf(40, (LF(0x120B0) - x) * k - 12);
+    const bool on = !title && ListRow(y + h / k / 2) == LI(0x120D8);
+    if (title) DrawTextEdge(kFontOld, s, x * k, cy, FitSize(kFontOld, s, fminf(76, h * 1.5f), maxW, 30), C(kWhite, a), 3);
+    else if (price) {
+        bool plain = strchr(s, '$') != nullptr;
+        for (const char* c = s; *c; c++) if (!strchr("$0123456789 -", *c)) plain = false;
+        if (plain) Money(s, m, sizeof m); else snprintf(m, sizeof m, "%.47s", s);
+        DrawText(kFontPrice, m, x * k, cy, FitSize(kFontPrice, m, rh * 0.42f, maxW, 14), C(plain ? kGreen : kCream, a));
+    } else if (name || only) DrawText(kFontPrice, s, x * k, cy, FitSize(kFontPrice, s, rh * 0.44f, maxW, 14), C(on ? kGreen : kText, a));
+    else if (num) DrawText(kFontPrice, s, x * k + 14, cy, FitSize(kFontPrice, s, h * 1.5f, 60, 14), C(kGreen, a));
+    else DrawText(kFontBody, s, x * k + 14, cy, FitSize(kFontBody, s, h * 1.4f, maxW, 14), C(on ? kGreen : kText, a));
+    HudEnd();
+    return true;
+}
+
 static bool WorldText(uintptr_t ret, float x, float y, const uint16_t* t) {
     const bool zone = ret == 0x51DA9C, car = ret == 0x51DF6C, radio = ret == 0x47F57C, big = ret == 0x51E9E8;
     if (g_cfg.hudText && ret == 0x51E6A0) { if (!HudBegin()) return false; const bool done = DrawSubtitle(x, y, t); HudEnd(); return done; }
+    const bool odd = ret == 0x51EF80 || ret == 0x51F084 || ret == 0x51F180 || ret == 0x51F420 || ret == 0x3D94FC;
+    if (g_cfg.hudText && odd) { if (!HudBegin()) return false; const bool done = DrawMessage(x, y, t, ret == 0x51F180 || ret == 0x51F420 ? kStar : kText); HudEnd(); return done; }
+    const bool label = ret == 0x37CB84 || ret == 0x3C8DA0 || ret == 0x3C8E98, value = ret == 0x37CBD4 || ret == 0x3C8E50 || ret == 0x3C8EF4;
+    if (g_cfg.hudText && (label || value)) { if (!HudBegin()) return false; RowText(x, y, t, value); HudEnd(); return true; }
     if (!g_cfg.hudText || !(zone || car || radio || big) || !HudBegin()) return false;
     const float a = s_details ? s_details[3] / 255.f : 1, right = GfxWidth() - 448;
     char s[96];
@@ -367,7 +477,7 @@ static bool WorldText(uintptr_t ret, float x, float y, const uint16_t* t) {
     HudEnd();
     return true;
 }
-bool HudText(uintptr_t ret, float x, float y, const uint16_t* t) { return t && (InfoText(ret, x, y, t) || WorldText(ret, x, y, t)); }
+bool HudText(uintptr_t ret, float x, float y, const uint16_t* t) { return t && (InfoText(ret, x, y, t) || ListText(ret, x, y, t) || WorldText(ret, x, y, t)); }
 
 // Kotak bantuan: latar miring bergaris hijau. Tulisannya tetap ditata game (ikon tombol, warna, batang stat), hanya
 // digeser ke kanan supaya garis hijaunya tidak menempel ke radar. Dua gaya: biasa (gradasi) dan atas (saat ada menu toko)
@@ -386,9 +496,24 @@ static bool Panel(const float* r, const uint8_t* c, bool help) {
     return true;
 }
 static void Rect_Hook(const float* r, const uint8_t* c) {
-    if (SAUI_RET != 0x377C78 || !Panel(r, c, true)) o_rect(r, c);
+    const uintptr_t ret = SAUI_RET;
+    if (s_list && ret == 0x37A130 && s_isShop) return; // latar kedua di dalam daftar toko
+    if (s_list && ret == 0x37A410 && HudBegin()) { // baris yang sedang disentuh
+        const float k = 1 / GfxScale();
+        FillSlant(r[0] * k + 10, r[2] * k, fminf(r[1], r[3]) * k, fabsf(r[1] - r[3]) * k, 10, C(kActHeld, 0.8f * s_list[0x58] / 255.f * RowFade(fminf(r[1], r[3]), fmaxf(r[1], r[3]))));
+        HudEnd();
+        return;
+    }
+    if (ret != 0x377C78 || !Panel(r, c, true)) o_rect(r, c);
 }
 bool HudShade(uintptr_t ret, const float* r, const void* c0, const void* c2) {
+    if (s_list) { if (!HudBegin()) return false; const bool done = ListShade(ret, r); HudEnd(); return done; }
+    if (ret == 0x37CB08 || ret == 0x3C8C28 || ret == 0x3C8CBC) {
+        if (!g_cfg.hudText || !HudBegin()) return false;
+        Row(r, ((const uint8_t*)c0)[3] > ((const uint8_t*)c2)[3] ? (const uint8_t*)c0 : (const uint8_t*)c2);
+        HudEnd();
+        return true;
+    }
     if (ret != 0x377730 && ret != 0x387950) return false; // kotak bantuan biasa, pemberitahuan simpan
     const uint8_t *a = (const uint8_t*)c0, *b = (const uint8_t*)c2;
     return Panel(r, a[3] > b[3] ? a : b, ret == 0x377730);
@@ -426,6 +551,10 @@ bool HudInstall() {
     *(void**)&s_lines = GameSym("_ZN5CFont14GetNumberLinesEffPt");
     s_camera = (const uint8_t*)GameSym("TheCamera");
     if (g_cfg.hudText) HookSlot("HUD Wasted dan judul misi", 0x8406A8, 0x6CDE14, (void*)Bottom_Hook, (void**)&o_bottom);
-    if (g_cfg.hudText) HookSlot("HUD kotak bantuan", 0x83F500, 0x6EE91C, (void*)Rect_Hook, (void**)&o_rect);
+    if (g_cfg.hudShop) {
+        HookSlot("HUD daftar toko", 0x828DE0, 0x37AFCC, (void*)Shop_Hook, (void**)&o_shop);
+        HookSlot("HUD daftar teks", 0x828F10, 0x37BE00, (void*)List_Hook, (void**)&o_list);
+    }
+    if (g_cfg.hudText || g_cfg.hudShop) HookSlot("HUD kotak bantuan", 0x83F500, 0x6EE91C, (void*)Rect_Hook, (void**)&o_rect);
     return true;
 }

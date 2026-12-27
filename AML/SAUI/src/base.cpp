@@ -96,6 +96,7 @@ static const Key kKeys[] = {
     {"hud_radar", &g_cfg.hudRadar, 0, 1, false, "1 = cincin radar hitam"},
     {"hud_buttons", &g_cfg.hudButtons, 0, 1, false, "1 = tombol sentuh berlatar gelap, hijau saat ditekan. Tempat dan ukurannya tetap dari Controls"},
     {"hud_text", &g_cfg.hudText, 0, 1, false, "1 = gaya baru nama daerah, kendaraan, radio, subtitle, pesan misi, Wasted/Busted, dan kotak bantuan"},
+    {"hud_shop", &g_cfg.hudShop, 0, 1, false, "1 = gaya baru daftar barang di toko dan daftar teks lain"},
 };
 static void ConfigLoad() {
     char path[400];
@@ -210,6 +211,6 @@ __attribute__((constructor)) static void Start() {
 // Dikenali AML sebagai mod biasa (amlmod.h: ModInfo)
 struct AmlInfo { char guid[48], name[48], version[24], author[48]; uint16_t v[4]; };
 extern "C" __attribute__((visibility("default"))) void* __GetModInfo() {
-    static AmlInfo info = {"net.saui.ui", "SAUI", SAUI_VERSION, "RyouRey", {0, 3, 1, 0}};
+    static AmlInfo info = {"net.saui.ui", "SAUI", SAUI_VERSION, "RyouRey", {0, 4, 0, 0}};
     return &info;
 }

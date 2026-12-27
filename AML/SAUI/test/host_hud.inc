@@ -1,4 +1,5 @@
 // ===== HUD: pemanggil game ditiru dengan alamat balik aslinya (testRet) =====
+static float fakeH = 29;
 struct HudDemo { const char *time, *money, *ammo; float hp, ar, br; int stars, wanted; bool simple, two; };
 static HudDemo hd; static uint8_t det[64], radarW[0x100], infoW[0x100]; static void* wtab[192]; static int origDraws, origBars, origPrints;
 static uintptr_t keep[32]; static void stGet(int s, void* o) { *(uintptr_t*)o = keep[s]; }
@@ -30,11 +31,21 @@ static uint8_t* btnObj(const char* tex, float cx, float cy, float r, bool held) 
 }
 static void fakeBtn(uint8_t* w) { Box r; memcpy(&r, w + 0x2C, 16); HudBegin(); const float k = 1 / GfxScale(); Quad(**(void***)(w + 0x10), r.left * k, r.top * k, r.right * k, r.bottom * k, 0, 0, 1, 1, {w[0x55], w[0x56], w[0x57], w[0x58]}); HudEnd(); }
 static void loadBg(const char* f) { fb.assign(SW * SH * 3, 0.45f); FILE* h = fopen(f, "rb"); if (!h) return; std::vector<uint8_t> p(1612 * 720 * 3); if (fread(p.data(), 1, p.size(), h) == p.size()) for (int y = 0; y < SH; y++) for (int x = 0; x < SW; x++) for (int c = 0; c < 3; c++) fb[(y * SW + x) * 3 + c] = p[((y * 720 / SH) * 1612 + x * 1612 / SW) * 3 + c] / 255.f; fclose(h); }
+static void tU(const char* s, std::vector<uint16_t>& t) { t.clear(); while (*s) t.push_back((uint8_t)*s++); t.push_back(0); }
+static void fakeShop(uint8_t* w) { // urutan panggilan CWidgetListShop::Draw
+    static const char* nm[] = {"TEC9", "Micro SMG", "MP5", "Body Armor Heavy Duty Edition", "Pistol", "Silenced Pistol"}; static const char* pr[] = {"$300", "$500", "$2000", "$200", "$1200", "FREE"};
+    const float L = LF(0x120A8), R = LF(0x120B0), y0 = LF(0x120B4), h = LF(0x120CC); const uint8_t c1[4] = {0, 0, 0, 255}, c2[4] = {0, 0, 0, 100};
+    const float bg[4] = {*(float*)(w + 0x2C), (float)SH, *(float*)(w + 0x34), 0}; assert(HudShade(0x37B0A4, bg, c1, c1));
+    for (int i = 0; i < 6; i++) { const float r[4] = {L + 1, y0 + h * (i + 1) - 1, R - 1, y0 + h * i + 1}; assert(HudShade(0x37A550, r, c1, c2)); if (i == 4) { testRet = 0x37A410; Rect_Hook(r, c1); } }
+    const float gh = fakeH * SH / 720;
+    for (int i = 0; i < 6; i++) { const float x = L + h * .95f, m = y0 + h * (i + .5f), g = gh * .1f; if (i == 5) hText(0x37B690, x, m - gh / 2, nm[i]); else { hText(0x37B5B8, x, m - gh - g, nm[i]); hText(0x37B648, x, m + g, pr[i]); } }
+    hText(0x37B820, L + 10, SH * .1f - gh / 2, "Ammu-Nation");
+}
 static void hudTest() {
     s_state = stSet; syms["_Z16RwRenderStateGet13RwRenderStatePv"] = (void*)stGet; syms["_ZN5CFont7DetailsE"] = det;
     syms["_ZN15CTouchInterface10m_pWidgetsE"] = wtab; *(void**)(B + 0x850910) = wtab; static uint8_t fem[0x200]; syms["FrontEndMenuManager"] = fem; static uint8_t hc[64]; hc[28] = 144; hc[29] = 98; hc[30] = 16; syms["HudColour"] = hc; static uint8_t radio[0x100]; radio[0xAD] = 6; syms["AERadioTrackManager"] = radio;
-    *(void**)(B + 0x842030) = B + 0x6EE5E4; *(void**)(B + 0x829290) = B + 0x37CEFC; *(void**)(B + 0x829810) = B + 0x37FD84; *(void**)(B + 0x83DED0) = B + 0x523EA8; *(void**)(B + 0x83F500) = B + 0x6EE91C; *(void**)(B + 0x8406A8) = B + 0x6CDE14; static uint8_t cam[0x100]; syms["TheCamera"] = cam;
-    struct F { static float h(bool) { return 38 * SH / 720.f; } static int16_t n(float, float, const uint16_t*) { return 2; } }; syms["_ZN5CFont9GetHeightEb"] = (void*)F::h; syms["_ZN5CFont14GetNumberLinesEffPt"] = (void*)F::n; *(float*)(det + 0x2C) = SW * 0.9f;
+    *(void**)(B + 0x842030) = B + 0x6EE5E4; *(void**)(B + 0x829290) = B + 0x37CEFC; *(void**)(B + 0x829810) = B + 0x37FD84; *(void**)(B + 0x83DED0) = B + 0x523EA8; *(void**)(B + 0x83F500) = B + 0x6EE91C; *(void**)(B + 0x8406A8) = B + 0x6CDE14; *(void**)(B + 0x828DE0) = B + 0x37AFCC; *(void**)(B + 0x828F10) = B + 0x37BE00; static uint8_t cam[0x100]; syms["TheCamera"] = cam;
+    struct F { static float h(bool) { return fakeH * SH / 720.f; } static int16_t n(float, float, const uint16_t*) { return 2; } }; syms["_ZN5CFont9GetHeightEb"] = (void*)F::h; syms["_ZN5CFont14GetNumberLinesEffPt"] = (void*)F::n; *(float*)(det + 0x2C) = SW * 0.9f;
     const char* so = getenv("GTASA"); FILE* f = so ? fopen(so, "rb") : nullptr;
     for (uint32_t a : {0x51D494u, 0x51D4C8u, 0x51D4FCu, 0x51D52Cu}) { assert(f); fseek(f, a, SEEK_SET); assert(fread(B + a, 4, 1, f) == 1); } // kode asli: PatchWord memeriksa isinya
     if (f) fclose(f);
@@ -79,6 +90,22 @@ static void hudTest() {
         uint8_t* bs[] = {btnObj("enterandexit2", 1515, 392, 56, false), btnObj("shoot", 1515, 508, 56, s.kind == 1), btnObj("sprint2", 1510, 632, 66, false), btnObj("hud_crouch", 1390, 520, 50, false), btnObj("hud_swim", 1390, 632, 50, false)};
         for (auto b : bs) { Button_Hook(b); free(b); }
         save(s.out);
+    }
+    { // toko
+        static uint8_t* w = (uint8_t*)calloc(1, 0x12200);
+        o_shop = fakeShop; w[0x58] = 255; Box b = {0, 700 * k, 520 * k, 130 * k}; memcpy(w + 0x2C, &b, 16);
+        *(float*)(w + 0x120A8) = 20 * k; *(float*)(w + 0x120B0) = 500 * k; *(float*)(w + 0x120B4) = 130 * k; *(float*)(w + 0x120CC) = 95 * k; *(int*)(w + 0x120D8) = 1; *(int*)(w + 0x120DC) = 4;
+        loadBg("/tmp/ui/bgfoot.rgb"); hCol(255, 255, 255, 255); fakeH = 32; Shop_Hook(w); assert(!s_list); fakeH = 29; save("hud6.ppm");
+        assert(!HudShade(0x37A550, &b.left, det, det)); // di luar daftar: gambar asli
+        free(w);
+    }
+    { // misi sampingan
+        loadBg("/tmp/ui/bgcar.rgb"); const uint8_t c1[4] = {0, 0, 0, 255}, c2[4] = {0, 0, 0, 128}; fakeH = 22; std::vector<uint16_t> t;
+        const char* lab[] = {"Time", "Fares", "Damage"}; const char* val[] = {"01:24", "12", ""};
+        for (int i = 0; i < 3; i++) { const float y = (250 + i * 39) * k, r[4] = {SW - 420 * k, y + 38 * k, SW - 110 * k, y}; assert(HudShade(0x37CB08, r, c2, c1)); const float ty = y + 19 * k - 11 * k; hCol(180, 25, 29, 255); if (i) hCol(144, 98, 16, 255); hText(0x37CB84, r[0] + 9 * k, ty, lab[i]);
+            if (i < 2) hText(0x37CBD4, r[2] - 9 * k, ty, val[i]); else { testRet = 0x37CC78; Bar_Hook(r[2] - 130 * k, y + 9 * k, (uint16_t)(120 * k), (uint8_t)(20 * k), 64, 0, 0, 1, 0, 0); } }
+        fakeH = 60; tU("3", t); testRet = 0x51EE74; hCol(144, 98, 16, 255); Bottom_Hook(SW / 2.f, 240 * k, t.data());
+        fakeH = 29; hText(0x51F180, SW / 2.f, 270 * k, "Tip ~y~$150~s~ Speed Bonus!"); hText(0x51EF80, SW / 2.f, 330 * k, "Level 3~n~Fares dropped off: 12"); hText(0x3D94FC, SW / 2.f, 430 * k, "Come back when you're not so busy."); save("hud7.ppm"); origPrints = 0;
     }
     assert(origDraws == 5 && origBars == 0 && origPrints == 0);
     hText(0x123456, 0, 0, "x"); testRet = 0x5C5758; Bar_Hook(0, 0, 1, 1, 1, 0, 0, 0, 0, 0); assert(origPrints == 1 && origBars == 1); // pemanggil lain tetap asli

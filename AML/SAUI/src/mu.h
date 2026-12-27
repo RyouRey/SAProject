@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SAUI_VERSION "0.3.1"
+#define SAUI_VERSION "0.4"
 
 struct Config {
     int enabled = 1;
@@ -13,6 +13,7 @@ struct Config {
     int hudRadar = 1;      // cincin radar hitam
     int hudButtons = 1;    // latar tombol sentuh
     int hudText = 1;       // nama daerah, kendaraan, radio, misi, kotak bantuan
+    int hudShop = 1;       // daftar toko dan daftar teks
 };
 extern Config g_cfg;
 
