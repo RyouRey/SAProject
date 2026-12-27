@@ -45,7 +45,7 @@ static void hudTest() {
     s_state = stSet; syms["_Z16RwRenderStateGet13RwRenderStatePv"] = (void*)stGet; syms["_ZN5CFont7DetailsE"] = det;
     syms["_ZN15CTouchInterface10m_pWidgetsE"] = wtab; *(void**)(B + 0x850910) = wtab; static uint8_t fem[0x200]; syms["FrontEndMenuManager"] = fem; static uint8_t hc[64]; hc[28] = 144; hc[29] = 98; hc[30] = 16; syms["HudColour"] = hc; static uint8_t radio[0x100]; radio[0xAD] = 6; syms["AERadioTrackManager"] = radio;
     *(void**)(B + 0x842030) = B + 0x6EE5E4; *(void**)(B + 0x829290) = B + 0x37CEFC; *(void**)(B + 0x829810) = B + 0x37FD84; *(void**)(B + 0x83DED0) = B + 0x523EA8; *(void**)(B + 0x83F500) = B + 0x6EE91C; *(void**)(B + 0x8406A8) = B + 0x6CDE14; *(void**)(B + 0x828DE0) = B + 0x37AFCC; *(void**)(B + 0x828F10) = B + 0x37BE00; static uint8_t cam[0x100]; syms["TheCamera"] = cam;
-    struct F { static float h(bool) { return fakeH * SH / 720.f; } static int16_t n(float, float, const uint16_t*) { return 2; } }; syms["_ZN5CFont9GetHeightEb"] = (void*)F::h; syms["_ZN5CFont14GetNumberLinesEffPt"] = (void*)F::n; *(float*)(det + 0x2C) = SW * 0.9f;
+    struct F { static float h(bool) { return fakeH * SH / 720.f; } static int16_t n(float, float, const uint16_t*) { return 2; } }; syms["_ZN5CFont9GetHeightEb"] = (void*)F::h; struct W { static float w(const uint16_t* t, uint8_t, uint8_t) { int n = 0; while (t[n]) n++; return n * fakeH * .62f * SH / 720; } }; syms["_ZN5CFont14GetStringWidthEPthh"] = (void*)W::w; syms["_ZN5CFont14GetNumberLinesEffPt"] = (void*)F::n; *(float*)(det + 0x2C) = SW * 0.9f;
     const char* so = getenv("GTASA"); FILE* f = so ? fopen(so, "rb") : nullptr;
     for (uint32_t a : {0x51D494u, 0x51D4C8u, 0x51D4FCu, 0x51D52Cu}) { assert(f); fseek(f, a, SEEK_SET); assert(fread(B + a, 4, 1, f) == 1); } // kode asli: PatchWord memeriksa isinya
     if (f) fclose(f);
@@ -106,6 +106,17 @@ static void hudTest() {
             if (i < 2) hText(0x37CBD4, r[2] - 9 * k, ty, val[i]); else { testRet = 0x37CC78; Bar_Hook(r[2] - 130 * k, y + 9 * k, (uint16_t)(120 * k), (uint8_t)(20 * k), 64, 0, 0, 1, 0, 0); } }
         fakeH = 60; tU("3", t); testRet = 0x51EE74; hCol(144, 98, 16, 255); Bottom_Hook(SW / 2.f, 240 * k, t.data());
         fakeH = 29; hText(0x51F180, SW / 2.f, 270 * k, "Tip ~y~$150~s~ Speed Bonus!"); hText(0x51EF80, SW / 2.f, 330 * k, "Level 3~n~Fares dropped off: 12"); hText(0x3D94FC, SW / 2.f, 430 * k, "Come back when you're not so busy."); save("hud7.ppm"); origPrints = 0;
+    }
+    { // status pemain, balapan, taruhan
+        loadBg("/tmp/ui/bgcar.rgb"); const uint8_t c1[4] = {0, 0, 0, 255}, c2[4] = {0, 0, 0, 128}; fakeH = 24; const int was = origPrints;
+        auto ori = [&](int o) { det[0x19] = o == 0; det[0x1A] = o == 2; };
+        const float X = 30 * k, X2 = 470 * k, r1[4] = {X, 130 * k, X2, 80 * k}, r2[4] = {X, 370 * k, X2, 134 * k}; hCol(255, 255, 255, 255);
+        assert(HudShade(0x38968C, r1, c2, c1)); ori(1); fakeH = 32; hText(0x389848, X + 8 * k, 89 * k, "Stats"); fakeH = 24; ori(2); hText(0x3898DC, X2 - 8 * k, 93 * k, "Sunday"); assert(HudShade(0x389758, r2, c2, c1)); ori(1);
+        const char* st[] = {"Respect", "Stamina", "Muscle", "Fat", "Sex Appeal", "Riding Skill"}; for (int i = 0; i < 6; i++) { const float y = (140 + i * 38) * k; hText(0x389AA8, X + 8 * k, y, st[i]); testRet = 0x389B28; Bar_Hook(X + 220 * k, y + 2 * k, (uint16_t)(200 * k), (uint8_t)(20 * k), 15 + i * 15, 0, 0, 1, 0, 0); }
+        const float L = 560 * k, R = 1060 * k, t0[4] = {L, 140 * k, R, 80 * k}; assert(HudShade(0x37F0D0, t0, c2, c1)); ori(0); fakeH = 36; hText(0x37F5FC, (L + R) / 2, 92 * k, "Race Results"); fakeH = 24;
+        const char* nm[] = {"1st CJ", "2nd Cesar", "3rd Truth"}; const char* tm[] = {"01:24", "01:31", "$5000"}; for (int i = 0; i < 3; i++) { const float y = (142 + i * 42) * k, r[4] = {L, y + 40 * k, R, y}; assert(HudShade(0x37F310, r, c2, c1)); ori(1); hCol(255, 255, 255, 255); hText(0x37F378, L + 10 * k, y + 8 * k, nm[i]); ori(2); if (i == 2) hCol(0, 103, 0, 255); else hCol(93, 142, 190, 255); hText(0x37F490, R - 10 * k, y + 8 * k, tm[i]); }
+        const char* wl[] = {"Wager", "Cash", "Win"}; const char* wv[] = {"$100", "$12500", "x6"}; for (int i = 0; i < 3; i++) { const float y = (330 + i * 42) * k, r[4] = {L, y + 40 * k, R, y}; assert(HudShade(0x38A344, r, c2, c1)); ori(1); hCol(255, 255, 255, 255); hText(0x38A5D4, L + 10 * k, y + 8 * k, wl[i]); ori(2); if (i == 2) hCol(180, 25, 29, 255); else hCol(93, 142, 190, 255); hText(0x38A69C, R - 10 * k, y + 8 * k, wv[i]); }
+        assert(origPrints == was); ori(1); save("hud8.ppm");
     }
     assert(origDraws == 5 && origBars == 0 && origPrints == 0);
     hText(0x123456, 0, 0, "x"); testRet = 0x5C5758; Bar_Hook(0, 0, 1, 1, 1, 0, 0, 0, 0, 0); assert(origPrints == 1 && origBars == 1); // pemanggil lain tetap asli

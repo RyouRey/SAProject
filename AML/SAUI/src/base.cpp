@@ -211,6 +211,6 @@ __attribute__((constructor)) static void Start() {
 // Dikenali AML sebagai mod biasa (amlmod.h: ModInfo)
 struct AmlInfo { char guid[48], name[48], version[24], author[48]; uint16_t v[4]; };
 extern "C" __attribute__((visibility("default"))) void* __GetModInfo() {
-    static AmlInfo info = {"net.saui.ui", "SAUI", SAUI_VERSION, "RyouRey", {0, 4, 0, 0}};
+    static AmlInfo info = {"net.saui.ui", "SAUI", SAUI_VERSION, "RyouRey", {0, 5, 0, 0}};
     return &info;
 }

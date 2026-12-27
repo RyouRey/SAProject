@@ -60,7 +60,7 @@ static bool TimerBar(float x, float y, float w, float h, float pct);
 static const uint32_t kRetHealth = 0x37D920, kRetArmor = 0x37DACC, kRetBreath = 0x37DC24;
 static void Bar_Hook(float x, float y, uint16_t w, uint8_t h, float pct, int8_t e, uint8_t f, uint8_t g, const void* c, const void* c2) {
     const uintptr_t ret = SAUI_RET;
-    if (ret == 0x37CC78 && TimerBar(x, y, w, h, pct)) return;
+    if ((ret == 0x37CC78 || ret == 0x389B28) && TimerBar(x, y, w, h, pct)) return;
     if (!s_i.on) x += HudHelpShift(ret); // batang stat di kotak bantuan
     if (!s_i.on || (ret != kRetHealth && ret != kRetArmor && ret != kRetBreath) || !HudBegin()) { o_bar(x, y, w, h, pct, e, f, g, c, c2); return; }
     const float u = s_i.u, rw = fabsf(s_i.px.right - s_i.px.left);
@@ -377,7 +377,7 @@ static struct { float x0, x1, y0, y1, a; } s_row;
 static void Row(const float* r, const uint8_t* c) {
     const float k = 1 / GfxScale();
     s_row = {fminf(r[0], r[2]) * k, fmaxf(r[0], r[2]) * k, fminf(r[1], r[3]) * k, fmaxf(r[1], r[3]) * k, c[3] / 255.f};
-    const float h = s_row.y1 - s_row.y0 - 2, sl = h * 0.18f;
+    const float h = s_row.y1 - s_row.y0 - 2, sl = fminf(10, h * 0.18f);
     FillSlant(s_row.x0 + sl, s_row.x1 + sl, s_row.y0, h, sl, C(kPanel, 0.62f * s_row.a));
     FillSlant(s_row.x0 + sl, s_row.x0 + sl + 6, s_row.y0, h, sl, C(kGreen, s_row.a));
 }
@@ -393,6 +393,31 @@ static bool RowText(float x, float y, const uint16_t* t, bool value) {
     const float k = 1 / GfxScale(), h = LineH(), w = s_row.x1 - s_row.x0, rh = s_row.y1 - s_row.y0, cy = y * k + h / 2;
     if (value) DrawTextEdge(kFontPrice, s, s_row.x1 - 8, cy, FitSize(kFontPrice, s, rh * 1.15f, w * 0.44f, 12), C(kGreen, s_row.a), 2, kRight);
     else DrawText(kFontBody, s, s_row.x0 + 16, cy, FitSize(kFontBody, s, rh * 0.92f, w * 0.5f, 12), C(Lighter(s_details), s_row.a));
+    return true;
+}
+// Kotak info, status pemain, balapan, pacuan kuda, biliar, dan taruhan: polanya sama (baris gelap, nama, nilai).
+// Letak dan arahnya dari game, lebarnya tidak melebihi tulisan asli supaya kolomnya tidak bertabrakan
+static float (*s_strWidth)(const uint16_t*, uint8_t, uint8_t);
+template <size_t N> static bool Among(uintptr_t v, const uint32_t (&t)[N]) { for (uint32_t x : t) if (x == v) return true; return false; }
+static const uint32_t kTabShade[] = {0x37FA58, 0x37EB34, 0x38A094, 0x38A344, 0x38A4CC, 0x378F84, 0x38968C, 0x389758, 0x37F0D0, 0x37F310, 0x3786B4};
+static const uint32_t kTabLabel[] = {0x379114, 0x37FBFC, 0x37EBBC, 0x37F378, 0x3787F8, 0x38A5D4, 0x389AA8};
+static const uint32_t kTabValue[] = {0x37926C, 0x37FC60, 0x37EC28, 0x37EC94, 0x37F490, 0x378AB8, 0x38A69C, 0x3898DC, 0x3876AC};
+static const uint32_t kTabTitle[] = {0x37F5FC, 0x38A7CC, 0x389848};
+static bool TableText(uintptr_t ret, float x, float y, const uint16_t* t) {
+    const bool label = Among(ret, kTabLabel), value = Among(ret, kTabValue), title = Among(ret, kTabTitle);
+    if (!(label || value || title) || !g_cfg.hudText || !s_details || !s_strWidth || !HudBegin()) return false;
+    char s[96];
+    LabelW(t, s, sizeof s, false);
+    const uint8_t* c = s_details;
+    const bool good = (c[0] == 93 && c[1] == 142 && c[2] == 190) || (c[0] == 0 && c[1] == 103 && c[2] == 0); // biru dan hijau nilai
+    const Align al = c[0x19] ? kCenter : c[0x1A] ? kRight : kLeft;
+    const float k = 1 / GfxScale(), h = LineH(), gw = s_strWidth(t, 1, 0) * k, cy = y * k + h / 2, a = c[3] / 255.f;
+    float px = x * k;
+    if (al == kLeft && y * k >= s_row.y0 - 2 && y * k <= s_row.y1 && px < s_row.x0 + 18 && px > s_row.x0 - 2) px = s_row.x0 + 18; // jangan menimpa garis hijau
+    const FontId f = title ? kFontOld : value ? kFontPrice : kFontBody;
+    const float z = FitSize(f, s, h * (title ? 1.6f : value ? 1.7f : 1.5f), fmaxf(24, gw * 1.08f), 10);
+    DrawTextEdge(f, s, px, cy, z, C(title ? kWhite : good ? kGreen : Lighter(c), a), title ? 3 : value ? 2 : 0, al);
+    HudEnd();
     return true;
 }
 static bool TimerBar(float x, float y, float w, float h, float pct) {
@@ -477,7 +502,7 @@ static bool WorldText(uintptr_t ret, float x, float y, const uint16_t* t) {
     HudEnd();
     return true;
 }
-bool HudText(uintptr_t ret, float x, float y, const uint16_t* t) { return t && (InfoText(ret, x, y, t) || ListText(ret, x, y, t) || WorldText(ret, x, y, t)); }
+bool HudText(uintptr_t ret, float x, float y, const uint16_t* t) { return t && (InfoText(ret, x, y, t) || ListText(ret, x, y, t) || TableText(ret, x, y, t) || WorldText(ret, x, y, t)); }
 
 // Kotak bantuan: latar miring bergaris hijau. Tulisannya tetap ditata game (ikon tombol, warna, batang stat), hanya
 // digeser ke kanan supaya garis hijaunya tidak menempel ke radar. Dua gaya: biasa (gradasi) dan atas (saat ada menu toko)
@@ -508,7 +533,7 @@ static void Rect_Hook(const float* r, const uint8_t* c) {
 }
 bool HudShade(uintptr_t ret, const float* r, const void* c0, const void* c2) {
     if (s_list) { if (!HudBegin()) return false; const bool done = ListShade(ret, r); HudEnd(); return done; }
-    if (ret == 0x37CB08 || ret == 0x3C8C28 || ret == 0x3C8CBC) {
+    if (ret == 0x37CB08 || ret == 0x3C8C28 || ret == 0x3C8CBC || Among(ret, kTabShade)) {
         if (!g_cfg.hudText || !HudBegin()) return false;
         Row(r, ((const uint8_t*)c0)[3] > ((const uint8_t*)c2)[3] ? (const uint8_t*)c0 : (const uint8_t*)c2);
         HudEnd();
@@ -549,6 +574,7 @@ bool HudInstall() {
     }
     *(void**)&s_height = GameSym("_ZN5CFont9GetHeightEb");
     *(void**)&s_lines = GameSym("_ZN5CFont14GetNumberLinesEffPt");
+    *(void**)&s_strWidth = GameSym("_ZN5CFont14GetStringWidthEPthh");
     s_camera = (const uint8_t*)GameSym("TheCamera");
     if (g_cfg.hudText) HookSlot("HUD Wasted dan judul misi", 0x8406A8, 0x6CDE14, (void*)Bottom_Hook, (void**)&o_bottom);
     if (g_cfg.hudShop) {

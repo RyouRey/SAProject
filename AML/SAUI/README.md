@@ -1,4 +1,4 @@
-# SAUI v0.4
+# SAUI v0.5
 
 UI baru untuk GTA SA Android 2.10 arm64, mod AML di luar APK. Semua gambar, ikon, dan huruf dibaca dari OBB game
 (`texdb/menu`, `texdb/mobile`, `texdb/txd`); mod ini tidak membawa gambar sendiri.
@@ -7,6 +7,9 @@ UI baru untuk GTA SA Android 2.10 arm64, mod AML di luar APK. Semua gambar, ikon
 1. Hapus `libModernUI.so` dari APK, termasuk baris `loadLibrary("ModernUI")`. Kalau masih ada, SAUI berhenti sendiri dan mencatatnya di log.
 2. Taruh `libSAUI.so` di folder mods AML.
 3. `libSAUtils64.so` tidak perlu: SAUtils 1.6 sudah ada di dalam SAUI, jadi CheatMenu dan mod lain langsung jalan.
+
+## Isi v0.5
+- Kotak status pemain, kotak info kecil, balapan dan hasilnya, pacuan kuda, biliar, taruhan judi, dan angka roulette. Diatur `hud_text`
 
 ## Isi v0.4
 - Pesan misi sampingan (hadiah, level, hitungan mundur), pesan bengkel, pengatur waktu misi, dan amukan
