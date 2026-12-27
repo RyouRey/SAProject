@@ -33,6 +33,8 @@
 
 - v0.27: `cache/gtasacrash.log`: saat crash, menyebut limit yang penuh (beserta kunci .ini-nya), mod yang salah, atau hook mod di jalur crash (`src/gtasacrash.cpp`, `src/crashkit.h`). `assetscrash.log` pindah ke `libAbsolutePath.so`, kunci `asset_crashlog` diganti `game_crashlog`
 
+- v0.28: fix C6, crash `sortLODs` -> `emu_ArraysGetID` (alamat 0x30) saat LOD baru muncul. Dulu hanya dicegah di Iris/IrisDX
+
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong
 

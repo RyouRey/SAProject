@@ -498,6 +498,11 @@ __attribute__((visibility("hidden"))) void fp_moving_parts(uint8_t* car) {
     }
 }
 
+// CRenderer::RenderEverythingBarRoads mengurutkan LOD yang terlihat (sortLODs) menurut nomor buffer gambarnya. LOD yang
+// baru masuk jarak pandang kadang belum punya buffer: dibuat belakangan oleh thread RenderQueue. Game tidak memeriksanya
+// dan membaca alamat 0x30. Fix: belum punya buffer = nomor 0, diurutkan paling akhir, lalu digambar seperti biasa.
+static uint64_t ArraysGetID_Hook(uint8_t* arrays) { return arrays ? *(uint64_t*)(arrays + 0x30) : 0; }
+
 // ---------------------------------------------------------------- C5: kereta yang tersimpan di garasi membuat crash
 // CStoredCar::RestoreCar tidak punya kasus kereta, jadi kereta yang tersimpan (lewat mod/trik) dibuat sebagai
 // CAutomobile dan game crash. Fix: kereta tidak dikeluarkan, slot garasinya dikosongkan.
@@ -9259,6 +9264,10 @@ int FixesApply(int* skipped) {
         else g_skip++;
     }
     // --- Batch 11
+    {   // C6 LOD baru tanpa buffer gambar
+        void* old = NULL; // Iris/IrisDX mengganti sortLODs seluruhnya, jadi tidak bentrok dengan ini
+        if (HookSlot("C6 LOD baru belum siap digambar tidak crash", 0x849440, 0x250610, (void*)ArraysGetID_Hook, &old)) (void)old;
+    }
     {   // C5 kereta di garasi
         if (!g_modelInfo) g_modelInfo = (void**)Sym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
         fp_sc_cont = g_base + 0x3D9B70;

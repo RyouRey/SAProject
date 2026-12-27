@@ -146,5 +146,5 @@ struct AmlModInfo {
     char guid[48], name[48], version[24], author[48];
     unsigned short ver[4];
 };
-static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 27, 0, 0}};
+static AmlModInfo s_aml = {"sa.limitadjustment", "LimitAdjustment", LA_VERSION, "LimitAdjustment", {0, 28, 0, 0}};
 extern "C" __attribute__((visibility("default"))) AmlModInfo* __GetModInfo() { return &s_aml; }
