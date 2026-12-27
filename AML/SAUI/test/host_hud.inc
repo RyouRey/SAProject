@@ -33,7 +33,8 @@ static void loadBg(const char* f) { fb.assign(SW * SH * 3, 0.45f); FILE* h = fop
 static void hudTest() {
     s_state = stSet; syms["_Z16RwRenderStateGet13RwRenderStatePv"] = (void*)stGet; syms["_ZN5CFont7DetailsE"] = det;
     syms["_ZN15CTouchInterface10m_pWidgetsE"] = wtab; *(void**)(B + 0x850910) = wtab; static uint8_t fem[0x200]; syms["FrontEndMenuManager"] = fem; static uint8_t hc[64]; hc[28] = 144; hc[29] = 98; hc[30] = 16; syms["HudColour"] = hc; static uint8_t radio[0x100]; radio[0xAD] = 6; syms["AERadioTrackManager"] = radio;
-    *(void**)(B + 0x842030) = B + 0x6EE5E4; *(void**)(B + 0x829290) = B + 0x37CEFC; *(void**)(B + 0x829810) = B + 0x37FD84; *(void**)(B + 0x83DED0) = B + 0x523EA8; *(void**)(B + 0x83F500) = B + 0x6EE91C;
+    *(void**)(B + 0x842030) = B + 0x6EE5E4; *(void**)(B + 0x829290) = B + 0x37CEFC; *(void**)(B + 0x829810) = B + 0x37FD84; *(void**)(B + 0x83DED0) = B + 0x523EA8; *(void**)(B + 0x83F500) = B + 0x6EE91C; *(void**)(B + 0x8406A8) = B + 0x6CDE14; static uint8_t cam[0x100]; syms["TheCamera"] = cam;
+    struct F { static float h(bool) { return 38 * SH / 720.f; } static int16_t n(float, float, const uint16_t*) { return 2; } }; syms["_ZN5CFont9GetHeightEb"] = (void*)F::h; syms["_ZN5CFont14GetNumberLinesEffPt"] = (void*)F::n; *(float*)(det + 0x2C) = SW * 0.9f;
     const char* so = getenv("GTASA"); FILE* f = so ? fopen(so, "rb") : nullptr;
     for (uint32_t a : {0x51D494u, 0x51D4C8u, 0x51D4FCu, 0x51D52Cu}) { assert(f); fseek(f, a, SEEK_SET); assert(fread(B + a, 4, 1, f) == 1); } // kode asli: PatchWord memeriksa isinya
     if (f) fclose(f);
@@ -66,6 +67,12 @@ static void hudTest() {
         if (s.kind == 2) { hText(0x51DA9C, 0, 0, "Idlewood"); hText(0x51DF6C, 0, 0, "Voodoo"); }
         if (s.kind == 3) hText(0x51E9E8, 0, 0, "MISSION PASSED!~n~~w~$500~n~~w~RESPECT +");
         if (s.kind == 4) hText(0x51E9E8, 0, 0, "~r~MISSION FAILED!");
+        const float sy = 604 * k;
+        if (s.kind == 0) hText(0x51E6A0, SW / 2.f, sy, "~s~The ~r~courier~s~ is losing stuff, kill him before it's all lost.");
+        if (s.kind == 1) hText(0x51E6A0, SW / 2.f, sy, "~s~There's a lowrider meeting in ~y~El Corona~s~. If you hurry you might make it there. ~s~Hey! Get back in the ~b~vehicle~s~!");
+        if (s.kind == 2) { cam[0x43] = 1; hText(0x51E6A0, SW / 2.f, 622 * k, "~s~All we had to do, was follow the damn train, CJ! Man, that is a long line of text to see where it breaks."); cam[0x43] = 0; }
+        if (s.kind == 3) { testRet = 0x51F6D4; std::vector<uint16_t> t; for (const char* c = "Big Smoke"; *c; c++) t.push_back(*c); t.push_back(0); Bottom_Hook(0, 0, t.data()); }
+        if (s.kind == 4) { loadBg("/tmp/ui/bgfoot.rgb"); testRet = 0x51ED24; const uint16_t t[] = {'W', 'a', 's', 't', 'e', 'd', 0}; Bottom_Hook(0, 0, t); }
         testRet = 0; Info_Hook(infoW); assert(!memcmp(infoW + 0xAC, &wr, 16));
         for (int i = 1; i < 13; i++) if (i == 1 || i == 2 || i == 6 || i == 8 || i == 9 || i == 12) assert(keep[i] == 100u + i); // state game kembali
         uint8_t* bs[] = {btnObj("enterandexit2", 1515, 392, 56, false), btnObj("shoot", 1515, 508, 56, s.kind == 1), btnObj("sprint2", 1510, 632, 66, false), btnObj("hud_crouch", 1390, 520, 50, false), btnObj("hud_swim", 1390, 632, 50, false)};
@@ -74,6 +81,9 @@ static void hudTest() {
     }
     assert(origDraws == 5 && origBars == 0 && origPrints == 0);
     hText(0x123456, 0, 0, "x"); testRet = 0x5C5758; Bar_Hook(0, 0, 1, 1, 1, 0, 0, 0, 0, 0); assert(origPrints == 1 && origBars == 1); // pemanggil lain tetap asli
+    // subtitle berisi ikon tombol atau huruf di luar atlas: dikembalikan ke game
+    for (const char* q : {"Tap ~m~~widget_minigame_start~ to use", "~<~~>~ Adjust", "Horn ~A~", "x~", "~r", "a\xD0z"}) { const int was = origPrints; hText(0x51E6A0, 5, 5, q); assert(origPrints == was + 1); }
+    { const int was = origPrints; hText(0x51E6A0, 5, 5, ""); hText(0x51E6A0, 5, 5, "~n~~n~ "); hText(0x51E6A0, 5, 5, std::string(300, 'W').c_str()); hText(0x51E6A0, 5, 5, "~r~a~n~~g~b ~h~c~n~"); assert(origPrints == was); hText(0x51E6A0, 5, 5, std::string(500, 'i').c_str()); assert(origPrints == was + 1); origPrints = 1; }
     char m[32]; Money("$00000000", m, 32); assert(!strcmp(m, "$0")); Money("$99999999", m, 32); assert(!strcmp(m, "$99,999,999")); Money("-$1000", m, 32); assert(!strcmp(m, "-$1,000"));
     puts("HUD: LULUS");
 }

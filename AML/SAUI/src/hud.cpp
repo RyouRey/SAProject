@@ -248,8 +248,108 @@ static void DrawBig(const uint16_t* t, float a) {
         y += z0 * 0.95f;
     }
 }
+// Subtitle: Futura bergaris tepi, dipecah per baris di sini. Teks yang berisi ikon tombol (~m~~widget..~, ~<~, dst.)
+// atau huruf di luar atlas dikembalikan ke game
+static float (*s_height)(bool);                       // tinggi satu baris menurut game (piksel)
+static int16_t (*s_lines)(float, float, const uint16_t*);
+static const uint8_t* s_camera;                       // TheCamera: +0x43 layar lebar (cutscene)
+static uint32_t TokenColour(char c, uint32_t now, bool* ok) {
+    switch (c | 0x20) {
+        case 's': case 'w': return kText;
+        case 'r': return 0xFF8A7A;
+        case 'g': return kGreen;
+        case 'b': return 0x9CC4FF;
+        case 'y': return 0xFFD86B;
+        case 'p': return 0xDDA6EC;
+        case 'l': return 0xB4B9B2;
+        case 'h': { // lebih terang
+            uint32_t o = 0;
+            for (int k = 0; k < 24; k += 8) { const uint32_t v = (now >> k & 255) * 5 / 4; o |= (v > 255 ? 255 : v) << k; }
+            return o == 0xFFFFFF || now == kText ? 0xDCFFDC : o;
+        }
+    }
+    *ok = false;
+    return now;
+}
+static bool DrawSubtitle(float px, float py, const uint16_t* t) {
+    const uint16_t* t0 = t;
+    enum { Max = 400 };
+    static char ch[Max + 1];
+    static uint32_t col[Max + 1];
+    int n = 0;
+    uint32_t c = kText;
+    bool ok = true;
+    for (; *t && ok; t++) {
+        if (n >= Max) return false;
+        if (*t != '~') { if (*t > 0xAF || *t < 32) return false; ch[n] = (char)*t; col[n++] = c; continue; }
+        if (!t[1] || t[2] != '~' || t[1] > 'z') return false;
+        if ((t[1] | 0x20) == 'n') { ch[n] = '\n'; col[n++] = c; }
+        else c = TokenColour((char)t[1], c, &ok);
+        t += 2;
+    }
+    if (!ok) return false;
+    ch[n] = 0;
+    const float k = 1 / GfxScale(), z = 42, lh = 46;
+    const bool wide = s_camera && s_camera[0x43];
+    const float own = GfxWidth() - (wide ? 300 : 620), game = s_details ? *(const float*)(s_details + 0x2C) * k : own;
+    const float maxW = fmaxf(420, fminf(own, game > 50 ? game : own));
+    char ln[Max + 1];
+    auto width = [&](int a, int b) { memcpy(ln, ch + a, b - a); ln[b - a] = 0; return TextWidth(kFontBody, ln, z); };
+    struct { int a, b; } row[8];
+    int rows = 0;
+    for (int i = 0; i < n && rows < 8;) {
+        while (i < n && ch[i] == ' ') i++;
+        int end = i, j = i; // end = batas kata terakhir yang muat
+        while (j < n && ch[j] != '\n') {
+            int e = j;
+            while (e < n && ch[e] == ' ') e++;
+            while (e < n && ch[e] != ' ' && ch[e] != '\n') e++;
+            if (end > i && width(i, e) > maxW) break;
+            end = j = e;
+        }
+        const bool brk = j < n && ch[j] == '\n';
+        while (end > i && ch[end - 1] == ' ') end--;
+        if (end > i) { row[rows].a = i; row[rows++].b = end; }
+        i = brk ? j + 1 : j > i ? j : n;
+    }
+    if (!rows) return true;
+    // tengah balok teks sama dengan tengah balok yang akan digambar game
+    const float gh = s_height ? s_height(false) * k : lh, gn = s_lines ? s_lines(px, py, t0) : rows;
+    float y = py * k + gh * gn / 2 - lh * rows / 2;
+    y = fminf(y, 712 - lh * rows);
+    for (int r = 0; r < rows; r++, y += lh) {
+        const int a = row[r].a, b = row[r].b;
+        const float w = width(a, b), x = px * k - w / 2, cy = y + lh / 2;
+        static const float d[8][2] = {{1, 0}, {0.707f, 0.707f}, {0, 1}, {-0.707f, 0.707f}, {-1, 0}, {-0.707f, -0.707f}, {0, -1}, {0.707f, -0.707f}};
+        for (auto& o : d) DrawText(kFontBody, ln, x + o[0] * 2.5f, cy + o[1] * 2.5f, z, C(0));
+        for (int i = a; i < b;) {
+            int e = i;
+            while (e < b && col[e] == col[i]) e++;
+            const float whole = width(a, e), part = width(i, e);
+            DrawText(kFontBody, ln, x + whole - part, cy, z, C(col[i]));
+            i = e;
+        }
+    }
+    return true;
+}
+
+// Teks yang dicetak dari garis bawahnya: Wasted/Busted dan judul misi
+static void (*o_bottom)(float, float, const uint16_t*);
+static void Bottom_Hook(float x, float y, const uint16_t* t) {
+    const uintptr_t ret = SAUI_RET;
+    const bool dead = ret == 0x51ED24, title = ret == 0x51F6D4;
+    if (!(dead || title) || !t || !HudBegin()) { o_bottom(x, y, t); return; }
+    const float a = s_details ? s_details[3] / 255.f : 1, right = GfxWidth() - 448;
+    char s[96];
+    LabelW(t, s, sizeof s, false);
+    if (dead) DrawTextEdge(kFontOld, s, GfxWidth() / 2, 330, FitSize(kFontOld, s, 170, GfxWidth() - 460, 80), C(kWhite, a), 6, kCenter);
+    else DrawTextEdge(kFontPrice, s, right, 548, FitSize(kFontPrice, s, 88, right - 300, 44), C(kStar, a), 4, kRight);
+    HudEnd();
+}
+
 static bool WorldText(uintptr_t ret, float x, float y, const uint16_t* t) {
     const bool zone = ret == 0x51DA9C, car = ret == 0x51DF6C, radio = ret == 0x47F57C, big = ret == 0x51E9E8;
+    if (g_cfg.hudText && ret == 0x51E6A0) { if (!HudBegin()) return false; const bool done = DrawSubtitle(x, y, t); HudEnd(); return done; }
     if (!g_cfg.hudText || !(zone || car || radio || big) || !HudBegin()) return false;
     const float a = s_details ? s_details[3] / 255.f : 1, right = GfxWidth() - 448;
     char s[96];
@@ -302,6 +402,10 @@ bool HudInstall() {
         for (uint32_t s : kSlots) n += HookSlot("HUD tombol", s, 0x373698, (void*)Button_Hook, (void**)&o_button);
         Log("HUD: %d jenis tombol terpasang", n);
     }
+    *(void**)&s_height = GameSym("_ZN5CFont9GetHeightEb");
+    *(void**)&s_lines = GameSym("_ZN5CFont14GetNumberLinesEffPt");
+    s_camera = (const uint8_t*)GameSym("TheCamera");
+    if (g_cfg.hudText) HookSlot("HUD Wasted dan judul misi", 0x8406A8, 0x6CDE14, (void*)Bottom_Hook, (void**)&o_bottom);
     if (g_cfg.hudText) HookSlot("HUD kotak bantuan", 0x83F500, 0x6EE91C, (void*)Rect_Hook, (void**)&o_rect);
     return true;
 }
