@@ -1,4 +1,4 @@
-# SAUI v0.1
+# SAUI v0.2
 
 UI baru untuk GTA SA Android 2.10 arm64, mod AML di luar APK. Semua gambar, ikon, dan huruf dibaca dari OBB game
 (`texdb/menu`, `texdb/mobile`, `texdb/txd`); mod ini tidak membawa gambar sendiri.
@@ -8,6 +8,12 @@ UI baru untuk GTA SA Android 2.10 arm64, mod AML di luar APK. Semua gambar, ikon
 2. Taruh `libSAUI.so` di folder mods AML.
 3. `libSAUtils64.so` tidak perlu: SAUtils 1.6 sudah ada di dalam SAUI, jadi CheatMenu dan mod lain langsung jalan.
 
+## Isi v0.2
+- HUD: jam, uang (tanpa nol di depan), darah merah dan armor di bawah uang, enam bintang, senjata dan peluru, bar napas saat menyelam
+- HUD: cincin radar hitam. Radar digeser sedikit ke dalam bila cincinnya terpotong tepi layar
+- HUD: tombol sentuh berlatar gelap tembus pandang, hijau saat ditekan. Tempat dan ukurannya tetap dari Controls
+- HUD: nama daerah, nama kendaraan, radio dengan logonya, pesan misi, dan latar kotak bantuan. Subtitle, Wasted/Busted, dan judul misi masih gaya game
+
 ## Isi v0.1
 - Menu utama: panel hitam miring di kiri, poster game di kanan (7 poster bergantian)
 - Pause: bar atas Resume, Map, Brief, Stats, Load Game, Options, Exit dengan jarak yang sama
@@ -16,7 +22,7 @@ UI baru untuk GTA SA Android 2.10 arm64, mod AML di luar APK. Semua gambar, ikon
 - Brief, Stats, Load Game, Start Game, Save Game, popup, dan layar loading
 
 ## Berkas di folder files/
-- `SAUI.ini`: `enabled`, `loading`, `poster_time` (detik tiap poster, 0 = tidak berganti)
+- `SAUI.ini`: `enabled`, `loading`, `poster_time` (detik tiap poster, 0 = tidak berganti), `hud`, `hud_radar`, `hud_buttons`, `hud_text` (0 = bagian itu kembali ke tampilan asli)
 - `SAUI.log`: catatan
 - `SAUI.boot`: mode aman. Dua start berturut-turut gagal sebelum menu tampil = menu asli dipakai
 

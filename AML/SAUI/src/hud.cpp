@@ -1,0 +1,301 @@
+// HUD saat bermain: info pemain, radar, tombol sentuh, dan teks.
+// Game tetap menghitung semuanya (kapan tampil, kedip, peluru, napas, posisi dan ukuran widget). Yang diganti hanya
+// goresannya: teks dan batang yang digambar CWidgetPlayerInfo::Draw ditangkap di tempat panggilannya lalu digambar ulang
+// dengan tata letak SAUI. Kalau panggilan itu sudah dibelokkan mod lain, alamatnya tidak cocok dan gambar asli dipakai.
+#include "ui.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+using namespace ui;
+
+#ifndef SAUI_RET
+#define SAUI_RET ((uintptr_t)__builtin_return_address(0) - GameBase())
+#endif
+
+static const uint32_t kHealth = 0xC02D2D, kStar = 0xFFD35A, kBreath = 0x89A2C0, kPanel = 0x080C09;
+
+// ---- Info pemain (kanan atas) ----
+struct Box { float left, bottom, right, top; }; // urutan CRect
+static void (*o_info)(uint8_t*);
+static void (*o_bar)(float, float, uint16_t, uint8_t, float, int8_t, uint8_t, uint8_t, const void*, const void*);
+static const uint8_t* s_details; // CFont::Details: +0 warna teks sekarang (alfanya sudah termasuk pudar)
+static const uint8_t* s_colours; // HudColour
+static struct { bool on, simple, armor, breath, stars; Box px; float right, top, u, h, a, xr; } s_i;
+
+static void Info_Hook(uint8_t* w) {
+    if (!w[0x58] || !GfxMeasure()) { o_info(w); return; }
+    const float k = 1 / GfxScale();
+    Box r;
+    memcpy(&r, w + 0x2C, sizeof r);
+    s_i.px = r;
+    s_i.right = r.right * k; s_i.top = fminf(r.top, r.bottom) * k;
+    s_i.u = fabsf(r.right - r.left) * k / 366; // 366 = lebar bawaan di layar 1612x720; ikut ukuran yang diatur pemain
+    s_i.h = fabsf(r.bottom - r.top) * k;
+    s_i.a = w[0x58] / 255.f;
+    s_i.simple = w[0xD0] != 0;               // hanya jam dan uang, menempel di kanan
+    s_i.xr = s_i.simple ? s_i.right - 4 * s_i.u : s_i.right - 133 * s_i.u;
+    s_i.armor = s_i.breath = s_i.stars = false;
+    // kotak senjata dipakai game untuk ikon, peluru, dan kilat geser. Daerah sentuhnya dihitung di Update, tidak ikut berubah
+    Box old;
+    memcpy(&old, w + 0xAC, sizeof old);
+    const float u = s_i.u * GfxScale(), top = fminf(r.top, r.bottom);
+    const Box icon = {r.right - 115 * u, top + 123 * u, r.right - 3 * u, top + 11 * u};
+    memcpy(w + 0xAC, &icon, sizeof icon);
+    s_i.on = true;
+    o_info(w);
+    s_i.on = false;
+    memcpy(w + 0xAC, &old, sizeof old);
+}
+
+static void Meter(float x1, float y, float w, float h, float f, uint32_t c) {
+    const float u = s_i.u, k = 6 * u, b = 4 * u, a = s_i.a, x0 = x1 - w;
+    f = f < 0 ? 0 : f > 1 ? 1 : f;
+    FillSlant(x0 - b + k, x1 + b + k, y - b, h + 2 * b, k + 2 * u, C(0, a));
+    FillSlant(x0 + k, x1 + k, y, h, k, C(kWhite, a * 0.16f));
+    if (f > 0.004f) FillSlant(x0 + k, x0 + k + w * f, y, h, k, C(c, a));
+}
+static const uint32_t kRetHealth = 0x37D920, kRetArmor = 0x37DACC, kRetBreath = 0x37DC24;
+static void Bar_Hook(float x, float y, uint16_t w, uint8_t h, float pct, int8_t e, uint8_t f, uint8_t g, const void* c, const void* c2) {
+    const uintptr_t ret = SAUI_RET;
+    if (!s_i.on || (ret != kRetHealth && ret != kRetArmor && ret != kRetBreath) || !HudBegin()) { o_bar(x, y, w, h, pct, e, f, g, c, c2); return; }
+    const float u = s_i.u, rw = fabsf(s_i.px.right - s_i.px.left);
+    float len = rw > 0 ? w / (0.55f * rw) : 1; // panjangnya mengikuti darah maksimum
+    len = 192 * u * (len > 1 ? 1 : len);
+    const bool second = y > s_i.px.top + 1.2f * fabsf(s_i.px.bottom - s_i.px.top); // pemain kedua: di bawahnya
+    const float x1 = s_i.xr - 4 * u, y0 = s_i.top + (second ? s_i.h : 0);
+    if (ret == kRetHealth) Meter(x1, y0 + 117 * u, len, 14 * u, pct / 100, kHealth);
+    else if (ret == kRetArmor) { Meter(x1, y0 + 137 * u, len, 10 * u, pct / 100, kCream); if (!second) s_i.armor = true; }
+    else { Meter(x1, y0 + (s_i.armor ? 155 : 137) * u, len, 10 * u, pct / 100, kBreath); s_i.breath = true; }
+    HudEnd();
+}
+
+// "$00018250" -> "$18,250"
+static void Money(const char* s, char* out, size_t n) {
+    char d[24];
+    int k = 0;
+    bool neg = false;
+    for (; *s; s++) { if (*s == '-') neg = true; if (*s >= '0' && *s <= '9' && (k || *s != '0') && k < 20) d[k++] = *s; }
+    if (!k) d[k++] = '0';
+    size_t o = 0;
+    if (neg && o + 1 < n) out[o++] = '-';
+    if (o + 1 < n) out[o++] = '$';
+    for (int i = 0; i < k; i++) {
+        if (i && (k - i) % 3 == 0 && o + 1 < n) out[o++] = ',';
+        if (o + 1 < n) out[o++] = d[i];
+    }
+    out[o] = 0;
+}
+static void Star(int i, Rgba c) { // i dihitung dari kanan
+    const float u = s_i.u, y = s_i.top + (s_i.armor && s_i.breath ? 192 : 177) * u, x = s_i.xr + 4 * u - (i + 1) * 36 * u;
+    DrawTextEdge(kFontOld, "]", x, y, 52.8f * u, c, c.a > 200 * s_i.a ? 2.5f * u : 0);
+}
+static const uint32_t kRetClock = 0x37D3C4, kRetMoney = 0x37D52C, kRetAmmo = 0x37E114, kRetStar = 0x37E3E8;
+static bool InfoText(uintptr_t ret, float x, float y, const uint16_t* t) {
+    if (!s_i.on || (ret != kRetClock && ret != kRetMoney && ret != kRetAmmo && ret != kRetStar) || !HudBegin()) return false;
+    const float u = s_i.u;
+    char s[48], m[48];
+    LabelW(t, s, sizeof s, false);
+    if (ret == kRetClock) DrawTextEdge(kFontPrice, s, s_i.xr, s_i.top + (11 + 26.4f) * u, 54 * u, C(kWhite, s_i.a), 3 * u, kRight);
+    else if (ret == kRetMoney) { Money(s, m, sizeof m); DrawTextEdge(kFontPrice, m, s_i.xr, s_i.top + (55 + 28.3f) * u, 58 * u, C(strchr(m, '-') ? kRed : kGreen, s_i.a), 3 * u, kRight); }
+    else if (ret == kRetAmmo) {
+        const bool second = y > s_i.px.top + 1.2f * fabsf(s_i.px.bottom - s_i.px.top);
+        const float z = FitSize(kFontPrice, s, 40 * u, 122 * u, 22 * u);
+        DrawTextEdge(kFontPrice, s, s_i.right - 59 * u, s_i.top + (second ? s_i.h : 0) + (121 + 19.5f) * u, z, C(kWhite, s_i.a), 2.5f * u, kCenter);
+    } else {
+        // enam bintang selalu di tempatnya. Game mencetak dari kanan ke kiri: terang = aktif, hitam = belum
+        const float step = 0.15f * fabsf(s_i.px.right - s_i.px.left) > 0 ? 0.15f * fabsf(s_i.px.right - s_i.px.left) : 1;
+        int i = (int)((s_i.px.right - x) / step + 0.5f);
+        i = i < 0 ? 0 : i > 5 ? 5 : i;
+        const int lum = s_details ? s_details[0] + s_details[1] + s_details[2] : 765, full = s_colours ? s_colours[28] + s_colours[29] + s_colours[30] : 0; // warna HUD nomor 7
+        if (lum < 12) Star(i, C(kWhite, 0.28f * s_i.a));
+        else Star(i, C(lum * 10 < full * 9 ? 0x8A7440 : kStar, s_i.a)); // redup = bintang yang hampir hilang
+    }
+    HudEnd();
+    return true;
+}
+
+// ---- Radar: cincin hitam menggantikan gambar radardisc ----
+static void (*o_blips)(float);
+static const float kRing = 0.087f; // tebal cincin terhadap jari-jari peta
+// Posisi radar dihitung ulang game tiap frame. Kalau cincinnya terpotong tepi layar, radar digeser ke dalam secukupnya
+static void (*o_radarUpdate)(uint8_t*);
+static void RadarUpdate_Hook(uint8_t* w) {
+    o_radarUpdate(w);
+    if (!GfxMeasure()) return;
+    float* r = (float*)(w + 0x2C); // kiri, bawah, kanan, atas
+    const float g = GfxScale(), rad = fabsf(r[2] - r[0]) / 2, m = rad * kRing + 11 * g, sw = GfxWidth() * g, sh = 720 * g;
+    float dx = 0, dy = 0;
+    if (fminf(r[0], r[2]) < m) dx = m - fminf(r[0], r[2]); else if (fmaxf(r[0], r[2]) > sw - m) dx = sw - m - fmaxf(r[0], r[2]);
+    if (fminf(r[1], r[3]) < m) dy = m - fminf(r[1], r[3]); else if (fmaxf(r[1], r[3]) > sh - m) dy = sh - m - fmaxf(r[1], r[3]);
+    if (!(rad > 1) || rad * 3 > sh) return;
+    r[0] += dx; r[2] += dx; r[1] += dy; r[3] += dy;
+    if (float* h = *(float**)(w + 0x98)) { h += 6; h[0] += dx; h[2] += dx; h[1] += dy; h[3] += dy; } // lingkaran tahan (CHoldEffect +0x18)
+}
+static void** s_widgetTab;
+static const uint8_t* s_front; // FrontEndMenuManager
+static void Blips_Hook(float f) {
+    if (SAUI_RET == 0x51D544) {
+        void** ws = (void**)GotFunc(0x850910, s_widgetTab);
+        const uint8_t* w = ws ? (const uint8_t*)ws[161] : nullptr;
+        if (w && HudBegin()) {
+            Box r;
+            memcpy(&r, w + 0x2C, sizeof r);
+            const float k = 1 / GfxScale(), rx = fabsf(r.right - r.left) * k / 2, ry = fabsf(r.bottom - r.top) * k / 2;
+            const float a = s_front && s_front[0x199] == 5 ? 1 : w[0x58] / 255.f;
+            FillRing((r.left + r.right) * k / 2, (r.top + r.bottom) * k / 2, rx - 1.5f, ry - 1.5f, rx * kRing + 1.5f, C(0, a));
+            HudEnd();
+        }
+    }
+    o_blips(f);
+}
+
+// ---- Tombol sentuh: latar gelap tembus pandang, hijau saat ditekan. Gambar, tempat, dan ukurannya tetap milik game ----
+static void (*o_button)(uint8_t*);
+static const char* const kRound[] = { // gambar berbingkai lingkaran di texdb mobile, selain yang berawalan hud_
+    "accelerate", "AmmunationAccept", "BarberAccept", "basketball_shoot", "basketball_trick", "BJContinue", "BJDouble", "BJHit", "BJQuit", "BJSplit", "BJStand",
+    "BlueArrow", "brake", "brassknuckle", "cam-toggle", "CarModsAccept", "ClothesAccept", "crane_down", "crane_release", "crane_up", "crouch", "drop_item",
+    "enterandexit2", "fadeinbox", "FistBump", "flamethrower", "Gift", "goggles", "GreenArrow", "GymAccept", "handbrake", "horn", "hydraulicCar", "kiss",
+    "leftshoot", "LetsGoHand", "menu_back", "menu_down", "menu_up", "mission_start", "No", "punch", "radiostation", "RedArrow", "shoot", "shovel", "sprint2",
+    "StopHand", "StoreBuy", "TattooAccept", "YellowArrow", "Yes",
+};
+static bool IsRound(const char* n) {
+    if (!strncasecmp(n, "hud_", 4)) {
+        static const char* const kNot[] = {"analognub", "arrow", "swim", "tab", "ticks"};
+        for (const char* k : kNot) if (!strcasecmp(n + 4, k)) return false;
+        return true;
+    }
+    for (const char* k : kRound) if (!strcasecmp(n, k)) return true;
+    return false;
+}
+static void Button_Hook(uint8_t* w) {
+    const uint8_t* tex = *(uint8_t**)(w + 0x10); // CSprite2d
+    if (!w[0x58] || !tex) { o_button(w); return; }
+    // hasil IsRound disimpan per tekstur: nama tidak berubah selama teksturnya hidup
+    static struct { const uint8_t* t; char n[32]; bool r; } memo[64];
+    auto& m = memo[((uintptr_t)tex >> 4) & 63];
+    if (m.t != tex || memcmp(m.n, tex + 0x20, 32)) { m.t = tex; memcpy(m.n, tex + 0x20, 32); char n[33]; memcpy(n, m.n, 32); n[32] = 0; m.r = IsRound(n); }
+    if (!m.r || !HudBegin()) { o_button(w); return; }
+    Box r;
+    memcpy(&r, w + 0x2C, sizeof r);
+    const float k = 1 / GfxScale(), rx = fabsf(r.right - r.left) * k / 2, ry = fabsf(r.bottom - r.top) * k / 2, a = w[0x58] / 255.f;
+    const bool held = w[0x55] == 0x99 && w[0x56] == 0xCC && w[0x57] == 0x99; // warna yang diberikan game saat ditekan
+    FillOval((r.left + r.right) * k / 2, (r.top + r.bottom) * k / 2, rx * 0.955f, ry * 0.955f, held ? C(kGreen, 0.85f * a) : C(kPanel, 0.42f * a));
+    HudEnd();
+    if (held) w[0x55] = w[0x56] = w[0x57] = 255;
+    o_button(w);
+    if (held) { w[0x55] = w[0x57] = 0x99; w[0x56] = 0xCC; }
+}
+
+// ---- Teks ----
+static float s_helpBottom; // kotak bantuan yang baru digambar
+static double s_helpTime = -1;
+static double (*s_clock)();
+static int8_t* s_radioMgr;    // AERadioTrackManager
+
+static void DrawRadio(const char* name) {
+    int idx = 0;
+    if (s_radioMgr) { // urutan yang sama dengan DisplayRadioStationName
+        const int sum0 = *(int*)(s_radioMgr + 0x6C) + s_radioMgr[0xAD], base = sum0 == 12 ? *(int*)(s_radioMgr + 0x6C) : 0;
+        idx = base + s_radioMgr[0xAD];
+        idx = idx <= 0 ? idx + 13 : idx > 13 ? idx - 13 : idx;
+    }
+    const Rgba c = C(kGreen);
+    float top = 18;
+    if (s_clock && s_helpTime >= 0 && s_clock() - s_helpTime < 0.2) top = s_helpBottom + 16; // jangan menimpa kotak bantuan
+    const float cx = GfxWidth() / 2, z = FitSize(kFontPrice, name, 50, 420, 30), tw = TextWidth(kFontPrice, name, z);
+    if (idx < 1 || idx > 12 || !ImgReady((Img)(kImgRadio1 + idx - 1))) { DrawTextEdge(kFontPrice, name, cx, top + 48, z, c, 3, kCenter); return; }
+    const float x = cx - (96 + 18 + tw) / 2;
+    DrawImg((Img)(kImgRadio1 + idx - 1), x, top, 96, 96);
+    DrawTextEdge(kFontPrice, name, x + 114, top + 48, z, c, 3);
+}
+static void DrawBig(const uint16_t* t, float a) {
+    // baris dipisah ~n~, warna ~r~ ~g~ ~w~ dst di awal baris
+    struct { char s[96]; char col; } ln[5] = {};
+    int n = 0;
+    size_t o = 0;
+    char col = 0;
+    for (int i = 0; t[i] && i < 400; i++) {
+        if (t[i] == '~') {
+            if (!t[i + 1] || t[i + 2] != '~') continue;
+            const char c = (char)t[i + 1];
+            i += 2;
+            if (c == 'n') { if (n >= 4) break; ln[n].s[o] = 0; if (o) n++; o = 0; }
+            else if (strchr("rgbwyplos", c)) { col = c; if (!o) ln[n].col = c; }
+            continue;
+        }
+        if (!o) ln[n].col = col;
+        if (o + 1 < sizeof ln[0].s) ln[n].s[o++] = (char)t[i];
+    }
+    ln[n].s[o] = 0;
+    if (o) n++;
+    const float maxW = GfxWidth() - 460;
+    float y = 232;
+    for (int i = 0; i < n; i++) {
+        char* s = ln[i].s;
+        const bool cash = strchr(s, '$') != nullptr, digits = strpbrk(s, "0123456789") != nullptr;
+        const FontId f = i && !cash && !digits ? kFontOld : kFontPrice; // hanya baris kata sesudah judul yang memakai Old English
+        if (f == kFontOld) TitleCase(s);
+        const float z0 = i == 0 ? 120 : cash ? 76 : 70, z = FitSize(f, s, z0, maxW, 34);
+        const uint32_t c = ln[i].col == 'r' ? kRed : i == 0 ? kGreen : f == kFontOld ? kCream : kWhite;
+        DrawTextEdge(f, s, GfxWidth() / 2, y + z0 * 0.488f, z, C(c, a), i ? 4 : 5, kCenter);
+        y += z0 * 0.95f;
+    }
+}
+static bool WorldText(uintptr_t ret, float x, float y, const uint16_t* t) {
+    const bool zone = ret == 0x51DA9C, car = ret == 0x51DF6C, radio = ret == 0x47F57C, big = ret == 0x51E9E8;
+    if (!g_cfg.hudText || !(zone || car || radio || big) || !HudBegin()) return false;
+    const float a = s_details ? s_details[3] / 255.f : 1, right = GfxWidth() - 448;
+    char s[96];
+    if (big) DrawBig(t, a);
+    else {
+        LabelW(t, s, sizeof s, false);
+        if (zone) DrawTextEdge(kFontOld, s, right + 4, 548 + 35, FitSize(kFontOld, s, 72, right - 330, 40), C(kWhite, a), 3, kRight);
+        else if (car) DrawTextEdge(kFontPrice, s, right, 496 + 27, FitSize(kFontPrice, s, 56, right - 330, 34), C(kGreen, a), 3, kRight);
+        else DrawRadio(s);
+    }
+    HudEnd();
+    return true;
+}
+bool HudText(uintptr_t ret, float x, float y, const uint16_t* t) { return t && (InfoText(ret, x, y, t) || WorldText(ret, x, y, t)); }
+
+// Kotak bantuan: latar miring bergaris hijau. Tulisannya tetap ditata game (ikon tombol dan warna di dalam teks)
+static void (*o_rect)(const float*, const uint8_t*);
+static void Rect_Hook(const float* r, const uint8_t* c) {
+    if (SAUI_RET != 0x377C78 || !HudBegin()) { o_rect(r, c); return; }
+    const float k = 1 / GfxScale(), x0 = r[0] * k, x1 = r[2] * k, y0 = fminf(r[1], r[3]) * k, y1 = fmaxf(r[1], r[3]) * k, a = c[3] / 255.f;
+    if (a > 0 && y1 > y0) {
+        FillSlant(x0 - 2, x1 + 14, y0, y1 - y0, 14, C(kPanel, 0.66f * a));
+        FillSlant(x0 - 2, x0 + 7, y0, y1 - y0, 14, C(kGreen, a));
+        s_helpBottom = y1;
+        s_helpTime = s_clock ? s_clock() : -1;
+    }
+    HudEnd();
+}
+
+bool HudInstall() {
+    s_details = (const uint8_t*)GameSym("_ZN5CFont7DetailsE");
+    s_colours = (const uint8_t*)GameSym("HudColour");
+    s_widgetTab = (void**)GameSym("_ZN15CTouchInterface10m_pWidgetsE");
+    s_front = (const uint8_t*)GameSym("FrontEndMenuManager");
+    *(void**)&s_clock = GameSym("_Z15OS_TimeAccuratev");
+    s_radioMgr = (int8_t*)GameSym("AERadioTrackManager");
+    if (g_cfg.hud) {
+        if (HookSlot("HUD batang darah", 0x842030, 0x6EE5E4, (void*)Bar_Hook, (void**)&o_bar) &&
+            HookSlot("HUD info pemain", 0x829290, 0x37CEFC, (void*)Info_Hook, (void**)&o_info)) Log("HUD: info pemain terpasang");
+    }
+    if (g_cfg.hudRadar && s_widgetTab && HookSlot("HUD radar", 0x83DED0, 0x523EA8, (void*)Blips_Hook, (void**)&o_blips)) {
+        static const uint32_t kDisc[4][2] = {{0x51D494, 0x97F4402B}, {0x51D4C8, 0x97F4401E}, {0x51D4FC, 0x97F44011}, {0x51D52C, 0x97F44005}};
+        for (auto& d : kDisc) PatchWord("HUD cincin radar asli", d[0], d[1], 0xD503201F);
+        HookSlot("HUD posisi radar", 0x829810, 0x37FD84, (void*)RadarUpdate_Hook, (void**)&o_radarUpdate);
+        Log("HUD: cincin radar terpasang");
+    }
+    if (g_cfg.hudButtons) {
+        static const uint32_t kSlots[] = {0x826D18, 0x827098, 0x827340, 0x8276B8, 0x8277E0, 0x827B58, 0x827C80, 0x827DA8, 0x827ED0, 0x828120, 0x828248, 0x828370, 0x828498, 0x8285C0, 0x8286E8, 0x828810, 0x8406E8};
+        int n = 0;
+        for (uint32_t s : kSlots) n += HookSlot("HUD tombol", s, 0x373698, (void*)Button_Hook, (void**)&o_button);
+        Log("HUD: %d jenis tombol terpasang", n);
+    }
+    if (g_cfg.hudText) HookSlot("HUD kotak bantuan", 0x83F500, 0x6EE91C, (void*)Rect_Hook, (void**)&o_rect);
+    return true;
+}

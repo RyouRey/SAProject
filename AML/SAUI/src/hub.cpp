@@ -323,6 +323,7 @@ static char s_zone[64];
 static bool From(void* ret, uint32_t at) { return s_capture && (uintptr_t)ret == GameBase() + at; }
 static void Print_Hook(float x, float y, uint16_t* t) {
     void* ret = __builtin_return_address(0);
+    if (!s_capture && HudText((uintptr_t)ret - GameBase(), x, y, t)) return;
     if (From(ret, kPrintLegendRet)) { if (s_legText < 40) LabelW(t, s_leg[s_legText++].text, sizeof s_leg[0].text, false); return; }
     if (From(ret, kPrintZoneRet)) { LabelW(t, s_zone, sizeof s_zone, false); return; }
     o_print(x, y, t);

@@ -10,5 +10,5 @@ mkdir -p "$(dirname "$OUT")"
 $CXX -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -fno-threadsafe-statics \
   -Wall -Wextra -Wno-unused-parameter -nostdlib++ \
   -Wl,--gc-sections -Wl,-soname,libSAUI.so -Wl,-z,defs -Wl,-z,nodelete -Wl,-z,max-page-size=16384 -Wl,-s \
-  src/base.cpp src/gfx.cpp src/menu.cpp src/settings.cpp src/hub.cpp src/mods.cpp src/popup.cpp src/loading.cpp src/sautils.cpp \
+  src/base.cpp src/gfx.cpp src/menu.cpp src/settings.cpp src/hub.cpp src/mods.cpp src/popup.cpp src/loading.cpp src/sautils.cpp src/hud.cpp \
   -llog -ldl -lm -o "$OUT"

@@ -139,6 +139,22 @@ bool GfxBegin() {
     GfxState();
     return true;
 }
+static void (*s_get)(int, void*);
+static const int kKeep[] = {1, 2, 6, 8, 9, 10, 11, 12};
+static uintptr_t s_keep[8];
+bool HudBegin() {
+    if (s_failed) return false;
+    if (!s_ready) { if (!Resolve()) { s_failed = true; return false; } s_ready = true; }
+    if (!s_get && !(*(void**)&s_get = GameSym("_Z16RwRenderStateGet13RwRenderStatePv"))) return false;
+    if (!GfxMeasure()) return false;
+    for (int i = 0; i < 8; i++) { s_keep[i] = 0; s_get(kKeep[i], &s_keep[i]); }
+    GfxState();
+    return true;
+}
+void HudEnd() {
+    Flush();
+    for (int i = 0; i < 8; i++) s_state(kKeep[i], (void*)s_keep[i]);
+}
 void GfxFlush() { Flush(); s_state(1, nullptr); }
 void GfxEnd() { GfxFlush(); }
 float GfxWidth() { return s_w; }
@@ -175,10 +191,27 @@ void FillSlant(float x0, float x1, float y, float h, float k, Rgba c) {
     const Pt p[4] = {{x0, y}, {x1, y}, {x1 - k, y + h}, {x0 - k, y + h}};
     FillPoly(p, 4, c);
 }
-void FillCircle(float cx, float cy, float r, Rgba c) {
-    Pt p[24];
-    for (int i = 0; i < 24; i++) { const float a = 6.2831853f * i / 24; p[i] = {cx + cosf(a) * r, cy + sinf(a) * r}; }
-    FillPoly(p, 24, c);
+void FillOval(float cx, float cy, float rx, float ry, Rgba c) {
+    Pt p[32];
+    for (int i = 0; i < 32; i++) { const float a = 6.2831853f * i / 32; p[i] = {cx + cosf(a) * rx, cy + sinf(a) * ry}; }
+    FillPoly(p, 32, c);
+}
+void FillCircle(float cx, float cy, float r, Rgba c) { FillOval(cx, cy, r, r, c); }
+void FillRing(float cx, float cy, float rx, float ry, float t, Rgba c) {
+    enum { N = 72 };
+    const float aa = 0.5f / s_scale, e[4] = {-aa, aa, t - aa, t + aa}; // tepi dalam memudar, isi, tepi luar memudar
+    Rgba o = c; o.a = 0;
+    const Rgba k[4] = {o, c, c, o};
+    for (int i = 0; i < N; i++) {
+        const float a0 = 6.2831853f * i / N, a1 = 6.2831853f * (i + 1) / N;
+        const float s0 = sinf(a0), c0 = cosf(a0), s1 = sinf(a1), c1 = cosf(a1);
+        Vtx* v = Tris(6, nullptr);
+        for (int j = 0; j < 3; j++) {
+            const float rx0 = rx + e[j], ry0 = ry + e[j], rx1 = rx + e[j + 1], ry1 = ry + e[j + 1];
+            Put(v++, cx + c0 * rx0, cy + s0 * ry0, k[j]); Put(v++, cx + c0 * rx1, cy + s0 * ry1, k[j + 1]); Put(v++, cx + c1 * rx1, cy + s1 * ry1, k[j + 1]);
+            Put(v++, cx + c0 * rx0, cy + s0 * ry0, k[j]); Put(v++, cx + c1 * rx1, cy + s1 * ry1, k[j + 1]); Put(v++, cx + c1 * rx0, cy + s1 * ry0, k[j]);
+        }
+    }
 }
 
 // ---- Gambar ----

@@ -31,6 +31,9 @@ static void* testDlopen(const char* n, int) { return n && (!strcmp(n, "libAML.so
 #undef dlopen
 #include "../src/popup.cpp"
 #include "../src/loading.cpp"
+static uintptr_t testRet;
+#define SAUI_RET testRet
+#include "../src/hud.cpp"
 
 // ---- RenderWare tiruan ----
 static int SW = 1612, SH = 720;

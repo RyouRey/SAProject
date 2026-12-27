@@ -92,6 +92,10 @@ static const Key kKeys[] = {
     {"enabled", &g_cfg.enabled, 0, 1, false, "0 = matikan SAUI, tampilan asli game dipakai"},
     {"loading", &g_cfg.loading, 0, 1, false, "1 = layar loading baru (poster dan bar progres)"},
     {"poster_time", &g_cfg.posterTime, 0, 600, false, "Detik tiap poster di menu utama, 0 = tidak berganti"},
+    {"hud", &g_cfg.hud, 0, 1, false, "1 = info pemain baru di kanan atas (jam, uang, darah, armor, bintang, senjata)"},
+    {"hud_radar", &g_cfg.hudRadar, 0, 1, false, "1 = cincin radar hitam"},
+    {"hud_buttons", &g_cfg.hudButtons, 0, 1, false, "1 = tombol sentuh berlatar gelap, hijau saat ditekan. Tempat dan ukurannya tetap dari Controls"},
+    {"hud_text", &g_cfg.hudText, 0, 1, false, "1 = gaya baru nama daerah, kendaraan, radio, pesan misi, dan kotak bantuan"},
 };
 static void ConfigLoad() {
     char path[400];
@@ -198,7 +202,7 @@ __attribute__((constructor)) static void Start() {
             Log("Options terpasang");
             ModsInstall();
             SautilsRegister(self.dli_fname);
-            if (HubInstall()) Log("Pause terpasang");
+            if (HubInstall()) { Log("Pause terpasang"); HudInstall(); }
         }
     } else { remove(boot); s_frames = -1; }
 }
@@ -206,6 +210,6 @@ __attribute__((constructor)) static void Start() {
 // Dikenali AML sebagai mod biasa (amlmod.h: ModInfo)
 struct AmlInfo { char guid[48], name[48], version[24], author[48]; uint16_t v[4]; };
 extern "C" __attribute__((visibility("default"))) void* __GetModInfo() {
-    static AmlInfo info = {"net.saui.ui", "SAUI", SAUI_VERSION, "RyouRey", {0, 1, 0, 0}};
+    static AmlInfo info = {"net.saui.ui", "SAUI", SAUI_VERSION, "RyouRey", {0, 2, 0, 0}};
     return &info;
 }

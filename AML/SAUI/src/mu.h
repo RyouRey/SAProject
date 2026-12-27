@@ -3,12 +3,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SAUI_VERSION "0.1"
+#define SAUI_VERSION "0.2"
 
 struct Config {
     int enabled = 1;
     int loading = 1;       // layar loading baru
     int posterTime = 12;   // detik tiap poster di menu utama, 0 = tidak berganti
+    int hud = 1;           // info pemain: jam, uang, darah, armor, bintang, senjata
+    int hudRadar = 1;      // cincin radar hitam
+    int hudButtons = 1;    // latar tombol sentuh
+    int hudText = 1;       // nama daerah, kendaraan, radio, misi, kotak bantuan
 };
 extern Config g_cfg;
 
@@ -49,6 +53,8 @@ enum Img {
 bool  GfxBegin();       // false = belum siap (simbol/tekstur)
 void  GfxEnd();
 void  GfxFlush();       // sebelum game menggambar sendiri di tengah gambar kita
+bool  HudBegin();       // seperti GfxBegin, tetapi di tengah gambar game: state lama disimpan
+void  HudEnd();         // dan dikembalikan
 void  GfxState();       // pasang lagi state 2D sesudahnya
 float GfxWidth();       // lebar layar dalam satuan desain
 float GfxScale();       // piksel per satuan desain
@@ -57,6 +63,8 @@ void  FillRect(float x, float y, float w, float h, Rgba c);
 void  FillPoly(const Pt* p, int n, Rgba c); // cembung, searah jarum jam, tepi dihaluskan
 void  FillSlant(float x0, float x1, float y, float h, float k, Rgba c); // jajaran genjang: atas x0..x1, bawah digeser k ke kiri
 void  FillCircle(float cx, float cy, float r, Rgba c);
+void  FillOval(float cx, float cy, float rx, float ry, Rgba c);
+void  FillRing(float cx, float cy, float rx, float ry, float t, Rgba c); // tebal t ke luar dari rx, ry
 bool  ImgReady(Img i);
 void  DrawImg(Img i, float x, float y, float w, float h, float a = 1, bool flip = false, Rgba tint = {255, 255, 255, 255});
 void  DrawImgCut(Img i, float x, float y, float w, float h, float cutTop, float cutBottom, float a); // hanya sisi kanan garis miring (atas, bawah layar)
@@ -74,3 +82,4 @@ bool ModsInstall();     // mods.cpp
 void SautilsRegister(const char* path); // sautils.cpp: daftarkan sebagai SAUtils di AML
 bool PopupInstall();    // popup.cpp
 bool LoadingInstall();  // loading.cpp
+bool HudInstall();      // hud.cpp

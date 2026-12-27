@@ -5,6 +5,7 @@ static void selFrame(uint8_t* parent, uint8_t* s, const char* out = nullptr) {
 int g_savedSlot = -1;
 static void modsTest(uint8_t* set);
 static void sauTest();
+static void hudTest();
 // titik ketuk sebuah urutan (tab bar atas, tombol aksi, atau daftar kiri); -1 = Resume/kembali
 static double testClock = 1; static double testNow() { return testClock; }
 static void P2P(const SLayout& l, int pos, int* px, int* py) {
@@ -424,5 +425,6 @@ int main(int argc, char** argv) {
           fadeV = 0; af(); assert(s_phaseStart == 0 && after == 5); }
     }
     sauTest();
+    hudTest();
     printf("LULUS, suara %d/%d/%d, boot %d\n", sounds[1], sounds[2], sounds[3], bootFrames);
 }

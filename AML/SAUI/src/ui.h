@@ -107,6 +107,9 @@ void CardDraw(const CardLayout& l, const char* title, const char* const* labels,
 bool PopupIs(uint8_t* s);
 void PopupDraw(uint8_t* s);
 
+// hud.cpp: teks HUD yang dicetak game dari alamat ret; true = sudah digambar SAUI
+bool HudText(uintptr_t ret, float x, float y, const uint16_t* t);
+
 // hub.cpp: layar pause gabungan (peta, pengaturan, stats, brief, mulai, keluar)
 bool HubIs(uint8_t* s);
 int  HubCount();
