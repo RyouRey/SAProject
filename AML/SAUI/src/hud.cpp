@@ -118,19 +118,25 @@ static bool InfoText(uintptr_t ret, float x, float y, const uint16_t* t) {
 // ---- Radar: cincin hitam menggantikan gambar radardisc ----
 static void (*o_blips)(float);
 static const float kRing = 0.087f; // tebal cincin terhadap jari-jari peta
-// Posisi radar dihitung ulang game tiap frame. Kalau cincinnya terpotong tepi layar, radar digeser ke dalam secukupnya
+// Tempat radar dihitung ulang game tiap frame (CWidget::Update), jadi perubahan di sini tidak menumpuk.
+// Dikecilkan sedikit dan dijauhkan dari tepi layar: cincin dan huruf N tetap utuh, dan tidak menimpa tombol di bawahnya
+// (loncat sepeda, centang misi, dst. di sekitar 78,272 jari-jari 50 pada layar 1612x720).
+static const float kRadarScale = 0.92f, kRadarSide = 37, kRadarTop = 11;
 static void (*o_radarUpdate)(uint8_t*);
 static void RadarUpdate_Hook(uint8_t* w) {
     o_radarUpdate(w);
     if (!GfxMeasure()) return;
     float* r = (float*)(w + 0x2C); // kiri, bawah, kanan, atas
-    const float g = GfxScale(), rad = fabsf(r[2] - r[0]) / 2, m = rad * kRing + 11 * g, sw = GfxWidth() * g, sh = 720 * g;
-    float dx = 0, dy = 0;
-    if (fminf(r[0], r[2]) < m) dx = m - fminf(r[0], r[2]); else if (fmaxf(r[0], r[2]) > sw - m) dx = sw - m - fmaxf(r[0], r[2]);
-    if (fminf(r[1], r[3]) < m) dy = m - fminf(r[1], r[3]); else if (fmaxf(r[1], r[3]) > sh - m) dy = sh - m - fmaxf(r[1], r[3]);
+    const float g = GfxScale(), sw = GfxWidth() * g, sh = 720 * g, cx0 = (r[0] + r[2]) / 2, cy0 = (r[1] + r[3]) / 2;
+    const float hx = (r[2] - r[0]) / 2 * kRadarScale, hy = (r[1] - r[3]) / 2 * kRadarScale, rad = fabsf(hx);
     if (!(rad > 1) || rad * 3 > sh) return;
-    r[0] += dx; r[2] += dx; r[1] += dy; r[3] += dy;
-    if (float* h = *(float**)(w + 0x98)) { h += 6; h[0] += dx; h[2] += dx; h[1] += dy; h[3] += dy; } // lingkaran tahan (CHoldEffect +0x18)
+    const float mx = rad * (1 + kRing) + kRadarSide * g, my = rad * (1 + kRing) + kRadarTop * g;
+    const float cx = fminf(fmaxf(cx0, mx), sw - mx), cy = fminf(fmaxf(cy0, my), sh - my);
+    r[0] = cx - hx; r[2] = cx + hx; r[1] = cy + hy; r[3] = cy - hy;
+    if (float* h = *(float**)(w + 0x98)) { // lingkaran tahan (CHoldEffect +0x18)
+        h += 6;
+        for (int i = 0; i < 4; i++) h[i] = i & 1 ? cy + (h[i] - cy0) * kRadarScale : cx + (h[i] - cx0) * kRadarScale;
+    }
 }
 static void** s_widgetTab;
 static const uint8_t* s_front; // FrontEndMenuManager

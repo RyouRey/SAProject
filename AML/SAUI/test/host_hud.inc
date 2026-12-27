@@ -42,8 +42,14 @@ static void hudTest() {
     o_info = fakeInfo; o_bar = fakeBar; o_blips = [](float) {}; o_button = fakeBtn; o_rect = [](const float*, const uint8_t*) {};
     const float k = SH / 720.f; wtab[161] = radarW; radarW[0x58] = infoW[0x58] = 255;
     Box ra = {16 * k, 238 * k, 252 * k, 2 * k}, in = {SW - 393 * k, 233 * k, SW - 27 * k, 5 * k}; memcpy(radarW + 0x2C, &ra, 16); memcpy(infoW + 0x2C, &in, 16);
-    { Box now = {-20 * k, 214 * k, 212 * k, -18 * k}; memcpy(radarW + 0x2C, &now, 16); o_radarUpdate = [](uint8_t*) {}; static float he[16]; he[6] = 1; *(void**)(radarW + 0x98) = he; RadarUpdate_Hook(radarW); memcpy(&now, radarW + 0x2C, 16); assert(now.left > 20 * k && now.top > 20 * k && fabsf(now.right - now.left - 232 * k) < 0.1f && fabsf(he[6] - 1 - now.left - 20 * k) < 0.1f);
-      const Box keepR = now; RadarUpdate_Hook(radarW); memcpy(&now, radarW + 0x2C, 16); assert(fabsf(now.left - keepR.left) < 0.01f && fabsf(now.top - keepR.top) < 0.01f); } // kedua kali tidak bergeser lagi
+    { // widget radar bawaan di HP: lingkaran 226 satuan. Harus utuh di layar dan tidak menimpa tombol (78,272) r50
+        Box now = {17 * k, 222 * k, 243 * k, -4 * k}; memcpy(radarW + 0x2C, &now, 16); o_radarUpdate = [](uint8_t*) {}; RadarUpdate_Hook(radarW); memcpy(&now, radarW + 0x2C, 16);
+        const float cx = (now.left + now.right) / 2 / k, cy = (now.top + now.bottom) / 2 / k, rr = (now.right - now.left) / 2 / k;
+        printf("radar: tengah %.0f,%.0f jari-jari %.0f\n", cx, cy, rr);
+        assert(cy - rr * 1.087f > 10 && cx - rr - 22 > 0 && hypotf(cx - 78, cy - 272) >= rr * 1.087f + 50 && cx + rr * 1.087f < 285);
+        Box far = {700 * k, 500 * k, 900 * k, 300 * k}; memcpy(radarW + 0x2C, &far, 16); RadarUpdate_Hook(radarW); memcpy(&far, radarW + 0x2C, 16); assert(fabsf((far.left + far.right) / 2 - 800 * k) < 0.1f); // dipindah pemain: tetap di tempatnya
+        memcpy(radarW + 0x2C, &now, 16);
+    }
     Box wr = {1, 2, 3, 4}; memcpy(infoW + 0xAC, &wr, 16);
     struct Sc { HudDemo d; const char* out; int kind; } sc[] = {
         {{"07:09", "$00000350", nullptr, 82, 0, 0, 0, 0, false, false}, "hud1.ppm", 0},
