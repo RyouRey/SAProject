@@ -109,6 +109,9 @@ void PopupDraw(uint8_t* s);
 
 // hud.cpp: teks HUD yang dicetak game dari alamat ret; true = sudah digambar SAUI
 bool HudText(uintptr_t ret, float x, float y, const uint16_t* t);
+bool HudShade(uintptr_t ret, const float* rect, const void* c0, const void* c2); // kotak bergradasi milik HUD
+float HudHelpShift(uintptr_t ret); // geseran tulisan kotak bantuan, piksel
+float* HudWrap();                  // batas kanan teks game (CFont::SetWrapx)
 
 // hub.cpp: layar pause gabungan (peta, pengaturan, stats, brief, mulai, keluar)
 bool HubIs(uint8_t* s);

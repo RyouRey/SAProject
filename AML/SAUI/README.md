@@ -1,4 +1,4 @@
-# SAUI v0.3
+# SAUI v0.3.1
 
 UI baru untuk GTA SA Android 2.10 arm64, mod AML di luar APK. Semua gambar, ikon, dan huruf dibaca dari OBB game
 (`texdb/menu`, `texdb/mobile`, `texdb/txd`); mod ini tidak membawa gambar sendiri.

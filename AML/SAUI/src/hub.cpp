@@ -323,7 +323,13 @@ static char s_zone[64];
 static bool From(void* ret, uint32_t at) { return s_capture && (uintptr_t)ret == GameBase() + at; }
 static void Print_Hook(float x, float y, uint16_t* t) {
     void* ret = __builtin_return_address(0);
-    if (!s_capture && HudText((uintptr_t)ret - GameBase(), x, y, t)) return;
+    if (!s_capture) {
+        const uintptr_t at = (uintptr_t)ret - GameBase();
+        if (HudText(at, x, y, t)) return;
+        const float dx = HudHelpShift(at);
+        float* wrap = HudWrap();
+        if (dx > 0 && wrap) { *wrap += dx; o_print(x + dx, y, t); *wrap -= dx; return; }
+    }
     if (From(ret, kPrintLegendRet)) { if (s_legText < 40) LabelW(t, s_leg[s_legText++].text, sizeof s_leg[0].text, false); return; }
     if (From(ret, kPrintZoneRet)) { LabelW(t, s_zone, sizeof s_zone, false); return; }
     o_print(x, y, t);
@@ -334,6 +340,7 @@ static void Legend_Hook(int x, int y, int id) {
 }
 static void Shade_Hook(const float* r, const void* a, const void* b, const void* c, const void* d) {
     if (From(__builtin_return_address(0), kShadeRet)) return;
+    if (!s_capture && HudShade((uintptr_t)__builtin_return_address(0) - GameBase(), r, a, c)) return;
     o_shade(r, a, b, c, d);
 }
 static void Pointer_Hook(int i, int* x, int* y, float* p) {

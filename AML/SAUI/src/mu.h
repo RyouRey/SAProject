@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SAUI_VERSION "0.3"
+#define SAUI_VERSION "0.3.1"
 
 struct Config {
     int enabled = 1;

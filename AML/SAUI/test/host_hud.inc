@@ -62,7 +62,8 @@ static void hudTest() {
         hd = s.d; infoW[0xD0] = hd.simple; loadBg(s.kind == 2 ? "/tmp/ui/bgcar.rgb" : "/tmp/ui/bgfoot.rgb"); raster = true;
         for (int i = 1; i < 13; i++) keep[i] = 100 + i; keep[10] = 5; keep[11] = 6;
         testRet = 0x51D544; Blips_Hook(-1); hCol(255, 255, 255, 255);
-        if (s.kind == 1) { testRet = 0x377C78; const float r[4] = {292 * k, 122 * k, 800 * k, 22 * k}; const uint8_t c[4] = {0, 0, 0, 255}; testClock += 1; Rect_Hook(r, c); }
+        if (s.kind == 1) { const float r[4] = {264 * k, 113 * k, 768 * k, 24 * k}; const uint8_t c[4] = {0, 0, 0, 255}; testClock += 1; assert(HudShade(0x377730, r, c, c)); assert(!HudShade(0x377734, r, c, c)); assert(HudHelpShift(0x37775C) == 24 * k && !HudHelpShift(5));
+            HudBegin(); DrawText(kFontBody, "Press and hold the bottom left", 301, 55, 38, C(kWhite)); DrawText(kFontBody, "corner of the screen to lean.", 301, 88, 38, C(kWhite)); HudEnd(); } // tulisan aslinya digambar game
         if (s.kind == 1 || s.kind == 2) hText(0x47F57C, 0, 0, "Radio Los Santos");
         if (s.kind == 2) { hText(0x51DA9C, 0, 0, "Idlewood"); hText(0x51DF6C, 0, 0, "Voodoo"); }
         if (s.kind == 3) hText(0x51E9E8, 0, 0, "MISSION PASSED!~n~~w~$500~n~~w~RESPECT +");
@@ -71,7 +72,7 @@ static void hudTest() {
         if (s.kind == 0) hText(0x51E6A0, SW / 2.f, sy, "~s~The ~r~courier~s~ is losing stuff, kill him before it's all lost.");
         if (s.kind == 1) hText(0x51E6A0, SW / 2.f, sy, "~s~There's a lowrider meeting in ~y~El Corona~s~. If you hurry you might make it there. ~s~Hey! Get back in the ~b~vehicle~s~!");
         if (s.kind == 2) { cam[0x43] = 1; hText(0x51E6A0, SW / 2.f, 622 * k, "~s~All we had to do, was follow the damn train, CJ! Man, that is a long line of text to see where it breaks."); cam[0x43] = 0; }
-        if (s.kind == 3) { testRet = 0x51F6D4; std::vector<uint16_t> t; for (const char* c = "Big Smoke"; *c; c++) t.push_back(*c); t.push_back(0); Bottom_Hook(0, 0, t.data()); }
+        if (s.kind == 3) { cam[0x43] = 1; testRet = 0x51F6D4; std::vector<uint16_t> t; for (const char* c = "Big Smoke"; *c; c++) t.push_back(*c); t.push_back(0); Bottom_Hook(0, 0, t.data()); cam[0x43] = 0; }
         if (s.kind == 4) { loadBg("/tmp/ui/bgfoot.rgb"); testRet = 0x51ED24; const uint16_t t[] = {'W', 'a', 's', 't', 'e', 'd', 0}; Bottom_Hook(0, 0, t); }
         testRet = 0; Info_Hook(infoW); assert(!memcmp(infoW + 0xAC, &wr, 16));
         for (int i = 1; i < 13; i++) if (i == 1 || i == 2 || i == 6 || i == 8 || i == 9 || i == 12) assert(keep[i] == 100u + i); // state game kembali
