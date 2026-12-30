@@ -471,6 +471,7 @@ Nama fungsi yang disandikan di JPatch dibaca dengan menjalankan `OnModLoad`-nya 
 | S8 | Target render dihapus saat masih aktif (`FixRenderTargetDeleteCulling`) | dilepas dulu |
 | S9 | Pool objek penuh, objek baru gagal dibuat (`Re3_FreePlaceInObjectPool`) | satu serpihan sementara dihapus |
 | S10 | Kaca mobil hilang satu sisi saat lampu menyala (`FixWindowsCullingWithHeadlights`) | culling dimatikan setelah sorot lampu |
+| S11 | Save yang sudah terlanjur rusak tidak bisa dimuat | save sebelumnya di slot yang sama disimpan sebagai `<nama>.b.bak`. Sebelum save pertama dibaca (`GenerateGameFilename`), slot yang rusak diganti cadangannya; yang rusak jadi `<nama>.b.rusak`. Slot yang tidak ada tidak dihidupkan lagi. Berkasnya `src/fix/save_guard.inc`, ujinya `test/save_guard.c` (game dimatikan paksa di setiap langkah) |
 
 `FixCollisionAllocatingData` sudah ada (C2). `GetCompositeMatrixFixPossibleCrash` tidak dipasang: isinya membuang pembaruan posisi suara api, jadi suara api kendaraan yang berjalan tertinggal.
 

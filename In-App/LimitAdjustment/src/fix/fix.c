@@ -5402,6 +5402,7 @@ static void h_FuckCar(char* dmg, bool keepWheels) {
     if (!keepWheels) g_PopPanelS(dmg - 0x758, 18, 4, false); // CDamageManager ada di dalam CAutomobile
 }
 
+#include "save_guard.inc"
 // --- S5 SafeSaving: file simpanan ditulis ke .tmp dulu, baru menggantikan yang lama kalau berhasil
 static bool (*o_GenericSave)(int);
 static int (*o_FileOpenS)(int, void**, const char*, int);
@@ -5439,10 +5440,22 @@ static bool h_GenericSave(int a) {
     char tmp[608];
     snprintf(tmp, sizeof tmp, "%s.tmp", g_savePath);
     if (!ok) { unlink(tmp); LOGW("S5 simpan gagal, file lama dipertahankan"); return false; }
-    int fd = open(tmp, O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) { fsync(fd); close(fd); }
-    if (rename(tmp, g_savePath) != 0) { LOGW("S5 gagal mengganti %s (errno %d)", g_savePath, errno); return false; }
+    if (!SvCommit(tmp, g_savePath)) { LOGW("S5 gagal mengganti %s (errno %d), file lama dipertahankan", g_savePath, errno); return false; }
     return true;
+}
+
+// --- S11: save rusak dipulihkan dari cadangannya, sekali. Dipasang di penyusun nama save: semua yang membaca slot
+// (Resume, Load Game, daftar slot) lewat sini dulu sebelum membuka berkasnya
+static void (*o_SaveName)(void*, int, char*);
+static void h_SaveName(void* self, int slot, char* out) {
+    static atomic_bool done;
+    if (!atomic_load(&done) && g_storageRoot[0]) {
+        char dir[600];
+        const char* base = *g_basePath ? *g_basePath : "";
+        if (snprintf(dir, sizeof dir, "%s/%s", g_storageRoot, base) < (int)sizeof dir && !atomic_exchange(&done, true) && !SvRecover(dir))
+            atomic_store(&done, false);
+    }
+    o_SaveName(self, slot, out);
 }
 
 // --- S6 SafeSaving: simpan-saat-pause datang dari thread event; dijalankan di thread game (awal Idle)
@@ -5560,6 +5573,7 @@ static void InstallJPatchBatch17(void* h) {
         if (g_storageRoot && g_basePath) {
             if (HookSlot("S5 simpan aman: buka file", 0x848BC0, 0x31B7CC, (void*)h_FileOpenS, (void**)&o_FileOpenS))
                 HookSlot("S5 simpan aman: ganti file lama setelah berhasil", 0x848770, 0x5743A4, (void*)h_GenericSave, (void**)&o_GenericSave);
+            HookSlot("S11 save rusak dipulihkan dari cadangan", 0x8447E0, 0x5D444C, (void*)h_SaveName, (void**)&o_SaveName);
         } else g_skip++;
     }
     {   // S6

@@ -35,6 +35,8 @@
 
 - v0.28: fix C6, crash `sortLODs` -> `emu_ArraysGetID` (alamat 0x30) saat LOD baru muncul. Dulu hanya dicegah di Iris/IrisDX
 
+- v0.29: fix S11, cadangan save. Hasil simpan diperiksa checksum-nya sebelum menggantikan yang lama, save lama jadi `.b.bak`, dan save rusak dipulihkan otomatis
+
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong
 
