@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LA_VERSION "0.30"
+#define LA_VERSION "0.31"
 
 struct Config {
     int enabled        = 1;    // 0 = library diam total

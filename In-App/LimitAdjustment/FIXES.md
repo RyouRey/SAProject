@@ -874,6 +874,7 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 - WS1: hanya CJ, dari 0,2 detik sebelum sampai 0,12 detik sesudah pukulannya kena. Semua jejak di game (termasuk ujung sayap pesawat) sekarang sama panjang di fps berapa pun; aslinya dihitung per frame.
 - GA1: CJ berjalan kaki, senjata peluru langsung, mobil/motor/sepeda dalam 25 m dibidik 0,3 detik. Warga di mobil pelan atau berhenti: 60% turun dan angkat tangan, sisanya tancap gas; yang sedang melaju selalu tancap gas. Geng yang tidak berteman turun dan melawan. Penumpang bereaksi setelah sopirnya turun.
 - GA1 tidak berlaku untuk orang dan kendaraan milik misi, polisi, medis, dan pemadam. Sopir yang tidak melihat CJ (misalnya dibidik dari belakang) tidak bereaksi.
+- GN1 (v0.31): garis mendatar dan tegak saat hujan sudah hilang. Mode ulang teksturnya disetel sesudah tekstur dipasang, padahal game hanya membacanya saat dipasang. Dicocokkan dengan port Linux.
 - GN1: bintik hujan muncul dan hilang perlahan, tidak ada di dalam gedung, terowongan, dan Visual Effects terendah. HUD tidak ikut berbintik.
 
 ## Batch 68 (v1.74, ditulis ulang di v1.77: mobil jalan sendiri)

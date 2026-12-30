@@ -8935,8 +8935,9 @@ static void GnDraw(void) {
     const float x = (float)(s & 255) / 256, y = (float)(s >> 8 & 255) / 256;
     g_grRsStore();
     g_grRsBegin();
-    g_grRsSet(1, ras); // di Android ulangan & penghalusan disimpan per tekstur, jadi teksturnya dipasang dulu
-    g_grRsSet(2, (void*)1);
+    g_grRsSet(1, NULL);      // di Android mode ulang hanya dibaca saat teksturnya baru dipasang, jadi modenya disetel dulu.
+    g_grRsSet(2, (void*)1);  // Kebalik (sampai v0.30): teksturnya cuma sepetak, sisanya tepi yang tertarik jadi garis-garis
+    g_grRsSet(1, ras);
     g_grRsSet(9, (void*)2);
     g_gnUv(x, y, x + u, y, x + u, y + v, x, y + v);
     g_gnQuad(0, 0, w, h, 255, 255, 255, (uint8_t)a, ras);
