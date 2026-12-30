@@ -51,9 +51,11 @@ def on_stub(u, addr, size, d):
     n = names.get(addr, '?'); lr = u.reg_read(UC_ARM64_REG_LR)
     if addr in hooks: hooks[addr]()
     elif n in ('sinf', 'cosf', 'sqrtf'): setf(0, getattr(math, n[:-1])(F(0)))
+    elif n == 'sincosf': a = F(0); w(X(0), 'f', math.sin(a)); w(X(1), 'f', math.cos(a))
     elif n == 'atan2f': setf(0, math.atan2(F(0), F(1)))
     elif n in ('rand', 'lrand48'): setx(0, force.pop(0) if force else rng.getrandbits(31))
     elif n == 'memset': u.mem_write(X(0), bytes([X(1) & 255]) * X(2))
+    elif n == 'memcpy': u.mem_write(X(0), bytes(u.mem_read(X(1), X(2)))) if X(2) else None
     elif n == 'test_sym': setx(0, sym.get(cstr(X(1)), 0)); assert X(0), cstr(X(1))
     elif n == 'test_patch':
         off, word, to, orig = X(0), X(1), X(2), X(3); at = BASE + off
@@ -70,7 +72,8 @@ src = f'''#include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 typedef __builtin_va_list va_list;
-float sqrtf(float); float fabsf(float); int rand(void); void* memset(void*, int, size_t);
+float sqrtf(float); float fabsf(float); float sinf(float); float cosf(float); int rand(void); void* memset(void*, int, size_t); void* memcpy(void*, const void*, size_t);
+typedef struct {{ float x, y, z; }} V3S; static bool (*g_lzLos)(const V3S*, const V3S*, void*, void**, bool, bool, bool, bool, bool, bool, bool, bool);
 void* test_sym(void*, const char*); bool test_patch(uint32_t, uint32_t, void*, void*); void test_log(const char*, ...);
 #define Sym test_sym
 #define PatchBL(n, off, word, to, orig) test_patch(off, word, to, orig)
@@ -92,11 +95,13 @@ __attribute__((visibility("default"))) int start(void) {{
     g_qkMs = Sym(0, "_ZN6CTimer22m_snTimeInMillisecondsE"); g_qkArea = Sym(0, "_ZN5CGame8currAreaE"); g_gnRain = Sym(0, "_ZN8CWeather4RainE");
     g_mgPool = Sym(0, "_ZN6CPools11ms_pPedPoolE"); g_apPool = Sym(0, "_ZN6CPools15ms_pVehiclePoolE"); *(void**)&g_gaAdd = Sym(0, "_ZN11CEventGroup3AddER6CEventb");
     *(void**)&g_gaSay = Sym(0, "_ZN4CPed3SayEtjfhhh"); *(void**)&g_apCol = Sym(0, "_ZN7CEntity11GetColModelEv"); *(void**)&g_apReal = Sym(0, "_ZN8CCarCtrl26SwitchVehicleToRealPhysicsEP8CVehicle");
+    *(void**)&g_lzLos = Sym(0, "_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb");
     InstallStreet(0); return g_skip * 100 + g_ok; }}
 __attribute__((visibility("default"))) void couple(void) {{ StVec at = {{100, 200, 10}}; h_CgCouple(4, 9, 5, 10, at); }}
 __attribute__((visibility("default"))) void chats(void) {{ CgFrame(); }}
 __attribute__((visibility("default"))) void crash(uint32_t now) {{ CrFrame(now); }}
 __attribute__((visibility("default"))) void idCheck(uint32_t now) {{ PiFrame(now); }}
+__attribute__((visibility("default"))) void dry(uint32_t now, int rain) {{ static const float eye[3] = {{0, 0, 10}}; TdFrame(now, rain, eye); }}
 __attribute__((visibility("default"))) int freeOnes(int n) {{ (void)n; return ((int (*)(void*))h_CrFree)(((void* (*)(void))Sym(0, "_Z18GetAccidentManagerv"))()); }}
 '''
 t = tempfile.mkdtemp(); open(t + '/t.c', 'w').write(src)
@@ -241,5 +246,56 @@ show = r(b + 0x20, 'Q'); assert r(show + 0x18, 'Q') == cop
 first = call(sym['_ZN26CTaskComplexPresentIDToCop18CreateFirstSubTaskEP4CPed'], show, who); w(show + 0x10, 'Q', first)
 face = r(first + 0x10, '6f'); hands = call(sym['_ZN26CTaskComplexPresentIDToCop17CreateNextSubTaskEP4CPed'], show, who); print('   tugas aslinya: menghadap', typ(first), 'lalu', typ(hands), 'suara', said[-1][1]); assert said[-1] == (who, 69)
 w(wanted + 0x2C, 'i', 1); call(mine['idCheck'], 323000); assert set(cleared) == {brain[20], brain[24]}; w(wanted + 0x2C, 'i', 0); print('PI1 CJ jadi buronan: polisi dan warga dilepas')
+# 4. berteduh: tanah z=9, dinding x=20 menghadap ke CJ, kanopi di atas x 18..20 setinggi 3 m, aspal di y < -6
+def los():
+    a, b = r(X(0), '3f'), r(X(1), '3f'); best = None
+    for ax, at_, nor, sur, ok in ((2, 9, (0, 0, 1), 4, lambda p: True), (2, 12, (0, 0, -1), 0, lambda p: 18 < p[0] < 20), (0, 20, (1, 0, 0), 0, lambda p: p[2] < 30)): # arah dinding sengaja terbalik
+        d = b[ax] - a[ax]
+        if abs(d) < 1e-6: continue
+        t = (at_ - a[ax]) / d
+        if not 0 <= t <= 1: continue
+        p = [a[i] + (b[i] - a[i]) * t for i in range(3)]
+        if ok(p) and (best is None or t < best[0]): best = (t, p, nor, 1 if sur == 4 and p[1] < -6 else sur)
+    if best: w(X(2), '3ff3ff', *best[1], 0, *best[2], 0); uc.mem_write(X(2) + 32, bytes([99, 0, 0, best[3], 0, 0]))
+    setx(0, 1 if best else 0)
+swap('_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb', los)
+for i in range(1, 40): w(pf + i, 'B', 0x80)
+cleared.clear()
+crowd = [walker(i, 4 + i % 2, W, 10 + i % 5, (i - 10) * 1.5) for i in range(8, 17)]; far = walker(17, 4, W, 90, 0); police = walker(18, 6, WC, 15, 0); road = walker(19, 4, W, 12, 3, 1)
+for q in crowd + [far, police, road]:
+    n = (q - peds) // 0x9C8; w(brain[n] + 0xC8, 'Q', keep[n]); uc.mem_write(brain[n] + 0xD8, bytes(0x90))
+now = 400000
+for k in range(400): now += 33; call(mine['dry'], now, 0)
+assert not any(orders(q) for q in crowd), 'berteduh padahal tidak hujan'
+sent = {}
+for k in range(1500):
+    now += 33; call(mine['dry'], now, 1)
+    for q in crowd + [far, police, road]:
+        if q not in sent and orders(q):
+            sent[q] = obey(q); g0 = r(r(sent[q] + 0x20, 'Q') + 0x1C, '3f')
+            move(q, *g0[:2]) # sampai di tempatnya
+assert sent and not {far, police, road} & set(sent), 'orang yang dipilih salah'
+spots = []
+for q, seq in sent.items():
+    task = struct.unpack('<8Q', uc.mem_read(seq + 0x20, 64)); goal = r(task[0] + 0x1C, '3f'); spots.append(goal)
+    assert steps(seq)[2] == 236 and len(steps(seq)) == 3 and r(task[0] + 0x18, 'i') == 6, steps(seq)
+    assert 19.3 < goal[0] < 19.6 and abs(goal[2] - 10) < .01 and goal[1] > -6, goal
+assert all(math.dist(a, b) >= 1.1 for i, a in enumerate(spots) for b in spots[:i]), 'berdesakan'
+assert len(sent) * 3 <= (len(crowd) + 1) * 2, 'jalanan kosong'
+print(f'TD1 {len(sent)} dari {len(crowd)} warga berteduh, tugas {steps(seq)}, tempat {[tuple(round(v, 1) for v in s) for s in spots]}')
+assert not cleared, 'yang sudah sampai malah dilepas'
+two = list(sent)[1]; move(two, 5, 5)
+for k in range(40): now += 33; call(mine['dry'], now, 1)
+assert brain[(two - peds) // 0x9C8] in cleared, 'masih menunggu hujan di tempat yang salah'
+late = [walker(i, 4, W, 14, (i - 27) * 3) for i in range(26, 30)]; one = None # warga baru yang tertahan di jalan
+for q in late: n = (q - peds) // 0x9C8; w(brain[n] + 0xC8, 'Q', keep[n]); uc.mem_write(brain[n] + 0xD8, bytes(0x90))
+for k in range(1500):
+    now += 33; call(mine['dry'], now, 1)
+    for q in late:
+        if not one and orders(q): one = q; obey(q); t0 = now
+    if one and brain[(one - peds) // 0x9C8] in cleared: break
+assert one and 14000 <= now - t0 <= 14600, 'yang terhalang tidak dilepas'
+print('TD1 yang terdorong dan yang terhalang dilepas')
+call(mine['dry'], now + 33, 0)
 for a, b in log: print('  log:', a, b)
 print('LULUS; fungsi luar yang dilewati:', sorted(unknown))

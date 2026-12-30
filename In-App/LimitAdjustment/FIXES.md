@@ -927,3 +927,17 @@ Diuji dengan `tools/build/test_street.py`: kodenya dijalankan bersama fungsi asl
 - Log: `PI1 polisi memeriksa warga di X Y, N m dari CJ`.
 
 Diuji dengan `tools/build/test_street.py` (pemilihan orang, urutan tugas, pelepasan). **Belum diuji di dalam game.**
+
+## TD1 warga berteduh saat hujan (v0.30)
+
+Sistemnya sudah ada di game: `CPedShelterAttractor` dan `CTaskComplexWaitForDryWeather`, lengkap dan tersambung. Tapi titik berteduhnya cuma ditaruh di 15 model bangunan kota kecil (`sw_*`, `cos_liquorshop`), jadi di Los Santos, San Fierro, dan Las Venturas warga tidak pernah berteduh.
+
+- Tempatnya dicari dari bentuk bangunan, jadi ikut berlaku untuk peta mod: ada atap 2 sampai 9 m di atas lantai, menempel dinding, jalannya kosong dan bukan aspal, paling jauh 16 m dari orangnya.
+- Tugasnya asli game: lari ke tempatnya, membelakangi dinding, lalu menunggu hujan reda. Sesudah itu mereka jalan-jalan lagi.
+- Hanya warga biasa yang sedang jalan-jalan, dalam 70 m dari CJ. Paling banyak dua pertiganya, supaya jalanan tidak kosong. Yang tidak menemukan atap tetap jalan.
+- Yang terhalang 14 detik, atau sempat pergi karena kaget, dilepas lagi. Kelompok mengobrol (CG1) bubar saat hujan.
+- Pencariannya dicicil, paling banyak 5 titik tiap frame.
+- Game asli hanya punya hujan di San Fierro dan pedesaan. Di Los Santos dan Las Venturas hujan hanya muncul lewat cheat atau mod.
+- Log: `TD1 warga berteduh di X Y, N m dari tempatnya` (tiga pertama tiap hujan) dan `TD1 hujan reda, N warga sempat berteduh`.
+
+Kodenya `src/fix/shelter_core.inc` (tanpa alamat game) dan bagian TD1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py`, dan `shelter_core.inc` yang sama dijalankan di port Linux proyek Almamu (Chinatown dan Calton Heights di San Fierro, pusat Los Santos, Strip Las Venturas, Angel Pine). **Belum diuji di HP.**

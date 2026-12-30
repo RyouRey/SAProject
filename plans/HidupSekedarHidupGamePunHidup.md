@@ -102,7 +102,7 @@ Catatan: file data bisa dipasang lewat **OBB mod** (`mod.*.obb`, libAbsolutePath
 ### Tahap 2 — Rutinitas harian
 - Jam sibuk: lalu lintas & pejalan kaki padat pagi dan sore, sepi tengah malam.
 - Toko/taman ramai-sepi menurut jam; NPC keluar-masuk pintu bangunan (ide Doorway Life).
-- Cuaca: NPC berteduh saat hujan (task WAIT_FOR_DRY_WEATHER sudah ada).
+- Cuaca: NPC berteduh saat hujan (task WAIT_FOR_DRY_WEATHER sudah ada). **Sudah dibuat: TD1, LimitAdjustment v0.30.**
 
 ### Tahap 3 — Kejadian spontan
 - Kecelakaan → ambulans & polisi datang; kebakaran → pemadam.

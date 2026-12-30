@@ -37,6 +37,8 @@
 
 - v0.29: fix S11, cadangan save. Hasil simpan diperiksa checksum-nya sebelum menggantikan yang lama, save lama jadi `.b.bak`, dan save rusak dipulihkan otomatis
 
+- v0.30: TD1, warga berteduh saat hujan. Sistemnya sudah ada di game, yang kurang cuma titik berteduhnya di kota besar
+
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong
 
