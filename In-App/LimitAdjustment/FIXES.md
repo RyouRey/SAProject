@@ -933,12 +933,14 @@ Diuji dengan `tools/build/test_street.py` (pemilihan orang, urutan tugas, pelepa
 
 Sistemnya sudah ada di game: `CPedShelterAttractor` dan `CTaskComplexWaitForDryWeather`, lengkap dan tersambung. Tapi titik berteduhnya cuma ditaruh di 15 model bangunan kota kecil (`sw_*`, `cos_liquorshop`), jadi di Los Santos, San Fierro, dan Las Venturas warga tidak pernah berteduh.
 
-- Tempatnya dicari dari bentuk bangunan, jadi ikut berlaku untuk peta mod: ada atap 2 sampai 9 m di atas lantai, menempel dinding, jalannya kosong dan bukan aspal, paling jauh 16 m dari orangnya.
-- Tugasnya asli game: lari ke tempatnya, membelakangi dinding, lalu menunggu hujan reda. Sesudah itu mereka jalan-jalan lagi.
-- Hanya warga biasa yang sedang jalan-jalan, dalam 70 m dari CJ. Paling banyak dua pertiganya, supaya jalanan tidak kosong. Yang tidak menemukan atap tetap jalan.
-- Yang terhalang 14 detik, atau sempat pergi karena kaget, dilepas lagi. Kelompok mengobrol (CG1) bubar saat hujan.
-- Pencariannya dicicil, paling banyak 5 titik tiap frame.
+- Tempat teduh di sepanjang trotoar sekitar CJ dicatat dulu (paling banyak 48), dari bentuk bangunan, jadi berlaku juga untuk peta mod: ada atap 2 sampai 9 m di atas lantai, menempel dinding, jalannya dari trotoar kosong dan bukan aspal.
+- Yang mengisinya: warga yang sedang jalan-jalan lari ke sana (paling jauh 40 m), warga yang tidak sedang terlihat dipindah ke sana, dan beberapa warga baru dimunculkan langsung di sana. Tidak ada yang muncul di depan mata: di layar minimal 38 m dari CJ.
+- Tugasnya asli game: lari, membelakangi dinding, lalu menunggu hujan reda. Sesudah itu mereka jalan-jalan lagi.
+- Paling banyak 24 orang, dan 10 untuk yang dimunculkan. Warga baru berhenti dimunculkan kalau total warga sudah 32.
+- Yang terhalang di jalan atau sempat pergi karena kaget dilepas lagi. Kelompok mengobrol (CG1) bubar saat hujan.
+- Tempat yang memang tidak beratap (Strip Las Venturas, Grove Street, plaza) tetap kosong.
 - Game asli hanya punya hujan di San Fierro dan pedesaan. Di Los Santos dan Las Venturas hujan hanya muncul lewat cheat atau mod.
-- Log: `TD1 warga berteduh di X Y, N m dari tempatnya` (tiga pertama tiap hujan) dan `TD1 hujan reda, N warga sempat berteduh`.
+- Log: `TD1 hujan sudah 20 detik: ...` dan `TD1 hujan reda: ...` selalu ditulis, supaya kelihatan kalau tidak ada tempat atau tidak ada warganya.
+- v0.30 dan v0.31 menunggu warga kebetulan lewat dalam 16 m dari kanopi, jadi pada jumlah warga normal hampir tidak ada yang berteduh. Diganti di v0.32.
 
-Kodenya `src/fix/shelter_core.inc` (tanpa alamat game) dan bagian TD1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py`, dan `shelter_core.inc` yang sama dijalankan di port Linux proyek Almamu (Chinatown dan Calton Heights di San Fierro, pusat Los Santos, Strip Las Venturas, Angel Pine). **Belum diuji di HP.**
+Kodenya `src/fix/shelter_core.inc` (tanpa alamat game) dan bagian TD1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py`, dan `shelter_core.inc` yang sama dijalankan di port Linux proyek Almamu di 13 tempat dengan kepadatan warga normal: 8 tempat berisi 2 sampai 11 orang, sisanya 0 atau 1. **Belum diuji di HP.**

@@ -39,6 +39,7 @@
 
 - v0.30: TD1, warga berteduh saat hujan. Sistemnya sudah ada di game, yang kurang cuma titik berteduhnya di kota besar
 - v0.31: GN1, garis-garis mirip layar rusak saat hujan diperbaiki
+- v0.32: TD1 ditulis ulang, tempat teduhnya dicari dulu lalu diisi warga
 
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong

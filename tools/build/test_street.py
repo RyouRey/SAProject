@@ -82,7 +82,7 @@ void* test_sym(void*, const char*); bool test_patch(uint32_t, uint32_t, void*, v
 typedef struct {{ uintptr_t vt; int time; bool acc, first; int16_t task; int16_t face; char* by; char* pad; }} GaEvent;
 static int g_ok, g_skip; static void (*g_stFrame)(void); static void (*o_FpTimer)(void);
 static char* (*g_sbVehicle)(int, bool); static char* (*g_lzPed)(int); static char* g_lzCam; static bool (*g_IsOnMission)(void); static bool (*g_grSphere)(void*, const float*, float);
-typedef bool (*GLOS_t)(const float*, const float*, bool, bool, bool, bool, bool, bool, bool); static uint32_t* g_qkMs; static int* g_qkArea; static const float* g_gnRain; static uint8_t zero[8]; static uint8_t *g_sbCut = zero, *g_phUser = zero, *g_phCode = zero; static void** g_mgPool; static void** g_apPool;
+typedef bool (*GLOS_t)(const float*, const float*, bool, bool, bool, bool, bool, bool, bool); static uint32_t* g_qkMs; static int* g_qkArea; static const float* g_gnRain; static uint8_t zero[8]; static int* g_trPeds; static uint8_t *g_sbCut = zero, *g_phUser = zero, *g_phCode = zero; static void** g_mgPool; static void** g_apPool;
 static void* (*g_gaAdd)(void*, GaEvent*, bool); static void (*g_gaSay)(void*, uint16_t, uint32_t, float, uint8_t, uint8_t, uint8_t); static const float* (*g_apCol)(const char*); static void (*g_apReal)(char*);
 enum {{ kApPlayer = 0, kApRails = 2, kApPhysics = 3, kApLeft = 4 }};
 static const float* LzMat(const char* e) {{ return *(const float* const*)(e + 0x18); }}
@@ -96,6 +96,7 @@ __attribute__((visibility("default"))) int start(void) {{
     g_mgPool = Sym(0, "_ZN6CPools11ms_pPedPoolE"); g_apPool = Sym(0, "_ZN6CPools15ms_pVehiclePoolE"); *(void**)&g_gaAdd = Sym(0, "_ZN11CEventGroup3AddER6CEventb");
     *(void**)&g_gaSay = Sym(0, "_ZN4CPed3SayEtjfhhh"); *(void**)&g_apCol = Sym(0, "_ZN7CEntity11GetColModelEv"); *(void**)&g_apReal = Sym(0, "_ZN8CCarCtrl26SwitchVehicleToRealPhysicsEP8CVehicle");
     *(void**)&g_lzLos = Sym(0, "_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb");
+    g_trPeds = Sym(0, "_ZN11CPopulation13ms_nTotalPedsE");
     InstallStreet(0); return g_skip * 100 + g_ok; }}
 __attribute__((visibility("default"))) void couple(void) {{ StVec at = {{100, 200, 10}}; h_CgCouple(4, 9, 5, 10, at); }}
 __attribute__((visibility("default"))) void chats(void) {{ CgFrame(); }}
@@ -259,42 +260,70 @@ def los():
     if best: w(X(2), '3ff3ff', *best[1], 0, *best[2], 0); uc.mem_write(X(2) + 32, bytes([99, 0, 0, best[3], 0, 0]))
     setx(0, 1 if best else 0)
 swap('_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb', los)
+street = [0]
+def sidewalk(): # titik trotoar acak dari pencari milik game: x0 this, x1 hasil, s0..s5 pusat dan jarak
+    assert [round(F(i)) for i in range(6)] == [0, 0, 0, 60, 0, 60] and X(0) == sym['ThePaths'], 'susunan parameter'
+    street[0] += 1; w(X(1), '3f', 12, (street[0] * 7 % 31) - 9, 9); setx(0, 1)
+swap('_ZN9CPathFind24GeneratePedCreationCoorsEffffffP7CVectorP12CNodeAddressS3_PfbP7CMatrix', sidewalk)
+moved = []; swap('_ZN4CPed8TeleportE7CVectorh', lambda: (moved.append(X(0)), w(r(X(0) + 0x18, 'Q') + 48, '3f', F(0), F(1), F(2))))
+born = []
+def add_dry():
+    typ_, model, at = X(0) & 0xFFFFFFFF, X(1) & 0xFFFFFFFF, r(X(2), '3f'); i = 30 + len(born)
+    w(info + 0, 'Q', 0); q = walker(i, typ_, W, *at[:2]); w(pf + i, 'B', 2); fresh(q); born.append((q, model, at)); setx(0, q)
+swap('_ZN11CPopulation6AddPedE8ePedTypejRK7CVectorb', add_dry)
+def fresh(q): n = (q - peds) // 0x9C8; w(brain[n] + 0xC8, 'Q', keep[n]); uc.mem_write(brain[n] + 0xD8, bytes(0x90))
 for i in range(1, 40): w(pf + i, 'B', 0x80)
-cleared.clear()
+cleared.clear(); visible[0] = 1
 crowd = [walker(i, 4 + i % 2, W, 10 + i % 5, (i - 10) * 1.5) for i in range(8, 17)]; far = walker(17, 4, W, 90, 0); police = walker(18, 6, WC, 15, 0); road = walker(19, 4, W, 12, 3, 1)
-for q in crowd + [far, police, road]:
-    n = (q - peds) // 0x9C8; w(brain[n] + 0xC8, 'Q', keep[n]); uc.mem_write(brain[n] + 0xD8, bytes(0x90))
+for q in crowd + [far, police, road]: fresh(q)
 now = 400000
 for k in range(400): now += 33; call(mine['dry'], now, 0)
 assert not any(orders(q) for q in crowd), 'berteduh padahal tidak hujan'
-sent = {}
-for k in range(1500):
-    now += 33; call(mine['dry'], now, 1)
-    for q in crowd + [far, police, road]:
-        if q not in sent and orders(q):
-            sent[q] = obey(q); g0 = r(r(sent[q] + 0x20, 'Q') + 0x1C, '3f')
-            move(q, *g0[:2]) # sampai di tempatnya
+sent = {}; everyone = crowd + [far, police, road]
+def rain(n, ask):
+    global now
+    for k in range(n):
+        now += 33; call(mine['dry'], now, 1)
+        for q in ask() if callable(ask) else ask:
+            if q in sent or not orders(q): continue
+            sent[q] = obey(q); kinds = steps(sent[q])
+            if len(kinds) == 3:
+                g0 = r(r(sent[q] + 0x20, 'Q') + 0x1C, '3f'); goals[q] = g0; q in stuck or move(q, *g0[:2])
+            else: goals[q] = r(r(q + 0x18, 'Q') + 48, '3f')
+goals, stuck = {}, set()
+# a. semuanya sedang terlihat: berlari ke sana, tidak ada yang muncul atau berpindah di depan mata
+rain(1500, everyone)
 assert sent and not {far, police, road} & set(sent), 'orang yang dipilih salah'
-spots = []
+assert not born and not moved, 'muncul di depan mata'
 for q, seq in sent.items():
-    task = struct.unpack('<8Q', uc.mem_read(seq + 0x20, 64)); goal = r(task[0] + 0x1C, '3f'); spots.append(goal)
-    assert steps(seq)[2] == 236 and len(steps(seq)) == 3 and r(task[0] + 0x18, 'i') == 6, steps(seq)
-    assert 19.3 < goal[0] < 19.6 and abs(goal[2] - 10) < .01 and goal[1] > -6, goal
-assert all(math.dist(a, b) >= 1.1 for i, a in enumerate(spots) for b in spots[:i]), 'berdesakan'
-assert len(sent) * 3 <= (len(crowd) + 1) * 2, 'jalanan kosong'
-print(f'TD1 {len(sent)} dari {len(crowd)} warga berteduh, tugas {steps(seq)}, tempat {[tuple(round(v, 1) for v in s) for s in spots]}')
+    assert steps(seq)[2] == 236 and len(steps(seq)) == 3 and r(r(seq + 0x20, 'Q') + 0x18, 'i') == 6, steps(seq)
+def places_ok():
+    for g in goals.values(): assert 19.3 < g[0] < 19.6 and abs(g[2] - 10) < .01 and g[1] > -6, g
+    v = list(goals.values()); assert all(math.dist(a, b) >= 1 for i, a in enumerate(v) for b in v[:i]), 'berdesakan'
+places_ok(); assert (len(sent) - 1) * 4 <= (len(crowd) + 1) * 3, 'jalanan kosong'
+print(f'TD1 {len(sent)} dari {len(crowd)} warga lari berteduh, tugas {steps(seq)}, tempat {[tuple(round(v, 1) for v in g) for g in goals.values()]}')
 assert not cleared, 'yang sudah sampai malah dilepas'
-two = list(sent)[1]; move(two, 5, 5)
-for k in range(40): now += 33; call(mine['dry'], now, 1)
-assert brain[(two - peds) // 0x9C8] in cleared, 'masih menunggu hujan di tempat yang salah'
-late = [walker(i, 4, W, 14, (i - 27) * 3) for i in range(26, 30)]; one = None # warga baru yang tertahan di jalan
-for q in late: n = (q - peds) // 0x9C8; w(brain[n] + 0xC8, 'Q', keep[n]); uc.mem_write(brain[n] + 0xD8, bytes(0x90))
-for k in range(1500):
-    now += 33; call(mine['dry'], now, 1)
-    for q in late:
-        if not one and orders(q): one = q; obey(q); t0 = now
-    if one and brain[(one - peds) // 0x9C8] in cleared: break
-assert one and 14000 <= now - t0 <= 14600, 'yang terhalang tidak dilepas'
+assert all(abs(r(q + 0x978, 'f') - .6) < 1e-6 for q in sent)
+two = list(sent)[1]; move(two, 5, 5); rain(40, [])
+assert brain[(two - peds) // 0x9C8] in cleared and r(two + 0x978, 'f') == 1, 'masih menunggu hujan di tempat yang salah'
+goals.pop(two); w(pf + (two - peds) // 0x9C8, 'B', 0x80)
+# b. di luar pandangan: ada yang dimunculkan langsung di tempatnya, model geng ditolak, batas jumlah dihormati
+models = iter([107, 9, 10, 11] * 200); had = len(sent)
+w(sym['_ZN11CPopulation13ms_nTotalPedsE'], 'i', 32); visible[0] = 0
+for q in crowd:
+    if q not in sent: w(pf + (q - peds) // 0x9C8, 'B', 0x80)
+rain(200, []); assert not born, 'melewati batas jumlah warga'
+w(sym['_ZN11CPopulation13ms_nTotalPedsE'], 'i', 20); rain(900, lambda: [q for q, _, _ in born])
+assert born and all(m != 107 for _, m, _ in born) and len(sent) - 1 <= 10, (len(born), len(sent))
+assert all(steps(sent[q])[-1] == 236 and len(steps(sent[q])) == 2 for q, _, _ in born), 'tugas yang dimunculkan'
+places_ok(); print(f'TD1 {len(born)} warga dimunculkan di tempat teduh, tugas {steps(sent[born[0][0]])}')
+# c. yang tertahan di jalan dilepas
+visible[0] = 1
+for q in list(sent): w(pf + (q - peds) // 0x9C8, 'B', 0x80)
+rain(20, []); sent.clear(); goals.clear(); cleared.clear()
+late = [walker(i, 4, W, 14, (i - 21) * 3) for i in range(20, 24)]; stuck |= set(late)
+for q in late: fresh(q); w(pf + (q - peds) // 0x9C8, 'B', 5)
+rain(600, late); assert sent and any(brain[(q - peds) // 0x9C8] in cleared for q in sent), 'yang terhalang tidak dilepas'
 print('TD1 yang terdorong dan yang terhalang dilepas')
 call(mine['dry'], now + 33, 0)
 for a, b in log: print('  log:', a, b)

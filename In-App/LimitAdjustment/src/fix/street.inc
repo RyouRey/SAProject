@@ -343,8 +343,13 @@ static void PiFrame(uint32_t now) {
     }
 }
 
-// --- TD1 (v0.30)
+// --- TD1 (v0.30, v0.32)
 static void (*g_tdWait)(void*);
+static bool (*g_tdStreet)(void*, float, float, float, float, float, float, StVec*, uint32_t*, uint32_t*, float*, bool, void*);
+static void* g_tdPaths;
+static void (*g_tdPut)(void*, StVec, uint8_t);
+static bool (*g_tdClear)(const StVec*, float, int, void*, uint8_t, uint8_t, uint8_t);
+static char* (*g_tdAdd)(int, uint32_t, const StVec*, bool);
 static bool TdLine(const float* a, const float* b, bool things, float* at, float* normal, int* surface) {
     float hit[16] = {0}; // CColPoint: letak, arah permukaan di 0x10, jenis permukaan di 0x23
     void* who = NULL;
@@ -374,20 +379,48 @@ static void* TdPed(int i) { // warga biasa yang sedang jalan-jalan
     char* does = g_piTask(PiBrain(ped) + 8);
     return does && ((int (*)(void*))(*(void***)does)[5])(does) == 912 ? ped : NULL; // TASK_COMPLEX_WANDER
 }
-static bool TdSend(void* ped, const float* at, const float* face) {
+static int TdBorn(int i) { const char* pool = (const char*)*g_mgPool; return (*(const uint8_t* const*)(pool + 8))[i]; } // berganti tiap slot dipakai orang baru
+static bool TdWalk(const float* eye, float* feet) { // sembarang titik trotoar, dari pencari tempat muncul warga milik game
+    StVec at;
+    uint32_t a, b;
+    float part;
+    if (!g_tdStreet(g_tdPaths, eye[0], eye[1], 0, 60, 0, 60, &at, &a, &b, &part, false, NULL)) return false;
+    memcpy(feet, &at, 12);
+    return true;
+}
+static bool TdSeen(const float* at) { const StVec c = {at[0], at[1], at[2] + 1}; return ((bool (*)(void*, const StVec*, float))g_grSphere)(g_lzCam, &c, 2); }
+static void TdMove(void* ped, const float* at) { const StVec c = {at[0], at[1], at[2] + 1}; g_tdPut(ped, c, 0); }
+static void TdKeep(void* ped, bool on) { if (CrPedExists(ped)) *(float*)((char*)ped + 0x978) = on ? 0.6f : 1; } // tidak cepat dihapus begitu CJ menoleh
+static void* TdNew(const float* at) { // warga biasa dari model yang sedang dimuat
+    static int last = -1;
+    const StVec c = {at[0], at[1], at[2] + 1};
+    if (*g_trPeds >= 32 || !g_tdClear(&c, -1, -1, NULL, 1, 1, 1)) return NULL;
+    const int m = g_cgModel(false, false, -1, last, -1, false, false, false, NULL);
+    const char* info = m > 0 ? (const char*)g_cgModels[m] : NULL;
+    const int type = info && *(void* const*)(info + 0x40) ? *(const int*)(info + 0x54) : 0;
+    if (type != 4 && type != 5) return NULL;
+    last = m;
+    return g_tdAdd(type, (uint32_t)m, &c, true);
+}
+static bool TdSend(void* ped, const float* at, const float* face, bool there) {
     const StVec to = {at[0], at[1], at[2] + 1}, look = {at[0] + face[0] * 5, at[1] + face[1] * 5, at[2] + 1};
-    void *go = g_crNew(0x38), *turn = g_crNew(0x38), *wait = g_crNew(0x18);
+    void *go = there ? NULL : g_crNew(0x38), *turn = g_crNew(0x38), *wait = g_crNew(0x18);
     if (go) g_crGo(go, 6, &to, 0.3f, 1.5f, false, false); // 6 = berlari
     if (turn) g_crFace(turn, &look, 0.5f, 0.2f);
     if (wait) g_tdWait(wait);
     void* steps[3] = {go, turn, wait};
-    return PiOrder(ped, steps, 3);
+    return PiOrder(ped, steps + there, 3 - there);
 }
 static void TdStop(void* ped) { g_piClear(PiBrain(ped), true, false); }
 static int TdRnd(int n) { return rand() % n; }
+static int s_tdSent, s_tdPut;
+static int TdSpots(void);
+static int TdCount(void);
 static void TdSay(const float* at, float n) {
-    if (at) LOGI("TD1 warga berteduh di %.0f %.0f, %.0f m dari tempatnya", (double)at[0], (double)at[1], (double)n);
-    else LOGI("TD1 hujan reda, %.0f warga sempat berteduh", (double)n);
+    if (!at && n > 0) LOGI("TD1 hujan sudah 20 detik: %d orang berteduh, %d orang jalan, %d tempat teduh di sekitar CJ, %d warga di peta", TdCount(), (int)n - 1, TdSpots(), *g_trPeds);
+    else if (!at) LOGI("TD1 hujan reda: %d warga berteduh, %d di antaranya di luar pandangan, %d tempat di sekitar CJ", s_tdSent, s_tdPut, TdSpots());
+    else if (n > 0) LOGI("TD1 warga lari berteduh ke %.0f %.0f, jaraknya %.0f m", (double)at[0], (double)at[1], (double)n);
+    else LOGI("TD1 warga berteduh di %.0f %.0f", (double)at[0], (double)at[1]);
 }
 #include "shelter_core.inc"
 
@@ -461,7 +494,13 @@ static void InstallStreet(void* h) {
         g_ok++; LOGI("OK PI1 polisi memeriksa warga");
     } else { LOGW("LEWATI PI1 polisi memeriksa warga"); g_skip++; }
     g_tdWait = (void (*)(void*))Sym(h, "_ZN29CTaskComplexWaitForDryWeatherC1Ev");
-    g_stDry = g_stId && g_tdWait && g_lzLos && g_gnRain && g_crFace;
+    *(void**)&g_tdStreet = Sym(h, "_ZN9CPathFind24GeneratePedCreationCoorsEffffffP7CVectorP12CNodeAddressS3_PfbP7CMatrix");
+    g_tdPaths = Sym(h, "ThePaths");
+    *(void**)&g_tdPut = Sym(h, "_ZN4CPed8TeleportE7CVectorh");
+    *(void**)&g_tdClear = Sym(h, "_ZN13CPedPlacement21IsPositionClearForPedERK7CVectorfiPP7CEntityhhh");
+    *(void**)&g_tdAdd = Sym(h, "_ZN11CPopulation6AddPedE8ePedTypejRK7CVectorb");
+    g_stDry = g_stId && g_tdWait && g_lzLos && g_gnRain && g_crFace && g_tdStreet && g_tdPaths && g_tdPut && g_tdClear && g_tdAdd && g_cgModel &&
+              g_cgModels && g_trPeds && g_grSphere && g_lzCam;
     if (g_stDry) { g_ok++; LOGI("OK TD1 warga berteduh saat hujan"); } else { LOGW("LEWATI TD1 warga berteduh saat hujan"); g_skip++; }
     if (g_stChat || g_stCrash || g_stId || g_stDry) g_stFrame = StFrame;
 }
