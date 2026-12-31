@@ -10,6 +10,7 @@
 //
 // PI1 (batch 70, v1.79) polisi memeriksa warga: penjelasannya di bagiannya.
 // TD1 (v0.30) warga berteduh saat hujan: shelter_core.inc.
+// MP1 (v0.34) warga menelepon: phone_core.inc.
 
 typedef struct { float x, y, z; } StVec;
 
@@ -259,7 +260,7 @@ static void* PiTalk(int ms) { // CTaskSimpleChat, susunannya sama dengan yang di
 }
 static bool PiFree(const char* ped) { // warga atau polisi biasa yang sedang jalan kaki dan tidak di aspal
     const uint8_t ground = (uint8_t)ped[0xEA];
-    return (uint8_t)ped[0x548] == 1 && !(ped[0x585] & 1) && PiBrain(ped) && *(const float*)(ped + 0x544) > 0 && !(ground >= 1 && ground <= 3);
+    return (uint8_t)ped[0x548] == 1 && !(ped[0x585] & 1) && PiBrain(ped) && *(const float*)(ped + 0x6AC) > 0 && !(ground >= 1 && ground <= 3);
 }
 static bool PiBusy(const char* ped) { // masih menjalankan perintah kita
     char* const* slots = (char* const*)(PiBrain(ped) + 8);
@@ -367,7 +368,7 @@ static bool TdAt(void* ped, float* feet) {
     feet[0] = m[12]; feet[1] = m[13]; feet[2] = m[14] - 1;
     return true;
 }
-static bool TdLives(void* ped) { return CrPedExists(ped) && *(const float*)((char*)ped + 0x544) > 0; }
+static bool TdLives(void* ped) { return CrPedExists(ped) && *(const float*)((char*)ped + 0x6AC) > 0; }
 static bool TdBusy(void* ped) { return PiBusy(ped); }
 static bool TdScared(void* ped) { return PiScared(ped); }
 static void* TdPed(int i) { // warga biasa yang sedang jalan-jalan
@@ -424,13 +425,78 @@ static void TdSay(const float* at, float n) {
 }
 #include "shelter_core.inc"
 
-static bool g_stChat, g_stCrash, g_stId, g_stDry;
+// --- MP1 (v0.34)
+enum { kMpModel = 330, kMpSlot = 4 }; // cellphone, TASK_SECONDARY_PARTIAL_ANIM
+static void (*g_phoneNew)(void*, int), (*g_phoneStop)(void*, void*), (*g_phoneSet)(char*, void*, int), (*g_phoneLoad)(int, int), (*g_phoneStand)(void*, int, bool, bool, float);
+static bool MpMinor(int task);
+static int MpMax(void) { return TdMax(); }
+static int MpBorn(int i) { return TdBorn(i); }
+static bool MpAt(void* ped, float* at) { return TdAt(ped, at); }
+static bool MpExists(void* ped) { return CrPedExists(ped); }
+static bool MpAlive(void* ped) { return TdLives(ped); }
+static bool MpSeen(const float* at) { return TdSeen(at); }
+static int MpRnd(int n) { return rand() % n; }
+static char* MpMind(void* ped) { return PiBrain(ped) + 8; } // CTaskManager: 5 tugas utama, lalu 6 tugas kedua
+static void* MpOwn(void* ped) { return *(void**)(MpMind(ped) + 0x28 + kMpSlot * 8); }
+static void* MpPed(int i) { // sedang jalan-jalan atau sudah berteduh, tangannya kosong
+    char* ped = TdPed(i);
+    const char* pool = (const char*)*g_mgPool;
+    for (int k = 0; k < TD_MAX && !ped; k++) // slot yang kosong tidak pernah cocok karena TdLives
+        if (s_tdSeat[k].ped == *(char* const*)pool + (size_t)i * 0x9C8 && s_tdSeat[k].come && TdLives(s_tdSeat[k].ped)) ped = s_tdSeat[k].ped;
+    // 0x8D0 = senjata yang sedang disimpan tugas lain (55 = tidak ada), 0x650 = benda di tangan
+    return ped && !MpOwn(ped) && *(int*)(ped + 0x8D0) == 55 && !*(void**)(ped + 0x650) ? ped : NULL;
+}
+static bool MpScared(void* ped) {
+    for (int i = 0; i < 3; i++) {
+        void* does = *(void**)(MpMind(ped) + i * 8);
+        if (does && !MpMinor(((int (*)(void*))(*(void***)does)[5])(does))) return true;
+    }
+    return false;
+}
+static bool MpReady(void) {
+    const char* info = (const char*)g_cgModels[kMpModel];
+    if (info && *(void* const*)(info + 0x40)) return true;
+    g_phoneLoad(kMpModel, 2); // 2 = tetap di memori, modelnya kecil
+    return false;
+}
+static void* MpStart(void* ped, int stand) {
+    if (stand) {
+        void* step = g_crNew(0x28);
+        if (step) g_phoneStand(step, stand, false, false, 8);
+        if (!PiOrder(ped, &step, 1)) return NULL;
+    }
+    void* task = g_crNew(0x30);
+    if (!task) return NULL;
+    g_phoneNew(task, -1); // -1 = sampai dihentikan
+    g_phoneSet(MpMind(ped), task, kMpSlot);
+    return MpOwn(ped);
+}
+static bool MpOn(void* ped, void* task) { return MpOwn(ped) == task; }
+static void MpStop(void* ped, void* task) { g_phoneStop(task, ped); } // HP-nya disimpan dulu
+static void MpDrop(void* ped, void* task) { // sekarang juga
+    ((bool (*)(void*, void*, int, void*))(*(void***)task)[7])(task, ped, 2, NULL);
+    g_phoneSet(MpMind(ped), NULL, kMpSlot);
+}
+static void MpSay(void* ped, int part) { // 0 buka, 1 obrolan, 2 tutup
+    static const uint8_t kSay[] = { // CONTEXT_GLOBAL_PCONV_*, obrolan antar warga
+        161, 162, 163, 169, 170, 171};
+    g_gaSay(ped, part == 0 ? 165 + rand() % 2 : part == 2 ? 167 + rand() % 2 : kSay[rand() % (int)sizeof kSay], 0, 1, 0, 0, 0);
+}
+static void MpNote(void* ped, bool stand) {
+    float at[3] = {0, 0, 0};
+    TdAt(ped, at);
+    LOGI("MP1 warga menelepon di %.0f %.0f, %s", (double)at[0], (double)at[1], stand ? "sambil berdiri" : "sambil jalan");
+}
+#include "phone_core.inc"
+
+static bool g_stChat, g_stCrash, g_stId, g_stDry, g_stPhone;
 static void StFrame(void) {
     static uint32_t next;
     const uint32_t now = *g_qkMs;
     if (g_stDry && !*g_sbCut && !*g_phUser && !*g_phCode) { // sedikit tiap frame, supaya tidak pernah terasa
         const float* me = g_lzPed(-1) ? LzMat(g_lzPed(-1)) : NULL;
         if (me) TdFrame(now, *g_gnRain >= 0.2f && !*g_qkArea && !g_cgRiot(), me + 12);
+        if (me && g_stPhone && !*g_qkArea) MpFrame(now, me + 12);
     }
     if (now < next && next - now < 1000) return;
     next = now + 500;
@@ -502,5 +568,12 @@ static void InstallStreet(void* h) {
     g_stDry = g_stId && g_tdWait && g_lzLos && g_gnRain && g_crFace && g_tdStreet && g_tdPaths && g_tdPut && g_tdClear && g_tdAdd && g_cgModel &&
               g_cgModels && g_trPeds && g_grSphere && g_lzCam;
     if (g_stDry) { g_ok++; LOGI("OK TD1 warga berteduh saat hujan"); } else { LOGW("LEWATI TD1 warga berteduh saat hujan"); g_skip++; }
+    *(void**)&g_phoneNew = Sym(h, "_ZN26CTaskComplexUseMobilePhoneC1Ei");
+    *(void**)&g_phoneStop = Sym(h, "_ZN26CTaskComplexUseMobilePhone4StopEP4CPed");
+    *(void**)&g_phoneSet = Sym(h, "_ZN12CTaskManager16SetTaskSecondaryEP5CTaski");
+    *(void**)&g_phoneLoad = Sym(h, "_ZN10CStreaming12RequestModelEii");
+    *(void**)&g_phoneStand = Sym(h, "_ZN21CTaskSimpleStandStillC1Eibbf");
+    g_stPhone = g_stDry && g_phoneNew && g_phoneStop && g_phoneSet && g_phoneLoad && g_phoneStand && g_gaSay;
+    if (g_stPhone) { g_ok++; LOGI("OK MP1 warga menelepon"); } else { LOGW("LEWATI MP1 warga menelepon"); g_skip++; }
     if (g_stChat || g_stCrash || g_stId || g_stDry) g_stFrame = StFrame;
 }

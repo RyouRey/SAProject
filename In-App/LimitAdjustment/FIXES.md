@@ -941,6 +941,21 @@ Sistemnya sudah ada di game: `CPedShelterAttractor` dan `CTaskComplexWaitForDryW
 - Tempat yang memang tidak beratap (Strip Las Venturas, Grove Street, plaza) tetap kosong.
 - Game asli hanya punya hujan di San Fierro dan pedesaan. Di Los Santos dan Las Venturas hujan hanya muncul lewat cheat atau mod.
 - Log: `TD1 hujan sudah 20 detik: ...` dan `TD1 hujan reda: ...` selalu ditulis, supaya kelihatan kalau tidak ada tempat atau tidak ada warganya.
+- v0.34: darah warga dibaca dari alamat yang salah (0x544, paruh atas penunjuk data pemain; yang benar 0x6AC), jadi di HP semua warga dianggap sudah mati. Akibatnya tidak ada yang lari berteduh dan jumlahnya tidak terhitung (yang kelihatan hanya yang dimunculkan langsung), dan polisi tidak pernah memeriksa warga (PI1). Port Linux tidak kena karena memakai kelas C++-nya langsung. Alat ujinya sekarang mencocokkan dengan `CCarEnterExit::IsPedHealthy`.
 - v0.30 dan v0.31 menunggu warga kebetulan lewat dalam 16 m dari kanopi, jadi pada jumlah warga normal hampir tidak ada yang berteduh. Diganti di v0.32.
 
 Kodenya `src/fix/shelter_core.inc` (tanpa alamat game) dan bagian TD1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py`, dan `shelter_core.inc` yang sama dijalankan di port Linux proyek Almamu di 13 tempat dengan kepadatan warga normal: 8 tempat berisi 2 sampai 11 orang, sisanya 0 atau 1. **Belum diuji di HP.**
+
+## MP1 warga menelepon (v0.34)
+
+`CTaskComplexUseMobilePhone` lengkap di game (mengeluarkan HP, bicara, menyimpannya lagi) tapi hanya dipakai skrip misi.
+
+- Dipasang sebagai tugas kedua (partial anim), jadi tugas utamanya tidak terganggu: menelepon sambil jalan, sambil berdiri, atau sambil berteduh.
+- 14 sampai 36 detik per panggilan, dengan suara obrolan warga (`PCONV_*`). Satu orang tidak menelepon lagi selama 45 detik atau lebih.
+- Yang dipilih hanya warga biasa dalam 45 m dari CJ, sedang terlihat, dan tangannya kosong. Paling banyak sekitar seperempatnya dan tidak lebih dari 6.
+- Langsung putus kalau kabur, jatuh, atau diganggu. Menghindari orang, mobil, atau bangunan di trotoar tidak memutus.
+- Model `cellphone` (330) dibiarkan di memori sesudah dipakai pertama kali.
+- Log: `MP1 warga menelepon di X Y, ...` (tiga pertama).
+
+Kodenya `src/fix/phone_core.inc` dan bagian MP1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py` dan port Linux. **Belum diuji di HP.**
+

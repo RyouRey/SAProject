@@ -103,6 +103,7 @@ __attribute__((visibility("default"))) void chats(void) {{ CgFrame(); }}
 __attribute__((visibility("default"))) void crash(uint32_t now) {{ CrFrame(now); }}
 __attribute__((visibility("default"))) void idCheck(uint32_t now) {{ PiFrame(now); }}
 __attribute__((visibility("default"))) void dry(uint32_t now, int rain) {{ static const float eye[3] = {{0, 0, 10}}; TdFrame(now, rain, eye); }}
+__attribute__((visibility("default"))) void phone(uint32_t now) {{ static const float eye[3] = {{0, 0, 10}}; MpFrame(now, eye); }}
 __attribute__((visibility("default"))) int freeOnes(int n) {{ (void)n; return ((int (*)(void*))h_CrFree)(((void* (*)(void))Sym(0, "_Z18GetAccidentManagerv"))()); }}
 '''
 t = tempfile.mkdtemp(); open(t + '/t.c', 'w').write(src)
@@ -133,7 +134,7 @@ def matrix(x, y, z, a):
     m = alloc(80); c, s = math.cos(a), math.sin(a); w(m, '16f', s, -c, 0, 0, c, s, 0, 0, 0, 0, 1, 0, x, y, z, 1); return m
 def ped(i, typ, x, y, z, by=1):
     p = peds + i * 0x9C8; w(pf + i, 'B', 1); w(p, 'Q', fake); w(p + 0x18, 'Q', matrix(x, y, z, 0)); w(p + 0x5A, 'B', 3); w(p + 0x20, 'Q', alloc(64)); w(p + 0x32, 'h', 7)
-    w(p + 0x548, 'B', by); w(p + 0x54C, 'i', 1); w(p + 0x720, 'i', typ); w(p + 0x544, 'f', 100.0); w(p + 0x978, 'f', 1.0); w(p + 0x584, 'Q', 0)
+    w(p + 0x548, 'B', by); w(p + 0x54C, 'i', 1); w(p + 0x720, 'i', typ); w(p + 0x540, 'Q', 0); w(p + 0x6AC, 'f', 100.0); w(p + 0x6B0, 'f', 100.0); w(p + 0x978, 'f', 1.0); w(p + 0x584, 'Q', 0)
     q = alloc(0x400); later.append((q, p)); w(p + 0x538, 'Q', q); return p
 later = []; fake = alloc(0x400)
 for i in range(128): w(fake + i * 8, 'Q', imp('maya'))
@@ -274,7 +275,8 @@ swap('_ZN11CPopulation6AddPedE8ePedTypejRK7CVectorb', add_dry)
 def fresh(q): n = (q - peds) // 0x9C8; w(brain[n] + 0xC8, 'Q', keep[n]); uc.mem_write(brain[n] + 0xD8, bytes(0x90))
 for i in range(1, 40): w(pf + i, 'B', 0x80)
 cleared.clear(); visible[0] = 1
-crowd = [walker(i, 4 + i % 2, W, 10 + i % 5, (i - 10) * 1.5) for i in range(8, 17)]; far = walker(17, 4, W, 90, 0); police = walker(18, 6, WC, 15, 0); road = walker(19, 4, W, 12, 3, 1)
+crowd = [walker(i, 4 + i % 2, W, 10 + i % 5, (i - 10) * 1.5) for i in range(8, 17)]; assert call(sym['_ZN13CCarEnterExit12IsPedHealthyERK4CPed'], crowd[0]) & 1, 'alamat darah tidak sama dengan milik game'
+far = walker(17, 4, W, 90, 0); police = walker(18, 6, WC, 15, 0); road = walker(19, 4, W, 12, 3, 1)
 for q in crowd + [far, police, road]: fresh(q)
 now = 400000
 for k in range(400): now += 33; call(mine['dry'], now, 0)
@@ -326,5 +328,40 @@ for q in late: fresh(q); w(pf + (q - peds) // 0x9C8, 'B', 5)
 rain(600, late); assert sent and any(brain[(q - peds) // 0x9C8] in cleared for q in sent), 'yang terhalang tidak dilepas'
 print('TD1 yang terdorong dan yang terhalang dilepas')
 call(mine['dry'], now + 33, 0)
+# 5. menelepon
+asked = []; swap('_ZN10CStreaming12RequestModelEii', lambda: asked.append((X(0), X(1))))
+swap('_ZN21CTaskSimpleStandStill10ProcessPedEP4CPed', const(1))
+armed = []; swap('_ZN4CPed16SetCurrentWeaponE11eWeaponType', lambda: armed.append((X(0), X(1) & 0xFFFFFFFF))); swap('_ZN4CPed16SetCurrentWeaponEi', lambda: armed.append((X(0), X(1) & 0xFFFFFFFF)))
+swap('_ZN9CTaskPool4FlushEv', const(0)) if '_ZN9CTaskPool4FlushEv' in sym else None
+for i in range(1, 40): w(pf + i, 'B', 0x80)
+visible[0] = 1; said.clear()
+folk = [walker(i, 4 + i % 2, W, 8 + i % 5, (i - 12) * 2) for i in range(8, 17)]; cop2 = walker(18, 6, WC, 9, 0); away = walker(19, 4, W, 60, 0); full = walker(20, 4, W, 9, 5)
+for q in folk + [cop2, away, full]:
+    fresh(q); w(pf + (q - peds) // 0x9C8, 'B', 9); w(q + 0x8D0, 'i', 55); w(q + 0x650, 'Q', 0)
+    n = (q - peds) // 0x9C8; w(brain[n] + 0x30, '6Q', *[0] * 6)
+w(full + 0x650, 'Q', 1) # tangannya sudah memegang sesuatu
+second = lambda q: r(brain[(q - peds) // 0x9C8] + 8 + 0x28 + 32, 'Q')
+def talk(ms):
+    global now
+    for k in range(ms // 33): now += 33; call(mine['phone'], now)
+now += 100000; w(info + 330 * 8, 'Q', 0); talk(8000)
+assert asked and set(asked) == {(330, 2)} and not any(second(q) for q in folk), 'model belum dimuat'
+m = alloc(0x100); w(info + 330 * 8, 'Q', m); w(m + 0x40, 'Q', 1); talk(12000)
+on = [q for q in folk if second(q)]
+assert on and len(on) <= 6 and not any(second(q) for q in (cop2, away, full)), 'orang yang dipilih salah'
+kinds = [(typ(second(q)), 'berdiri' if orders(q) else 'jalan') for q in on]
+assert all(k == 1600 for k, _ in kinds) and all(r(q + 0x8D0, 'i') != 55 for q in on), kinds
+print(f'MP1 {len(on)} dari {len(folk)} warga menelepon: {kinds}, suara {sorted(set(c for _, c in said))}')
+q = on[0]; slot = brain[(q - peds) // 0x9C8] + 8
+def pretend(kind): # tugas sela tiruan
+    t, v = alloc(0x40), alloc(0x80); f = imp(f'jenis {kind}'); hooks[f] = const(kind); w(v + 0x28, 'Q', f); w(t, 'Q', v); return t
+w(slot + 8, 'Q', pretend(917)); talk(300); assert second(q), 'putus gara-gara menghindari orang'
+w(slot + 8, 'Q', 0); w(slot + 16, 'Q', pretend(909)); talk(300)
+assert not second(q) and r(q + 0x8D0, 'i') == 55, 'masih menelepon padahal kabur'
+w(slot + 16, 'Q', 0)
+rest = on[1:] or [q for q in folk if second(q)]
+stop = []; swap('_ZN26CTaskComplexUseMobilePhone4StopEP4CPed', lambda: stop.append(X(1))); talk(45000)
+assert set(rest) & set(stop), 'tidak pernah selesai'
+print('MP1 menghindar tetap menelepon, kabur langsung putus, selesai menyimpan HP')
 for a, b in log: print('  log:', a, b)
 print('LULUS; fungsi luar yang dilewati:', sorted(unknown))

@@ -97,6 +97,7 @@ Catatan: file data bisa dipasang lewat **OBB mod** (`mod.*.obb`, libAbsolutePath
 ### Tahap 1 — Attractor & interaksi (mesin sudah punya)
 - Tambah titik attractor: bangku, ATM, halte, gerobak makanan, teleskop, tempat memancing, tempat berteduh.
 - Naikkan frekuensi obrolan/sapaan/transaksi antar-NPC (task CHAT, partner task).
+- Warga menelepon (task USE_MOBILE_PHONE sudah ada). **Sudah dibuat: MP1, LimitAdjustment v0.34.**
 - Kelompok kecil berdiri mengobrol/merokok sesuai daerah & jam.
 
 ### Tahap 2 — Rutinitas harian
