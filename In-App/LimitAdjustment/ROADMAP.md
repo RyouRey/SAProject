@@ -42,6 +42,7 @@
 - v0.32: TD1 ditulis ulang, tempat teduhnya dicari dulu lalu diisi warga
 - v0.33: bintik film saat hujan (GN1) ditipiskan
 - v0.34: MP1 warga menelepon, dan alamat darah warga dibetulkan (TD1 dan PI1 sebelumnya hampir tidak jalan di HP)
+- v0.35: BK1 warga duduk di bangku dan menunggu di halte, titik 2dfx dari IDE 100 -> 4096, TD1 malam hari dibetulkan
 
 ## Menunggu berkas petanya
 - radar, peta air, dan jalur untuk dunia yang lebih lebar: butuh tekstur radar, water.dat, dan NODES baru. Di FLA 7.6 arm64 patch untuk ini kosong

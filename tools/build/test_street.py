@@ -43,8 +43,10 @@ def cstr(a):
 heap = [HEAP]
 def alloc(n): a = heap[0]; heap[0] += (n + 31) & ~15; return a
 hooks, log, rng = {}, [], random.Random(5)
+intact = {}
+def restore(name): uc.mem_write(sym[name], intact[name]); uc.ctl_flush_tb()
 def swap(name, fn): # ganti fungsi game dengan tiruan
-    s = imp('tiruan ' + name); hooks[s] = fn
+    s = imp('tiruan ' + name); hooks[s] = fn; intact.setdefault(name, bytes(uc.mem_read(sym[name], 16)))
     uc.mem_write(sym[name], struct.pack('<IIQ', 0x58000050, 0xD61F0200, s))
 def on_stub(u, addr, size, d):
     if (addr - STUB) % 16: return
@@ -54,6 +56,8 @@ def on_stub(u, addr, size, d):
     elif n == 'sincosf': a = F(0); w(X(0), 'f', math.sin(a)); w(X(1), 'f', math.cos(a))
     elif n == 'atan2f': setf(0, math.atan2(F(0), F(1)))
     elif n in ('rand', 'lrand48'): setx(0, force.pop(0) if force else rng.getrandbits(31))
+    elif n in ('_Znwm', '_Znam', 'malloc'): setx(0, alloc(X(0)))
+    elif n == 'memmove': u.mem_write(X(0), bytes(u.mem_read(X(1), X(2)))) if X(2) else None
     elif n == 'memset': u.mem_write(X(0), bytes([X(1) & 255]) * X(2))
     elif n == 'memcpy': u.mem_write(X(0), bytes(u.mem_read(X(1), X(2)))) if X(2) else None
     elif n == 'test_sym': setx(0, sym.get(cstr(X(1)), 0)); assert X(0), cstr(X(1))
@@ -104,6 +108,7 @@ __attribute__((visibility("default"))) void crash(uint32_t now) {{ CrFrame(now);
 __attribute__((visibility("default"))) void idCheck(uint32_t now) {{ PiFrame(now); }}
 __attribute__((visibility("default"))) void dry(uint32_t now, int rain) {{ static const float eye[3] = {{0, 0, 10}}; TdFrame(now, rain, eye); }}
 __attribute__((visibility("default"))) void phone(uint32_t now) {{ static const float eye[3] = {{0, 0, 10}}; MpFrame(now, eye); }}
+__attribute__((visibility("default"))) int spots(uint32_t now, int rain, int hour) {{ static const float eye[3] = {{0, 0, 10}}; BkPoints(); BkFrame(now, rain, hour, eye); return s_bkUse; }}
 __attribute__((visibility("default"))) int freeOnes(int n) {{ (void)n; return ((int (*)(void*))h_CrFree)(((void* (*)(void))Sym(0, "_Z18GetAccidentManagerv"))()); }}
 '''
 t = tempfile.mkdtemp(); open(t + '/t.c', 'w').write(src)
@@ -134,9 +139,9 @@ def matrix(x, y, z, a):
     m = alloc(80); c, s = math.cos(a), math.sin(a); w(m, '16f', s, -c, 0, 0, c, s, 0, 0, 0, 0, 1, 0, x, y, z, 1); return m
 def ped(i, typ, x, y, z, by=1):
     p = peds + i * 0x9C8; w(pf + i, 'B', 1); w(p, 'Q', fake); w(p + 0x18, 'Q', matrix(x, y, z, 0)); w(p + 0x5A, 'B', 3); w(p + 0x20, 'Q', alloc(64)); w(p + 0x32, 'h', 7)
-    w(p + 0x548, 'B', by); w(p + 0x54C, 'i', 1); w(p + 0x720, 'i', typ); w(p + 0x540, 'Q', 0); w(p + 0x6AC, 'f', 100.0); w(p + 0x6B0, 'f', 100.0); w(p + 0x978, 'f', 1.0); w(p + 0x584, 'Q', 0)
+    w(p + 0x548, 'B', by); w(p + 0x54C, 'i', 1); w(p + 0x720, 'i', typ); w(p + 0x540, 'Q', 0); w(p + 0x6AC, 'f', 100.0); w(p + 0x6B0, 'f', 100.0); w(p + 0x978, 'f', 1.0); w(p + 0x584, 'Q', 0); w(p + 0x728, 'Q', stats)
     q = alloc(0x400); later.append((q, p)); w(p + 0x538, 'Q', q); return p
-later = []; fake = alloc(0x400)
+later = []; stats = alloc(0x80); fake = alloc(0x400)
 for i in range(128): w(fake + i * 8, 'Q', imp('maya'))
 def add_ped():
     typ, model, at = X(0) & 0xFFFFFFFF, X(1) & 0xFFFFFFFF, r(X(2), '3f')
@@ -363,5 +368,62 @@ rest = on[1:] or [q for q in folk if second(q)]
 stop = []; swap('_ZN26CTaskComplexUseMobilePhone4StopEP4CPed', lambda: stop.append(X(1))); talk(45000)
 assert set(rest) & set(stop), 'tidak pernah selesai'
 print('MP1 menghindar tetap menelepon, kabur langsung putus, selesai menyimpan HP')
+# 6. bangku dan halte: penyimpanan, titik, pendaftaran, duduk/menunggu, dan arah datang memakai fungsi asli game
+for i in range(1, 40): w(pf + i, 'B', 0x80)
+pool('_ZN6CPools20ms_pPedAttractorPoolE', 236, 64)
+for i in range(1, 40): brain[i] = alloc(0x400); call(ctor, brain[i], peds + i * 0x9C8) # otak baru, yang lama masih berisi tugas tiruan
+def thing(model, x, y, z, a):
+    m = r(info + model * 8, 'Q')
+    if not m: m = alloc(0x100); w(info + model * 8, 'Q', m); w(m, 'Q', sym['_ZTV16CAtomicModelInfo'] + 16); w(m + 0x28, 'h', -1)
+    e = alloc(0x200); w(e, 'Q', sym['_ZTV7CObject'] + 16); w(e + 0x18, 'Q', matrix(x, y, z, a)); w(e + 0x20, 'Q', 1); w(e + 0x32, 'h', model); w(e + 0x5A, 'B', 4); w(e + 8, '4f', x, y, z, a - math.pi / 2); return e
+for i in (1257, 1229, 1375, 1368, 1287, 1289): thing(i, 0, 0, 0, 0)
+things, surface = [], [0]; swap('_ZN11CPopulation6AddPedE8ePedTypejRK7CVectorb', add_ped)
+def near(): w(X(2), 'h', len(things)); [w(X(4) + i * 8, 'Q', e) for i, e in enumerate(things)]
+swap('_ZN6CWorld18FindObjectsInRangeERK7CVectorfbPssPP7CEntitybbbbb', near)
+def floor(): a, b = r(X(0), '3f'), r(X(1), '3f'); hit = a[2] > 9 >= b[2]; (w(X(2), '3f', a[0], a[1], 9.0), w(X(2) + 0x10, '3f', 0, 0, 1), w(X(2) + 0x23, 'B', surface[0])) if hit else 0; setx(0, hit)
+swap('_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb', floor)
+swap('_ZN13CPedPlacement15FindZCoorForPedEP7CVector', const(1)); swap('_ZN4CPed10SetHeadingEf', const(0)) if '_ZN4CPed10SetHeadingEf' in sym else 0
+swap('_ZN11CPopulation24ChooseCivilianOccupationEbbiiibbbPc', const(9))
+swap('_ZN20CPedGeometryAnalyser17IsWanderPathClearERK7CVectorS2_fi', const(0))
+visible[0] = 0; w(sym['_ZN8CWeather4RainE'], 'f', 0); w(sym['_ZN11CPopulation13ms_nTotalPedsE'], 'i', 12); new.clear()
+bench, stop = thing(1368, 20, 0, 9.7, math.pi / 2), thing(1257, 0, 20, 10.3, 0)
+mind = call(sym['_Z22GetPedAttractorManagerv'])
+swap('_ZN16CPedIntelligence7ProcessEv', const(0)) # pemindaian sekitar; tugasnya dijalankan di bawah
+up = [0]; swap('_ZN18CTaskSimpleSitIdle10ProcessPedEP4CPed', lambda: setx(0, up[0])); swap('_ZN18CTaskSimpleStandUp10ProcessPedEP4CPed', const(1)) # hanya animasinya
+swap('_ZN18CTaskSimpleSitIdle13MakeAbortableEP4CPediPK6CEvent', const(1))
+def points(e):
+    m = r(info + r(e + 0x32, 'h') * 8, 'Q'); return [call(sym['_ZN14CBaseModelInfo11Get2dEffectEi'], m, k) for k in range(r(m + 0x27, 'B'))]
+def users(e): return [q for q in (call(sym['_ZN20CPedAttractorManager17GetPedUsingEffectEPK9C2dEffectPK7CEntity'], mind, f, e) for f in points(e)) if q]
+def doing(q): return call(sym['_ZNK16CPedIntelligence14FindTaskByTypeEi'], brain[(q - peds) // 0x9C8], 233)
+now = 9000000
+def pass_(rain=0, hour=12):
+    global now
+    now += 1200; w(sym['_ZN6CTimer22m_snTimeInMillisecondsE'], 'I', now); was = len(new); use = call(mine['spots'], now, rain, hour)
+    for i in range(was + 1, len(new) + 1): call(sym['_ZN12CTaskManager11ManageTasksEv'], brain[i] + 8)
+    return use
+things[:] = [bench]; pass_()
+assert len(points(bench)) == 2 and len(points(stop)) == 4 and [r(f + 0x34, 'B') for f in points(stop)] == [2, 2, 1, 1], 'titik tidak masuk'
+assert len(new) == 1 and doing(users(bench)[0]), 'tidak ada yang duduk'
+at = r(r(users(bench)[0] + 0x18, 'Q') + 48, '3f'); assert abs(abs(at[0] - 20) - .6) < .05 and abs(at[1] + .66) < .05, at
+pass_(); assert len(users(bench)) == 2, 'bangku kedua kosong'
+pass_(); assert len(new) == 2, 'bangku penuh tapi masih ditambah'
+things[:] = [stop]; surface[0] = 1; pass_(hour=23); assert len(new) == 2, 'menunggu di aspal'
+surface[0] = 0; w(sym['_ZN11CPopulation13ms_nTotalPedsE'], 'i', 20); [pass_() for _ in range(4)]; got = len(users(stop)); assert got >= 2, got
+use = pass_(); assert use == len(users(bench)) + len(users(stop)), use
+# arah datang ke bangku bawaan: datanya menunjuk ke balik sandaran
+old, m, walker = alloc(0x40), matrix(5, 5, 10, math.pi / 2), ped(39, 4, 2, 5, 10); path = []
+w(old, '3f', -.57, .66, .03); w(old + 0xC, 'B', 3); w(old + 0x10, '9f', -1, 0, -.1, -1, 0, -.1, 1, 0, .1); w(old + 0x34, '4B', 1, 75, 0, 0)
+def way(): path.append(r(X(1), '3f')); setx(0, 0)
+swap('_ZN20CPedGeometryAnalyser17IsWanderPathClearERK7CVectorS2_fi', way)
+game = call(sym['_ZN20CPedAttractorManager14IsApproachableEP9C2dEffectRK7CMatrixiP4CPed'], old, m, 0, walker) & 1; tried = len(path)
+site = BASE + 0x5B6E74; i = r(site, 'I'); hook = site + (((i & 0x3FFFFFF) - ((i & 0x2000000) << 1)) << 2)
+call(hook, old, m, 0, walker); assert not tried and len(path) == 1, 'arah datang belum terbalik'
+assert r(old + 0x28, 'f') == 1, 'data asli ikut berubah'
+# hujan: yang di tempat terbuka pergi
+restore('_ZN16CPedIntelligence10ClearTasksEbb')
+swap('_ZN6CWorld18ProcessLineOfSightERK7CVectorS2_R9CColPointRP7CEntitybbbbbbbb', const(0)); up[0] = 1
+for _ in range(40): pass_(rain=1); [call(sym['_ZN12CTaskManager11ManageTasksEv'], brain[i] + 8) for i in range(1, len(new) + 1)]
+assert pass_(rain=1) == 0 and not users(bench) and not users(stop), 'masih duduk saat hujan'
+print(f'BK1 {len(new)} warga ditaruh: 2 duduk di bangku, {got} di halte; aspal ditolak, datang dari depan, hujan bubar')
 for a, b in log: print('  log:', a, b)
 print('LULUS; fungsi luar yang dilewati:', sorted(unknown))

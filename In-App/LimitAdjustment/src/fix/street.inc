@@ -399,7 +399,7 @@ static void* TdNew(const float* at) { // warga biasa dari model yang sedang dimu
     const int m = g_cgModel(false, false, -1, last, -1, false, false, false, NULL);
     const char* info = m > 0 ? (const char*)g_cgModels[m] : NULL;
     const int type = info && *(void* const*)(info + 0x40) ? *(const int*)(info + 0x54) : 0;
-    if (type != 4 && type != 5) return NULL;
+    if (type != 4 && type != 5 && type != 20 && type != 22) return NULL; // malam hari di beberapa daerah, pilihan game cuma penjahat (20) atau PSK (22)
     last = m;
     return g_tdAdd(type, (uint32_t)m, &c, true);
 }
@@ -489,6 +489,125 @@ static void MpNote(void* ped, bool stand) {
 }
 #include "phone_core.inc"
 
+// --- BK1 (v0.35)
+// C2dEffect 0x40 byte: letak, jenis di 0x0C (3 = titik pakai warga), arah antrean 0x10, arah menghadap 0x1C, arah datang 0x28,
+// jenis titik 0x34, minat 0x35, tanda 0x37, nama skrip 0x38
+static void (*g_bkNear)(const StVec*, float, bool, short*, short, char**, bool, bool, bool, bool, bool);
+static char* (*g_bkGet)(void*, int);
+static void (*g_bkAdd)(void*, char*);
+static void* (*g_bkMind)(void);
+static void* (*g_bkUser)(void*, const char*, const char*);
+static bool (*g_bkPlace)(int, char*, StVec, char*, int);
+static void* (*g_bkTask)(void*, int);
+static const uint8_t* g_bkHour;
+static bool (*o_BkNear)(char*, const void*, int, void*);
+static void *(*o_BkStoreA)(void), *(*o_BkStoreB)(void), *(*o_BkStoreC)(void);
+static bool g_stSpot;
+enum { BK_STORE = 4096 };
+// Tempat asli game cuma 100 dan 97 sudah terpakai. Yang baru dipakai sejak sebelum data petanya dibaca.
+static struct { int used, pad; char item[BK_STORE][0x40]; } s_bkStore __attribute__((aligned(16)));
+static void* h_BkStore(void) { return &s_bkStore; }
+static bool BkTasked(void* ped) { return CrPedExists(ped) && PiBrain(ped) && g_bkTask(PiBrain(ped), 233); } // TASK_COMPLEX_USE_EFFECT
+static void* BkSlot(int i) { const char* pool = (const char*)*g_mgPool; return (*(int8_t* const*)(pool + 8))[i] < 0 ? NULL : *(char* const*)pool + (size_t)i * 0x9C8; }
+static int BkUsing(void) { int n = 0; for (int i = TdMax() - 1; i >= 0; i--) { void* ped = BkSlot(i); n += ped && BkTasked(ped); } return n; }
+static int BkCrowd(void) { return *g_trPeds; }
+static void BkPutOne(const float* eye, bool seats);
+static void BkLeave(void);
+static void BkSay(int type, const float* at) {
+    static int n;
+    if (n++ < 3) LOGI("BK1 warga %s di %.0f %.0f", type == 1 ? "duduk di bangku" : "menunggu di halte", (double)at[0], (double)at[1]);
+}
+#include "spots_core.inc"
+static void BkSpot(const char* it, const char* fx, float* at) {
+    const float *m = LzMat(it), *p = (const float*)fx;
+    if (m) for (int i = 0; i < 3; i++) at[i] = m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i];
+    else { // benda yang tidak miring cuma menyimpan letak dan arahnya
+        const float *o = (const float*)(it + 8), c = cosf(o[3]), s = sinf(o[3]);
+        at[0] = o[0] + c * p[0] - s * p[1]; at[1] = o[1] + s * p[0] + c * p[1]; at[2] = o[2] + p[2];
+    }
+}
+static void BkPoints(void) { // data model dibaca ulang kalau game dimulai dari awal lagi, jadi diperiksa terus
+    static bool said;
+    for (int i = 0; i < BK_POINTS; i++) {
+        char* info = (char*)g_cgModels[kBkPoint[i].model];
+        if (!info || *(int16_t*)(info + 0x28) >= 0 || info[0x27]) continue; // sudah punya titik
+        for (int k = i; k < BK_POINTS && kBkPoint[k].model == kBkPoint[i].model; k++) {
+            if (s_bkStore.used >= BK_STORE) return;
+            const BkPoint* b = &kBkPoint[k];
+            char* e = s_bkStore.item[s_bkStore.used++];
+            float* f = (float*)e;
+            const float way = b->type == BK_LOOK ? -1 : 1; // bangku dan halte didatangi dari depannya
+            memset(e, 0, 0x40);
+            memcpy(e, b->at, 12);
+            e[0x0C] = 3; e[0x34] = (char)b->type; e[0x35] = (char)b->wish;
+            f[4] = b->line[0]; f[5] = b->line[1]; f[7] = b->face[0]; f[8] = b->face[1]; f[10] = way * b->face[0]; f[11] = way * b->face[1];
+            memcpy(e + 0x38, "none", 5);
+            g_bkAdd(info, e);
+        }
+        if (!said) { said = true; LOGI("BK1 titik halte dan bangku ditambahkan (tempatnya 100 -> %d, bawaan game %d)", BK_STORE, s_bkStore.used - 4); }
+    }
+}
+static void BkPutOne(const float* eye, bool seats) {
+    static char* things[512];
+    short n = 0;
+    const StVec c = {eye[0], eye[1], eye[2]};
+    g_bkNear(&c, 62, true, &n, 512, things, true, false, false, true, false);
+    char *best = NULL, *who = NULL;
+    float at[3];
+    int pick = 0;
+    for (int i = 0; i < n; i++) {
+        char* it = things[i];
+        char* info = (char*)g_cgModels[*(int16_t*)(it + 0x32)];
+        if (!info || !*(void**)(it + 0x20) || (it[0x4B] != 0 && it[0x4B] != 13)) continue;
+        for (int k = 0; k < (uint8_t)info[0x27]; k++) {
+            char* e = g_bkGet(info, k);
+            if (!e || e[0x0C] != 3 || (e[0x37] & 1) || (e[0x34] != BK_STOP && !(seats && e[0x34] == BK_SEAT))) continue;
+            float f[3];
+            BkSpot(it, e, f);
+            const float foot[3] = {f[0], f[1], f[2] - 1};
+            if (fabsf(f[2] - eye[2]) > 25 || !BkFar(sqrtf(TdGap2(f, eye)), TdSeen(foot)) || g_bkUser(g_bkMind(), e, it) || (e[0x34] == BK_STOP && !BkGround(f))) continue;
+            if (TdRnd(++pick) == 0) { best = e; who = it; memcpy(at, f, sizeof at); }
+        }
+    }
+    if (!best) return;
+    const int m = g_cgModel(false, false, -1, -1, -1, true, true, true, best + 0x38);
+    const char* info = m > 7 ? (const char*)g_cgModels[m] : NULL; // 7 = MALE01, tanda tidak ada pilihan
+    if (!info || !*(void* const*)(info + 0x40)) return;
+    const StVec p = {at[0], at[1], at[2]};
+    if (!g_bkPlace(m, best, p, who, -1)) return;
+    void* ped = g_bkUser(g_bkMind(), best, who);
+    if (ped) TdKeep(ped, true);
+    BkSay(best[0x34], at);
+}
+static void BkLeave(void) {
+    const int max = TdMax(), first = max > 0 ? TdRnd(max) : 0; // diacak: yang duduk perlu beberapa detik untuk berdiri
+    for (int k = 0; k < max; k++) {
+        void* ped = BkSlot((first + k) % max);
+        float f[3];
+        // memakai titik ada di urutan "menanggapi kejadian" [2], jadi PiScared tidak berlaku. [1] = sedang diganggu hal lain
+        if (!ped || !BkTasked(ped) || *(void**)(PiBrain(ped) + 16) || !TdAt(ped, f) || TdDry(f[0], f[1], f[2])) continue;
+        TdStop(ped);
+        TdKeep(ped, false);
+        return;
+    }
+}
+static bool h_BkNear(char* e, const void* m, int slot, void* ped) { // CPedAttractorManager::IsApproachable, hanya untuk yang sedang jalan
+    const int type = e[0x34];
+    char c[0x40] __attribute__((aligned(8)));
+    if (type == BK_SEAT) { // di bangku bawaan, arah datangnya menunjuk ke balik sandaran
+        const float* f = (const float*)e;
+        if (f[7] * f[10] + f[8] * f[11] < 0) { memcpy(c, e, 0x40); memcpy(c + 0x28, e + 0x1C, 12); e = c; }
+    }
+    if (!o_BkNear(e, m, slot, ped)) return false;
+    if (type == BK_STOP) {
+        const float *k = (const float*)m, *p = (const float*)e;
+        float at[3];
+        for (int i = 0; i < 3; i++) at[i] = k[i] * p[0] + k[4 + i] * p[1] + k[8 + i] * p[2] + k[12 + i];
+        if (!BkGround(at)) return false;
+    }
+    return type == 4 || BkAllow(*g_qkMs, type); // 4 = tempat berteduh bawaan
+}
+
 static bool g_stChat, g_stCrash, g_stId, g_stDry, g_stPhone;
 static void StFrame(void) {
     static uint32_t next;
@@ -497,6 +616,7 @@ static void StFrame(void) {
         const float* me = g_lzPed(-1) ? LzMat(g_lzPed(-1)) : NULL;
         if (me) TdFrame(now, *g_gnRain >= 0.2f && !*g_qkArea && !g_cgRiot(), me + 12);
         if (me && g_stPhone && !*g_qkArea) MpFrame(now, me + 12);
+        if (me && g_stSpot && !*g_qkArea && !g_cgRiot()) { BkPoints(); BkFrame(now, *g_gnRain >= 0.2f, *g_bkHour, me + 12); }
     }
     if (now < next && next - now < 1000) return;
     next = now + 500;
@@ -575,5 +695,21 @@ static void InstallStreet(void* h) {
     *(void**)&g_phoneStand = Sym(h, "_ZN21CTaskSimpleStandStillC1Eibbf");
     g_stPhone = g_stDry && g_phoneNew && g_phoneStop && g_phoneSet && g_phoneLoad && g_phoneStand && g_gaSay;
     if (g_stPhone) { g_ok++; LOGI("OK MP1 warga menelepon"); } else { LOGW("LEWATI MP1 warga menelepon"); g_skip++; }
+    *(void**)&g_bkNear = Sym(h, "_ZN6CWorld18FindObjectsInRangeERK7CVectorfbPssPP7CEntitybbbbb");
+    *(void**)&g_bkGet = Sym(h, "_ZN14CBaseModelInfo11Get2dEffectEi");
+    *(void**)&g_bkAdd = Sym(h, "_ZN14CBaseModelInfo11Add2dEffectEP9C2dEffect");
+    *(void**)&g_bkMind = Sym(h, "_Z22GetPedAttractorManagerv");
+    *(void**)&g_bkUser = Sym(h, "_ZN20CPedAttractorManager17GetPedUsingEffectEPK9C2dEffectPK7CEntity");
+    *(void**)&g_bkPlace = Sym(h, "_ZN11CPopulation17AddPedAtAttractorEiP9C2dEffect7CVectorP7CEntityi");
+    *(void**)&g_bkTask = Sym(h, "_ZNK16CPedIntelligence14FindTaskByTypeEi");
+    g_bkHour = (const uint8_t*)Sym(h, "_ZN6CClock18ms_nGameClockHoursE");
+    if (g_stDry && g_bkNear && g_bkGet && g_bkAdd && g_bkMind && g_bkUser && g_bkPlace && g_bkTask && g_bkHour) {
+        // tempat datanya harus pindah di ketiga pemakainya sekaligus: pembaca petanya dipasang terakhir
+        if (PatchBL("BK1 tempat titik (ambil)", 0x45B698, 0x97F73C1A, (void*)h_BkStore, (void**)&o_BkStoreA) &&
+            PatchBL("BK1 tempat titik (nomor)", 0x45B6E8, 0x97F73C06, (void*)h_BkStore, (void**)&o_BkStoreB) &&
+            PatchBL("BK1 tempat titik (isi)", 0x555A08, 0x97F3533E, (void*)h_BkStore, (void**)&o_BkStoreC))
+            g_stSpot = PatchBL("BK1 datang ke bangku dari depan", 0x5B6E74, 0x97F190F3, (void*)h_BkNear, (void**)&o_BkNear);
+        if (g_stSpot) { g_ok++; LOGI("OK BK1 warga di bangku dan halte"); } else { LOGW("LEWATI BK1 warga di bangku dan halte"); g_skip++; }
+    } else { LOGW("LEWATI BK1 warga di bangku dan halte"); g_skip += 5; }
     if (g_stChat || g_stCrash || g_stId || g_stDry) g_stFrame = StFrame;
 }

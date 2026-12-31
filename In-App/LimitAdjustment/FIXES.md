@@ -4,7 +4,7 @@ Isi mod uji coba FixPatch v1.79, sejak LimitAdjustment **v0.25** ditanam di `lib
 Nomor versi di judul batch di bawah adalah versi FixPatch waktu itu.
 
 - Saklar: `game_fixes` di `LimitAdjustment.ini` (1 = nyala, bawaan).
-- `LimitAdjustment.log`: `Perbaikan game: 463 titik terpasang, 0 dilewati` (472 kalau folder Mixtape berisi lagu), titik yang dilewati (`LEWATI ...`),
+- `LimitAdjustment.log`: `Perbaikan game: 472 titik terpasang, 0 dilewati` (481 kalau folder Mixtape berisi lagu), titik yang dilewati (`LEWATI ...`),
   dan kejadian saat main. Daftar `OK ...` per titik hanya di logcat (tag `LimitAdjustment`).
 - Setiap alamat dicocokkan dengan isi aslinya dulu. Kalau sudah diubah mod lain, titik itu dilewati. Versi libGTASA lain: tidak ada yang dipasang.
 - `libFixPatch.so` lama tidak dipakai lagi. Kalau tertinggal di folder mods, dia diam sendiri.
@@ -941,6 +941,7 @@ Sistemnya sudah ada di game: `CPedShelterAttractor` dan `CTaskComplexWaitForDryW
 - Tempat yang memang tidak beratap (Strip Las Venturas, Grove Street, plaza) tetap kosong.
 - Game asli hanya punya hujan di San Fierro dan pedesaan. Di Los Santos dan Las Venturas hujan hanya muncul lewat cheat atau mod.
 - Log: `TD1 hujan sudah 20 detik: ...` dan `TD1 hujan reda: ...` selalu ditulis, supaya kelihatan kalau tidak ada tempat atau tidak ada warganya.
+- v0.35: malam hari di beberapa daerah (misalnya Chinatown), game hanya memilih penjahat atau PSK, dan TD1 menolak keduanya. Itu sebabnya log v0.34 menulis `0 orang berteduh` 20 detik sesudah hujan. Sekarang diterima.
 - v0.34: darah warga dibaca dari alamat yang salah (0x544, paruh atas penunjuk data pemain; yang benar 0x6AC), jadi di HP semua warga dianggap sudah mati. Akibatnya tidak ada yang lari berteduh dan jumlahnya tidak terhitung (yang kelihatan hanya yang dimunculkan langsung), dan polisi tidak pernah memeriksa warga (PI1). Port Linux tidak kena karena memakai kelas C++-nya langsung. Alat ujinya sekarang mencocokkan dengan `CCarEnterExit::IsPedHealthy`.
 - v0.30 dan v0.31 menunggu warga kebetulan lewat dalam 16 m dari kanopi, jadi pada jumlah warga normal hampir tidak ada yang berteduh. Diganti di v0.32.
 
@@ -957,5 +958,23 @@ Kodenya `src/fix/shelter_core.inc` (tanpa alamat game) dan bagian TD1 di `src/fi
 - Model `cellphone` (330) dibiarkan di memori sesudah dipakai pertama kali.
 - Log: `MP1 warga menelepon di X Y, ...` (tiga pertama).
 
-Kodenya `src/fix/phone_core.inc` dan bagian MP1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py` dan port Linux. **Belum diuji di HP.**
+Kodenya `src/fix/phone_core.inc` dan bagian MP1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py`, port Linux, dan HP (v0.34, log 31 Des).
+
+## BK1 warga di bangku dan halte (v0.35)
+
+Sistem titik pakai (`CPedAttractor`) utuh di game: duduk lalu berdiri lagi, menunggu bus dan naik kalau ada yang berhenti di dekatnya, melihat-lihat. Tapi hampir tidak pernah terlihat, karena:
+
+- **Tidak ada titik halte sama sekali**, padahal tugas menunggu busnya lengkap. Sekarang halte (1257), tiang bus (1229), dan tiang halte trem SF (1375) punya titik. Ditambah bangku besi (1368) dan kotak koran (1287, 1289).
+- **Arah datang ke bangku taman (1280) dan bangku batu (1256) terbalik** di data modelnya: menunjuk ke balik sandaran, jadi jalurnya selalu terhalang bangkunya sendiri dan yang sedang jalan tidak pernah bisa duduk. Dibetulkan saat dibaca, data aslinya tidak diubah.
+- **Orangnya jarang dimunculkan di sana.** Sekarang kira-kira seperempat warga (paling banyak 6, ditambah 2 yang datang sendiri) ada di bangku atau halte. Jam 21-07 hanya yang menunggu bus, jam 22-06 paling banyak 2.
+
+Yang lain:
+
+- Tempat penyimpanan titik di game cuma 100 dan 97 sudah terpakai. Dipindah ke tempat baru (4096) di ketiga pemakainya: 0x45B698, 0x45B6E8, 0x555A08.
+- Titik halte yang jatuh di aspal tidak dipakai.
+- Kotak koran: satu orang tiap 9 detik, supaya tidak berkerumun.
+- Saat hujan, yang duduk atau menunggu di tempat terbuka pergi (lalu berteduh lewat TD1). Yang di dalam halte beratap tetap menunggu.
+- Log: `BK1 titik halte dan bangku ditambahkan ...` dan `BK1 warga duduk di bangku / menunggu di halte di X Y` (tiga pertama).
+
+Kodenya `src/fix/spots_core.inc` dan bagian BK1 di `src/fix/street.inc`. Diuji dengan `tools/build/test_street.py` dan port Linux. **Belum diuji di HP.**
 
