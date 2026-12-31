@@ -4,7 +4,7 @@ Rencana dan kumpulan referensi untuk membuat dunia GTA SA Android 2.10 (arm64) t
 perilaku, bukan shader: aktivitas NPC yang masuk akal, peran nyata, rutinitas harian, dan kejadian spontan.
 Hasil akhirnya berupa `.so` sendiri (nama belum ditentukan), dibantu data (`popcycle.dat` dll.) dan OBB mod.
 
-Status: **riset / rencana**. Belum ada kode.
+Status: sebagian sudah jadi di LimitAdjustment (lihat bagian 7). Sisanya disimpan dulu.
 
 ---
 
@@ -131,3 +131,30 @@ Catatan: file data bisa dipasang lewat **OBB mod** (`mod.*.obb`, libAbsolutePath
 2. Tahap 1 → paling terasa untuk usaha yang kecil, karena mesin sudah punya semua task-nya.
 3. Tahap 2 & 3.
 4. Tahap 4, lalu Tahap 5 kalau performa masih longgar.
+
+## 7. Sudah jadi dan yang disimpan (31 Des 2026)
+
+Sudah jadi di LimitAdjustment (`src/fix/street.inc`): CG1 kelompok mengobrol, CR1 kecelakaan dan ambulans, PI1 polisi memeriksa
+warga, TD1 berteduh saat hujan, MP1 menelepon, BK1 bangku dan halte.
+
+Disimpan dulu, belum dikerjakan:
+
+**Aksi aslinya sudah ada di game**
+1. Bus lalu lintas berhenti di halte dan yang menunggu naik (sambungan BK1; naiknya sudah ada di `CTaskComplexWaitForBus`)
+2. Pemadam turun dan memadamkan api jalan kaki (`CTaskComplexExtinguishFireOnFoot`)
+3. Penjahat mencuri mobil lalu dikejar polisi (`CTaskComplexStealCar`)
+4. Jam sibuk pagi dan sore, sepi tengah malam
+
+**Perlu kerja lebih banyak**
+
+5. Pencopet dan perampokan toko
+6. Warga keluar masuk pintu bangunan
+7. Saksi melapor atau bereaksi terhadap kejahatan CJ
+8. Penumpang mobil mengobrol atau minum
+9. Taksi menjemput warga
+10. Petugas kebersihan dan sampah di trotoar
+11. ATM, teleskop, dan memancing
+
+**Paling berat**
+
+12. Beberapa warga tetap dengan nama, rumah, dan jadwal
