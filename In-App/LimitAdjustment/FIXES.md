@@ -869,7 +869,7 @@ Daftar temuan lain: `plans/FiturTersembunyi-libGTASA.md`.
 |---|---|---|
 | WS1 | `CSpecialFX::AddWeaponStreak` utuh, tidak ada yang memanggil (di PC juga) | jejak tipis abu-abu di belakang ayunan tongkat bisbol, tongkat golf, dan katana |
 | GA1 | `CEventGunAimedAt::AddGunAimedAtEventToVehicleOccupants` tidak pernah dipanggil, dan data keputusan ped mematikan reaksinya di dalam mobil | sopir bereaksi saat mobilnya ditodong |
-| GN1 | `CPostEffects::Grain` kosong; di PC dipakai saat hujan, kacamata malam, dan inframerah | bintik film digambar lagi, kekuatannya sama dengan PC |
+| GN1 | `CPostEffects::Grain` kosong; di PC dipakai saat hujan, kacamata malam, dan inframerah | bintik film digambar lagi. Kacamata malam dan inframerah sama dengan PC, hujan lebih tipis (20, di PC 32) |
 
 - WS1: hanya CJ, dari 0,2 detik sebelum sampai 0,12 detik sesudah pukulannya kena. Semua jejak di game (termasuk ujung sayap pesawat) sekarang sama panjang di fps berapa pun; aslinya dihitung per frame.
 - GA1: CJ berjalan kaki, senjata peluru langsung, mobil/motor/sepeda dalam 25 m dibidik 0,3 detik. Warga di mobil pelan atau berhenti: 60% turun dan angkat tangan, sisanya tancap gas; yang sedang melaju selalu tancap gas. Geng yang tidak berteman turun dan melawan. Penumpang bereaksi setelah sopirnya turun.

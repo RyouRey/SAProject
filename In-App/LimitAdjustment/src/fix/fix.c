@@ -8902,7 +8902,7 @@ static int GnAlpha(void) {
     const bool dry = g_gnCamDry() || g_gnPedDry() || *g_gnUnder > 0 || !g_gnOutside() || !c || c[14] > 900;
     const float goal = dry || *g_pfVisuals < 1 ? 0 : fminf(fmaxf(*g_gnRain, 0), 1) * 128, step = *g_sbStep * 0.6f;
     wet = wet < goal ? fminf(wet + step, goal) : fmaxf(wet - step * (dry ? 4 : 1), goal);
-    int a = (int)(wet * 0.25f);
+    int a = (int)(wet * 0.16f); // PC 0,25 (paling kuat 32); ditipiskan jadi 20 di v0.33
     if (!*g_sbCut) a += (*g_gnNight ? *g_gnNightPow : 0) + (*g_gnInfra ? *g_gnInfraPow : 0);
     return a < 0 ? 0 : a > 112 ? 112 : a;
 }
